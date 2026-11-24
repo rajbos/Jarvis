@@ -17,6 +17,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { logger } from './logger';
+import { encryptDbFileBytes, readDbFileBytes } from '../storage/db-file';
 
 const execFileAsync = promisify(execFile);
 
@@ -106,9 +107,12 @@ async function getSql(): Promise<Awaited<ReturnType<typeof initSqlJs>>> {
 export async function openIndexDatabase(filePath: string): Promise<SqlJsDatabase> {
   const sql = await getSql();
   if (fs.existsSync(filePath)) {
+    // Decrypts when the file carries the encryption magic header (throws a
+    // clear error, leaving the file intact, when the key is unavailable);
+    // a legacy plaintext file is read as-is.
     // sql.js only notices a corrupt file on the first statement, so the
     // schema init has to be inside the try as well.
-    const db = new sql.Database(fs.readFileSync(filePath));
+    const db = new sql.Database(readDbFileBytes(filePath));
     try {
       initializeIndexSchema(db);
       return db;
@@ -132,13 +136,14 @@ export async function createMemoryIndexDatabase(): Promise<SqlJsDatabase> {
 
 /**
  * Persist the index atomically (write to a temp file, then rename) so a reader
- * that opens the file mid-save never sees a truncated database.
+ * that opens the file mid-save never sees a truncated database. The file is
+ * whole-file encrypted like the main database (magic header + AES-256-GCM).
  */
 export function saveIndexDatabase(db: SqlJsDatabase, filePath: string): void {
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  fs.writeFileSync(tmp, Buffer.from(db.export()));
+  fs.writeFileSync(tmp, encryptDbFileBytes(Buffer.from(db.export())));
   fs.renameSync(tmp, filePath);
 }
 

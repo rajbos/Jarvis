@@ -8,6 +8,7 @@
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import path from 'path';
 import fs from 'fs';
+import { readDbFileBytes } from '../storage/db-file.js';
 
 function getDefaultDbPath(): string {
   const appData =
@@ -41,7 +42,9 @@ Is Jarvis installed and has it been started at least once?`);
   }
   const stat = fs.statSync(DB_PATH);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.db;
-  const db = new sql.Database(fs.readFileSync(DB_PATH));
+  // Decrypts in memory when the file is encrypted (magic header); legacy
+  // plaintext files load as-is. Read-only: nothing is written back.
+  const db = new sql.Database(readDbFileBytes(DB_PATH));
   cached?.db.close();
   cached = { db, mtimeMs: stat.mtimeMs, size: stat.size };
   return db;

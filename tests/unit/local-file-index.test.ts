@@ -19,6 +19,7 @@ import {
   INDEX_DB_FILENAME,
   INDEX_SCHEMA_VERSION,
 } from '../../src/services/local-file-index';
+import { isEncryptedDbFile } from '../../src/storage/db-file';
 
 function write(root: string, rel: string, content: string | Buffer): void {
   const full = path.join(root, rel);
@@ -195,6 +196,12 @@ describe('local file index', () => {
     saveIndexDatabase(db, file);
     expect(fs.existsSync(file)).toBe(true);
     expect(fs.readdirSync(tmp).some((f) => f.includes('.tmp-'))).toBe(false);
+
+    // Whole-file encryption at rest: magic header on disk, no plaintext sqlite header.
+    const onDisk = fs.readFileSync(file);
+    expect(isEncryptedDbFile(onDisk)).toBe(true);
+    expect(onDisk.includes(Buffer.from('SQLite format 3'))).toBe(false);
+    expect(onDisk.includes(Buffer.from('Get-PipelineMinutes.ps1'))).toBe(false);
 
     const reloaded = await openIndexDatabase(file);
     expect(searchIndexedFiles(reloaded, 'pipeline minutes')[0].relativePath).toBe('scripts/Get-PipelineMinutes.ps1');

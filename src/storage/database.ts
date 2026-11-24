@@ -2,6 +2,7 @@ import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import path from 'path';
 import fs from 'fs';
 import { getSchema, USAGE_SAMPLES_TABLE_SQL, CHAT_MESSAGES_TABLE_SQL } from './schema';
+import { encryptDbFileBytes, readDbFileBytes } from './db-file';
 import { logger } from '../services/logger';
 
 let db: SqlJsDatabase | null = null;
@@ -65,7 +66,10 @@ export async function getDatabase(customDbPath?: string): Promise<SqlJsDatabase>
   lap('sql.js initialised');
 
   if (fs.existsSync(resolvedPath)) {
-    const fileBuffer = fs.readFileSync(resolvedPath);
+    // Decrypts when the file carries the encryption magic header; a legacy
+    // plaintext file is loaded as-is and migrated to encrypted on the next
+    // save. A decrypt failure throws and leaves the file untouched.
+    const fileBuffer = readDbFileBytes(resolvedPath);
     lap(`read ${(fileBuffer.length / 1048576).toFixed(1)} MB from disk`);
     db = new SQL.Database(fileBuffer);
     lap('database opened in memory');
@@ -994,7 +998,7 @@ export function flushDatabase(): void {
   saveDatabaseNow();
 }
 
-/** Export and write the database immediately, bypassing the debounce. */
+/** Export, encrypt and write the database immediately, bypassing the debounce. */
 export function saveDatabaseNow(): void {
   if (saveTimer !== null) {
     clearTimeout(saveTimer);
@@ -1003,7 +1007,9 @@ export function saveDatabaseNow(): void {
   if (db && dbPath) {
     const t0 = Date.now();
     const data = db.export();
-    writeFileAtomic(dbPath, Buffer.from(data));
+    // Whole-file encryption at rest: the file on disk starts with the
+    // 'JARVISDB' magic header and holds AES-256-GCM ciphertext.
+    writeFileAtomic(dbPath, encryptDbFileBytes(Buffer.from(data)));
     const ms = Date.now() - t0;
     // Saves block the main thread; surface the slow ones.
     if (ms >= 250) logger.warn(`[DB] Slow save: ${ms}ms for ${(data.length / 1048576).toFixed(1)} MB`);

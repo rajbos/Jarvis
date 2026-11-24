@@ -4,6 +4,7 @@ import initSqlJs from 'sql.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { encryptDbFileBytes, isEncryptedDbFile } from '../../src/storage/db-file';
 
 const tempPaths: string[] = [];
 
@@ -80,5 +81,40 @@ describe('MCP database snapshot loader', () => {
 
     const { openSnapshot } = await import('../../src/mcp-server/db');
     await expect(openSnapshot()).rejects.toThrow(`Jarvis database not found at: ${dbPath}`);
+  });
+
+  it('loads an encrypted database file (magic header) read-only in memory', async () => {
+    const SQL = await initSqlJs();
+    const source = new SQL.Database();
+    source.run("CREATE TABLE sample (value TEXT); INSERT INTO sample VALUES ('cipher-row')");
+    const dbPath = path.join(os.tmpdir(), `jarvis-mcp-encrypted-${process.pid}-${Date.now()}.db`);
+    tempPaths.push(dbPath);
+    fs.writeFileSync(dbPath, encryptDbFileBytes(Buffer.from(source.export())));
+    source.close();
+    expect(isEncryptedDbFile(fs.readFileSync(dbPath))).toBe(true);
+
+    vi.stubEnv('JARVIS_DB', dbPath);
+    const { openSnapshot } = await import('../../src/mcp-server/db');
+    const db = await openSnapshot();
+    expect(db.exec('SELECT value FROM sample')[0].values[0][0]).toBe('cipher-row');
+    // Read-only snapshot: the file on disk is still encrypted.
+    expect(isEncryptedDbFile(fs.readFileSync(dbPath))).toBe(true);
+  });
+
+  it('rejects with a clear error when the key is wrong, leaving the file untouched', async () => {
+    const SQL = await initSqlJs();
+    const source = new SQL.Database();
+    source.run("CREATE TABLE sample (value TEXT); INSERT INTO sample VALUES ('x')");
+    const dbPath = path.join(os.tmpdir(), `jarvis-mcp-wrongkey-${process.pid}-${Date.now()}.db`);
+    tempPaths.push(dbPath);
+    fs.writeFileSync(dbPath, encryptDbFileBytes(Buffer.from(source.export())));
+    source.close();
+    const before = fs.readFileSync(dbPath);
+
+    vi.stubEnv('JARVIS_DB', dbPath);
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'wrong-key-for-this-test');
+    const { openSnapshot } = await import('../../src/mcp-server/db');
+    await expect(openSnapshot()).rejects.toThrow(/encryption key is unavailable/i);
+    expect(fs.readFileSync(dbPath).equals(before)).toBe(true);
   });
 });
