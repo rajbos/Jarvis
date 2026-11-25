@@ -19,8 +19,68 @@
 // inspection commands. A process spawned this way cannot write files or run
 // arbitrary shell even if the model is coaxed into trying.
 import { spawn } from 'child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import type { Database as SqlJsDatabase } from 'sql.js';
 import type { RawFinding } from '../plugins/types';
+import { buildCmdCommandLine, resolveExecutableOnPath } from './process-launch';
+
+// ── Shell-safe process spawning ───────────────────────────────────────────────
+//
+// The `claude` CLI must never be spawned with `shell: true`: on Windows Node
+// then joins the arguments into a single cmd.exe command line without any
+// escaping, so prompt content containing &, |, >, "%VAR%", backticks etc.
+// would be executed as shell commands. Instead:
+//   - non-Windows, or Windows with a real .exe on PATH: spawn directly, no
+//     shell — argv is passed verbatim via CreateProcess;
+//   - Windows with only an npm .cmd shim: cmd.exe is unavoidable to run the
+//     shim, so the command line is rebuilt with every argument escaped via
+//     escapeCmdArg() (see buildCmdCommandLine). Callers must keep untrusted
+//     long strings out of the argument list on this path — runClaudeAgentQuery
+//     sends the system prompt via a temp file and the user message via stdin.
+
+interface ClaudeSpawnOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** True when spawning `claudeBin` on this platform requires cmd.exe. */
+export function claudeSpawnNeedsShell(claudeBin: string): boolean {
+  return process.platform === 'win32' && resolveExecutableOnPath(claudeBin) === null;
+}
+
+function spawnClaude(claudeBin: string, args: string[], options: ClaudeSpawnOptions): ReturnType<typeof spawn> {
+  if (process.platform !== 'win32') {
+    return spawn(claudeBin, args, options);
+  }
+  const exe = resolveExecutableOnPath(claudeBin);
+  if (exe) {
+    return spawn(exe, args, options);
+  }
+  const commandLine = buildCmdCommandLine(claudeBin, args);
+  const comspec = process.env.ComSpec ?? process.env.COMSPEC ?? 'cmd.exe';
+  return spawn(comspec, ['/d', '/s', '/c', `"${commandLine}"`], {
+    ...options,
+    windowsVerbatimArguments: true,
+  });
+}
+
+/** Write the system prompt to a temp file (for --system-prompt-file) and return its path. */
+function writeSystemPromptFile(systemPrompt: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-claude-prompt-'));
+  const file = path.join(dir, 'system-prompt.txt');
+  fs.writeFileSync(file, systemPrompt, 'utf8');
+  return file;
+}
+
+function removeSystemPromptFile(file: string): void {
+  try {
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
+  } catch {
+    // Best effort — the temp dir is cleaned by the OS eventually.
+  }
+}
 
 // ── CLI availability ─────────────────────────────────────────────────────────
 
@@ -47,7 +107,7 @@ export async function detectClaudeCli(force = false): Promise<ClaudeCliAvailabil
     let stdout = '';
     let child;
     try {
-      child = spawn('claude', ['--version'], { shell: process.platform === 'win32' });
+      child = spawnClaude('claude', ['--version'], {});
     } catch (err) {
       resolve({ available: false, error: err instanceof Error ? err.message : String(err) });
       return;
@@ -294,6 +354,15 @@ export async function runClaudeAgentQuery(
   const model = options.model ?? DEFAULT_CLAUDE_AGENT_MODEL;
   const claudeBin = options.claudeBin ?? 'claude';
 
+  // When the CLI can only be reached through a cmd.exe shim (Windows npm
+  // install), the two long, untrusted prompt strings must not cross the shell
+  // command line: the system prompt goes to a temp file (--system-prompt-file)
+  // and the user message is piped to stdin (print mode reads the prompt from
+  // stdin when no positional prompt argument is given). Every remaining
+  // argument is still escaped by buildCmdCommandLine inside spawnClaude.
+  const needsShell = claudeSpawnNeedsShell(claudeBin);
+  const systemPromptFile = needsShell ? writeSystemPromptFile(systemPrompt) : null;
+
   const args = [
     '-p',
     '--output-format', 'stream-json',
@@ -305,22 +374,34 @@ export async function runClaudeAgentQuery(
     '--disallowedTools', DISALLOWED_TOOLS.join(' '),
     '--permission-prompts', 'none',
     '--model', model,
-    '--system-prompt', systemPrompt,
-    '--json-schema', JSON.stringify(FINDINGS_JSON_SCHEMA),
-    userMessage,
   ];
+  if (systemPromptFile) {
+    args.push('--system-prompt-file', systemPromptFile);
+  } else {
+    args.push('--system-prompt', systemPrompt);
+  }
+  args.push('--json-schema', JSON.stringify(FINDINGS_JSON_SCHEMA));
+  if (!systemPromptFile) {
+    args.push(userMessage);
+  }
 
   return new Promise<ClaudeAgentQueryResult>((resolve, reject) => {
     let child;
     try {
-      child = spawn(claudeBin, args, {
+      child = spawnClaude(claudeBin, args, {
         cwd,
-        shell: process.platform === 'win32',
         env: process.env,
       });
     } catch (err) {
+      if (systemPromptFile) removeSystemPromptFile(systemPromptFile);
       reject(err instanceof Error ? err : new Error(String(err)));
       return;
+    }
+
+    // On the cmd.exe-shim path the user message travels via stdin, never argv.
+    if (systemPromptFile && child.stdin) {
+      child.stdin.write(userMessage);
+      child.stdin.end();
     }
 
     let stdoutBuffer = '';
@@ -336,6 +417,7 @@ export async function runClaudeAgentQuery(
       if (settled) return;
       settled = true;
       options.signal?.removeEventListener('abort', onAbort);
+      if (systemPromptFile) removeSystemPromptFile(systemPromptFile);
       reject(err);
     };
 
@@ -366,6 +448,7 @@ export async function runClaudeAgentQuery(
       if (settled) return;
       settled = true;
       options.signal?.removeEventListener('abort', onAbort);
+      if (systemPromptFile) removeSystemPromptFile(systemPromptFile);
 
       if (options.signal?.aborted) {
         reject(new DOMException('The operation was aborted.', 'AbortError'));

@@ -16,7 +16,15 @@ vi.mock('child_process', () => ({
   spawn: vi.fn(),
 }));
 
+// Keep the real cmd.exe escaping helpers, but make PATH resolution
+// deterministic: tests choose between a resolved .exe and a .cmd-only shim.
+vi.mock('../../src/services/process-launch', async (importActual) => {
+  const actual = await importActual<typeof import('../../src/services/process-launch')>();
+  return { ...actual, resolveExecutableOnPath: vi.fn(() => null) };
+});
+
 import { spawn } from 'child_process';
+import * as fs from 'node:fs';
 import {
   detectClaudeCli,
   resetClaudeCliAvailabilityCache,
@@ -27,14 +35,20 @@ import {
   runClaudeAgentQuery,
   DEFAULT_CLAUDE_AGENT_MODEL,
 } from '../../src/services/claude-agent';
+import { resolveExecutableOnPath } from '../../src/services/process-launch';
 
 const mockSpawn = vi.mocked(spawn);
+const mockResolveExe = vi.mocked(resolveExecutableOnPath);
+
+// Synthetic stand-in for a directly executable CLI binary on Windows.
+const FAKE_EXE = 'C:\\Tools\\claude.exe';
 
 // ── Fake child_process.ChildProcess ─────────────────────────────────────────
 
 interface FakeChild extends EventEmitter {
   stdout: EventEmitter;
   stderr: EventEmitter;
+  stdin: { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
   kill: ReturnType<typeof vi.fn>;
 }
 
@@ -42,13 +56,27 @@ function makeFakeChild(): FakeChild {
   const child = new EventEmitter() as FakeChild;
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
+  child.stdin = { write: vi.fn(), end: vi.fn() };
   child.kill = vi.fn();
   return child;
+}
+
+const realPlatform = process.platform;
+
+function stubPlatform(value: string): void {
+  Object.defineProperty(process, 'platform', { value, configurable: true });
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   resetClaudeCliAvailabilityCache();
+  stubPlatform('win32');
+  // Default: a real .exe is resolvable, so the CLI spawns directly without a shell.
+  mockResolveExe.mockReturnValue(FAKE_EXE);
+});
+
+afterEach(() => {
+  stubPlatform(realPlatform);
 });
 
 // ── detectClaudeCli ───────────────────────────────────────────────────────────
@@ -349,5 +377,161 @@ describe('runClaudeAgentQuery', () => {
     const result = await runClaudeAgentQuery('system', 'user', '/repo', () => {});
     expect(result.isError).toBe(true);
     expect(result.errorMessage).toBe('refused');
+  });
+});
+
+// ── Shell safety: no shell:true, prompts never cross a cmd.exe command line ──
+
+describe('runClaudeAgentQuery — Windows command-injection safety', () => {
+  interface RunOutcome {
+    result: Awaited<ReturnType<typeof runClaudeAgentQuery>>;
+    children: FakeChild[];
+  }
+
+  /** Run a fully successful query (version probe + result line) and capture every spawned child. */
+  async function runSuccessfulQuery(
+    systemPrompt: string,
+    userMessage: string,
+    options: Parameters<typeof runClaudeAgentQuery>[4] = {},
+  ): Promise<RunOutcome> {
+    const children: FakeChild[] = [];
+    let call = 0;
+    mockSpawn.mockImplementation(() => {
+      call++;
+      const child = makeFakeChild();
+      children.push(child);
+      setTimeout(() => {
+        if (call === 1) {
+          child.emit('close', 0); // --version probe
+          return;
+        }
+        child.stdout.emit('data', Buffer.from(
+          JSON.stringify({ type: 'result', is_error: false, result: 'done', structured_output: { summary: 's', findings: [] } }) + '\n',
+        ));
+        child.emit('close', 0);
+      }, 0);
+      return child as never;
+    });
+
+    const result = await runClaudeAgentQuery(systemPrompt, userMessage, '/repo', () => {}, options);
+    return { result, children };
+  }
+
+  it('never spawns with shell:true when a real .exe is resolvable on Windows', async () => {
+    await runSuccessfulQuery('system prompt', 'user message');
+
+    expect(mockSpawn.mock.calls.length).toBeGreaterThanOrEqual(2);
+    for (const call of mockSpawn.mock.calls) {
+      expect((call[2] as { shell?: boolean } | undefined)?.shell).toBeFalsy();
+    }
+    // The query invocation goes straight to the resolved executable, with the
+    // prompts as ordinary argv entries (no shell ever parses them).
+    const queryCall = mockSpawn.mock.calls[1];
+    expect(queryCall[0]).toBe(FAKE_EXE);
+    expect(queryCall[1]).toContain('--system-prompt');
+    expect(queryCall[1]).toContain('system prompt');
+    expect(queryCall[1]).toContain('user message');
+    expect(queryCall[2]).toMatchObject({ cwd: '/repo' });
+    expect((queryCall[2] as { windowsVerbatimArguments?: boolean }).windowsVerbatimArguments).toBeUndefined();
+  });
+
+  it('detectClaudeCli never spawns with shell:true either', async () => {
+    mockResolveExe.mockReturnValue(null); // .cmd shim only
+    mockSpawn.mockImplementation(() => {
+      const child = makeFakeChild();
+      setTimeout(() => child.emit('close', 0), 0);
+      return child as never;
+    });
+
+    await detectClaudeCli(true);
+
+    const call = mockSpawn.mock.calls[0];
+    expect((call[2] as { shell?: boolean } | undefined)?.shell).toBeFalsy();
+    // Falls back to an explicit cmd.exe with an escaped command line.
+    expect(String(call[0]).toLowerCase().endsWith('cmd.exe')).toBe(true);
+    expect(call[1]).toEqual(['/d', '/s', '/c', '"claude --version"']);
+    expect((call[2] as { windowsVerbatimArguments?: boolean }).windowsVerbatimArguments).toBe(true);
+  });
+
+  it('cmd-shim fallback: prompt strings never appear on the cmd.exe command line', async () => {
+    mockResolveExe.mockReturnValue(null); // only a .cmd shim on PATH
+    const systemPrompt = 'You are an analyst. & calc & %PATH% `whoami` "quoted"';
+    const userMessage = 'Investigate this repo: a | b & calc & > out.txt';
+
+    const { children } = await runSuccessfulQuery(systemPrompt, userMessage);
+
+    const queryCall = mockSpawn.mock.calls[1];
+    // Spawned via cmd.exe, without shell:true, with verbatim (pre-escaped) args.
+    expect(String(queryCall[0]).toLowerCase().endsWith('cmd.exe')).toBe(true);
+    expect((queryCall[2] as { shell?: boolean }).shell).toBeFalsy();
+    expect((queryCall[2] as { windowsVerbatimArguments?: boolean }).windowsVerbatimArguments).toBe(true);
+
+    const cmdline = String(queryCall[1][3]);
+    // The system prompt goes via a temp file; the user message via stdin.
+    expect(cmdline).toContain('--system-prompt-file');
+    expect(cmdline).not.toContain('& calc &');
+    expect(cmdline).not.toContain('%PATH%');
+    expect(cmdline).not.toContain('whoami');
+    expect(cmdline).not.toContain('Investigate');
+    expect(cmdline).not.toContain('a | b');
+    for (const arg of queryCall[1] as string[]) {
+      expect(arg).not.toContain('calc');
+    }
+
+    // The user message is piped to stdin, exactly once, and stdin is closed.
+    const queryChild = children[1];
+    expect(queryChild.stdin.write).toHaveBeenCalledTimes(1);
+    expect(queryChild.stdin.write).toHaveBeenCalledWith(userMessage);
+    expect(queryChild.stdin.end).toHaveBeenCalledTimes(1);
+
+    // The temp system-prompt file is removed after the run.
+    const match = cmdline.match(/--system-prompt-file (\S+)/);
+    expect(match).not.toBeNull();
+    expect(fs.existsSync(match![1])).toBe(false);
+  });
+
+  it('cmd-shim fallback: arguments with shell metacharacters are quoted in the command line', async () => {
+    mockResolveExe.mockReturnValue(null);
+    await runSuccessfulQuery('system', 'user', { model: 'evil & calc & | b' });
+
+    const cmdline = String(mockSpawn.mock.calls[1][1][3]);
+    expect(cmdline).toContain('"evil & calc & | b"');
+    // Once the quoted span is removed, no shell operator survives anywhere.
+    const stripped = cmdline.replace('"evil & calc & | b"', '');
+    expect(stripped).not.toMatch(/[&|<>^`]/);
+  });
+
+  it('cmd-shim fallback: rejects (never spawns) when an argument cannot be made safe', async () => {
+    mockResolveExe.mockReturnValue(null);
+    mockSpawn.mockImplementation(() => {
+      const child = makeFakeChild();
+      setTimeout(() => child.emit('close', 0), 0); // version probe only
+      return child as never;
+    });
+
+    await expect(
+      runClaudeAgentQuery('system', 'user', '/repo', () => {}, { model: 'x%PATH%y' }),
+    ).rejects.toThrow(/cannot be passed safely through cmd\.exe/);
+    // Only the --version probe was spawned; the query itself was refused.
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('non-Windows: spawns the CLI directly without a shell and keeps prompts in argv', async () => {
+    stubPlatform('linux');
+    mockResolveExe.mockReturnValue(null); // irrelevant off Windows
+
+    await runSuccessfulQuery('system prompt', 'user message');
+
+    const queryCall = mockSpawn.mock.calls[1];
+    expect(queryCall[0]).toBe('claude');
+    expect(queryCall[1]).toContain('--system-prompt');
+    expect(queryCall[1]).toContain('system prompt');
+    expect(queryCall[1]).toContain('user message');
+    expect(queryCall[2]).toMatchObject({ cwd: '/repo' });
+    expect((queryCall[2] as { shell?: boolean }).shell).toBeFalsy();
+    expect((queryCall[2] as { windowsVerbatimArguments?: boolean }).windowsVerbatimArguments).toBeUndefined();
+    // The user message stays in argv — no stdin pipe is used off the shell path.
+    const queryChild = mockSpawn.mock.results[1].value as FakeChild;
+    expect(queryChild.stdin.write).not.toHaveBeenCalled();
   });
 });
