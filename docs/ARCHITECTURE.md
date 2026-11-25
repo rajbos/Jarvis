@@ -507,7 +507,7 @@ There is no `async_tasks`, `activity_log` or weekly-summary table; those designs
 Sensitive values are encrypted by the application before they are written to a column or to `config` (`src/storage/encryption.ts`):
 
 - `encrypt(plaintext, key)` uses AES-256-GCM with a random 16-byte IV and returns base64 of `IV + ciphertext + auth tag`; `decrypt()` reverses it.
-- Encrypted values today: GitHub OAuth access token (`github_auth.access_token`), GitHub PAT (`github_auth.pat`), and Claude OAuth credentials (stored in `config`; `src/plugins/claude/handler.ts`).
+- Encrypted values today: GitHub OAuth access token (`github_auth.access_token`), GitHub PAT (`github_auth.pat`), Claude OAuth credentials (stored in `config`; `src/plugins/claude/handler.ts`), and the browser-companion bridge pairing token (`bridge-token.bin` next to config.json; `src/plugins/browser-companion/server.ts`). The bridge token used to sit in plaintext in `config.json` (`bridge.token`); that field is deprecated, read only to migrate the value into `bridge-token.bin`, and removed from config.json on first read.
 - If decryption fails (for example the key changed), the loaders return `null` and the user is asked to re-authenticate.
 - The key comes from `getEncryptionKey()`; see [Encryption Key Management](#encryption-key-management) in §13.
 
@@ -517,7 +517,9 @@ Sensitive values are encrypted by the application before they are written to a c
 %APPDATA%\Jarvis\
 ├── jarvis.db               # sql.js database file
 ├── keystore.bin            # Encryption key, protected by Electron safeStorage
-└── keystore.fallback.bin   # CSPRNG key used when safeStorage is unavailable
+├── keystore.fallback.bin   # CSPRNG key used when safeStorage is unavailable
+├── bridge-token.bin        # Browser-companion pairing token, AES-256-GCM encrypted (mode 0600)
+└── config.json             # Plain settings only — no secrets in plaintext anymore
 ```
 
 ---

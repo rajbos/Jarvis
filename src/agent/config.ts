@@ -23,7 +23,13 @@ export interface JarvisConfig {
   };
   /** Localhost bridge security settings (browser extension pairing). */
   bridge?: {
-    /** Shared secret token required by the browser extension to authenticate. */
+    /**
+     * Shared secret token required by the browser extension to authenticate.
+     * @deprecated The token is stored encrypted at rest in `bridge-token.bin`
+     * next to config.json (see src/plugins/browser-companion/server.ts), never
+     * in plaintext here. This field is read only to migrate a value written by
+     * an older version; it is never written anymore.
+     */
     token?: string;
   };
   /**

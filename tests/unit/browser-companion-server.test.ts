@@ -80,6 +80,7 @@ import {
   regenerateBridgeToken,
   BRIDGE_PORT,
 } from '../../src/plugins/browser-companion/server';
+import { decryptSecret, encrypt, generateKey, resetEncryptionKeyCache } from '../../src/storage/encryption';
 
 afterEach(() => {
   // Ensure the server is always stopped after each test so module-level state
@@ -197,12 +198,19 @@ describe('getBridgeToken', () => {
   let tmpDir: string;
   const originalEnv = process.env.JARVIS_CONFIG_DIR;
 
+  const tokenFilePath = (): string => path.join(tmpDir, 'bridge-token.bin');
+  const configPath = (): string => path.join(tmpDir, 'config.json');
+  const readSavedConfig = (): { bridge?: { token?: string } } =>
+    JSON.parse(fs.readFileSync(configPath(), 'utf-8')) as { bridge?: { token?: string } };
+
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-bridge-token-test-'));
     process.env.JARVIS_CONFIG_DIR = tmpDir;
+    resetEncryptionKeyCache();
   });
 
   afterEach(() => {
+    resetEncryptionKeyCache();
     fs.rmSync(tmpDir, { recursive: true, force: true });
     if (originalEnv === undefined) {
       delete process.env.JARVIS_CONFIG_DIR;
@@ -217,12 +225,31 @@ describe('getBridgeToken', () => {
     expect(token.length).toBeGreaterThan(0);
   });
 
-  it('persists the token to config.json', () => {
+  it('generates a token matching the expected hex format (32 hex chars)', () => {
     const token = getBridgeToken();
-    const configPath = path.join(tmpDir, 'config.json');
-    expect(fs.existsSync(configPath)).toBe(true);
-    const saved = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as { bridge?: { token?: string } };
-    expect(saved.bridge?.token).toBe(token);
+    expect(token).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it('persists the token encrypted in bridge-token.bin, never plaintext in config.json', () => {
+    const token = getBridgeToken();
+    expect(fs.existsSync(tokenFilePath())).toBe(true);
+    const raw = fs.readFileSync(tokenFilePath(), 'utf-8');
+    // The file must not contain the plaintext token, but must decrypt back to it
+    expect(raw).not.toContain(token);
+    expect(decryptSecret(raw.trim()).value).toBe(token);
+    // config.json must not carry a plaintext bridge token
+    if (fs.existsSync(configPath())) {
+      expect(readSavedConfig().bridge?.token).toBeUndefined();
+      expect(fs.readFileSync(configPath(), 'utf-8')).not.toContain(token);
+    }
+  });
+
+  it('restricts bridge-token.bin to mode 0600 where the platform supports mode bits', () => {
+    getBridgeToken();
+    if (process.platform !== 'win32') {
+      const mode = fs.statSync(tokenFilePath()).mode & 0o777;
+      expect(mode).toBe(0o600);
+    }
   });
 
   it('returns the same token on repeated calls', () => {
@@ -231,16 +258,29 @@ describe('getBridgeToken', () => {
     expect(second).toBe(first);
   });
 
-  it('returns an existing token from config without regenerating', () => {
-    const configPath = path.join(tmpDir, 'config.json');
-    fs.writeFileSync(configPath, JSON.stringify({ bridge: { token: 'existing-token-abc123' } }), 'utf-8');
+  it('migrates a legacy plaintext token from config.json, keeping the value and stripping the field', () => {
+    fs.writeFileSync(configPath(), JSON.stringify({ bridge: { token: 'existing-token-abc123' } }), 'utf-8');
     const token = getBridgeToken();
+    // Same value as before — already-paired extensions keep working
     expect(token).toBe('existing-token-abc123');
+    // Now persisted encrypted in bridge-token.bin
+    expect(fs.existsSync(tokenFilePath())).toBe(true);
+    const raw = fs.readFileSync(tokenFilePath(), 'utf-8');
+    expect(raw).not.toContain(token);
+    expect(decryptSecret(raw.trim()).value).toBe(token);
+    // The plaintext field is gone from config.json
+    expect(readSavedConfig().bridge?.token).toBeUndefined();
+    expect(fs.readFileSync(configPath(), 'utf-8')).not.toContain('existing-token-abc123');
+    // Stable across reads
+    expect(getBridgeToken()).toBe('existing-token-abc123');
   });
 
-  it('generates a token matching the expected hex format (32 hex chars)', () => {
+  it('regenerates when bridge-token.bin cannot be decrypted with any available key', () => {
+    fs.writeFileSync(tokenFilePath(), encrypt('lost-token', generateKey()), 'utf-8');
     const token = getBridgeToken();
     expect(token).toMatch(/^[0-9a-f]{32}$/);
+    expect(token).not.toBe('lost-token');
+    expect(decryptSecret(fs.readFileSync(tokenFilePath(), 'utf-8').trim()).value).toBe(token);
   });
 });
 
@@ -248,12 +288,17 @@ describe('regenerateBridgeToken', () => {
   let tmpDir: string;
   const originalEnv = process.env.JARVIS_CONFIG_DIR;
 
+  const tokenFilePath = (): string => path.join(tmpDir, 'bridge-token.bin');
+  const configPath = (): string => path.join(tmpDir, 'config.json');
+
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-bridge-regen-test-'));
     process.env.JARVIS_CONFIG_DIR = tmpDir;
+    resetEncryptionKeyCache();
   });
 
   afterEach(() => {
+    resetEncryptionKeyCache();
     fs.rmSync(tmpDir, { recursive: true, force: true });
     if (originalEnv === undefined) {
       delete process.env.JARVIS_CONFIG_DIR;
@@ -267,21 +312,35 @@ describe('regenerateBridgeToken', () => {
     expect(token).toMatch(/^[0-9a-f]{32}$/);
   });
 
-  it('replaces the previously stored token', () => {
+  it('replaces the previously stored token and persists it encrypted', () => {
     const first = getBridgeToken();
     const second = regenerateBridgeToken();
-    // The new token should be persisted
-    const third = getBridgeToken();
-    expect(third).toBe(second);
     // With high probability (collision extremely unlikely) the new token differs
     expect(second).not.toBe(first);
+    // The new token is what subsequent reads return
+    expect(getBridgeToken()).toBe(second);
+    // Persisted encrypted in bridge-token.bin, not plaintext anywhere
+    const raw = fs.readFileSync(tokenFilePath(), 'utf-8');
+    expect(raw).not.toContain(second);
+    expect(decryptSecret(raw.trim()).value).toBe(second);
+    if (fs.existsSync(configPath())) {
+      const saved = JSON.parse(fs.readFileSync(configPath(), 'utf-8')) as { bridge?: { token?: string } };
+      expect(saved.bridge?.token).toBeUndefined();
+      expect(fs.readFileSync(configPath(), 'utf-8')).not.toContain(second);
+    }
   });
 
-  it('persists the new token to config.json', () => {
-    const newToken = regenerateBridgeToken();
-    const configPath = path.join(tmpDir, 'config.json');
-    const saved = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as { bridge?: { token?: string } };
-    expect(saved.bridge?.token).toBe(newToken);
+  it('strips a legacy plaintext token from config.json when rotating', () => {
+    fs.writeFileSync(configPath(), JSON.stringify({ bridge: { token: 'legacy-plaintext-token' } }), 'utf-8');
+    const token = regenerateBridgeToken();
+    expect(token).not.toBe('legacy-plaintext-token');
+    expect(token).toMatch(/^[0-9a-f]{32}$/);
+    const saved = JSON.parse(fs.readFileSync(configPath(), 'utf-8')) as { bridge?: { token?: string } };
+    expect(saved.bridge?.token).toBeUndefined();
+    expect(fs.readFileSync(configPath(), 'utf-8')).not.toContain('legacy-plaintext-token');
+    // The rotated token is persisted encrypted and stable
+    expect(getBridgeToken()).toBe(token);
+    expect(decryptSecret(fs.readFileSync(tokenFilePath(), 'utf-8').trim()).value).toBe(token);
   });
 });
 
@@ -310,6 +369,7 @@ describe('startBridgeServer — WebSocket auth flow', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-ws-test-'));
     process.env.JARVIS_CONFIG_DIR = tmpDir;
+    resetEncryptionKeyCache();
     // Start the server (uses mocked WSS — no real port binding)
     startBridgeServer(() => null);
     emitListening();
@@ -317,6 +377,7 @@ describe('startBridgeServer — WebSocket auth flow', () => {
   });
 
   afterEach(() => {
+    resetEncryptionKeyCache();
     fs.rmSync(tmpDir, { recursive: true, force: true });
     if (originalEnv === undefined) {
       delete process.env.JARVIS_CONFIG_DIR;
@@ -411,6 +472,31 @@ describe('startBridgeServer — WebSocket auth flow', () => {
       ([payload]) => typeof payload === 'string' && payload.includes('Rate limit exceeded'),
     );
     expect(rateLimitCalls.length).toBeGreaterThan(0);
+  });
+
+  it('regenerateBridgeToken rotates the token, persists it encrypted, and drops the authenticated client', () => {
+    const ws = connectSocket();
+    ws.emit('message', Buffer.from(JSON.stringify({ type: 'auth', token })));
+    expect(getBridgeStatus().connectedClients).toBe(1);
+
+    const rotated = regenerateBridgeToken();
+    expect(rotated).toMatch(/^[0-9a-f]{32}$/);
+    expect(rotated).not.toBe(token);
+    expect(ws.close).toHaveBeenCalledWith(1008, 'Token rotated');
+    expect(getBridgeStatus().connectedClients).toBe(0);
+    // The rotated token is persisted encrypted and is what authenticates now
+    expect(getBridgeToken()).toBe(rotated);
+    const raw = fs.readFileSync(path.join(tmpDir, 'bridge-token.bin'), 'utf-8');
+    expect(raw).not.toContain(rotated);
+    expect(decryptSecret(raw.trim()).value).toBe(rotated);
+
+    // The old token no longer authenticates; the new one does
+    const wsOld = connectSocket();
+    wsOld.emit('message', Buffer.from(JSON.stringify({ type: 'auth', token })));
+    expect(wsOld.close).toHaveBeenCalledWith(1008, 'Invalid token');
+    const wsNew = connectSocket();
+    wsNew.emit('message', Buffer.from(JSON.stringify({ type: 'auth', token: rotated })));
+    expect(wsNew.send).toHaveBeenCalledWith(JSON.stringify({ type: 'auth-ok' }));
   });
 
   it('responds to pending sendCommand promises when a response arrives', async () => {

@@ -3,8 +3,11 @@
 // here via WebSocket and acts as an RPC relay into the user's live browser.
 import { WebSocketServer, WebSocket } from 'ws';
 import { randomBytes } from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type { BrowserWindow } from 'electron';
-import { loadConfig, saveConfig } from '../../agent/config';
+import { getConfigDir, loadConfig, saveConfig } from '../../agent/config';
+import { decryptSecret, encrypt, getEncryptionKey } from '../../storage/encryption';
 import { logger } from '../../services/logger';
 import { safeSend } from '../ipc-utils';
 
@@ -83,27 +86,77 @@ let getWindowFn: (() => BrowserWindow | null) | null = null;
 
 // ── Token management ──────────────────────────────────────────────────────────
 
+/** File in the config directory holding the bridge token, encrypted at rest. */
+const BRIDGE_TOKEN_FILENAME = 'bridge-token.bin';
+
+function getBridgeTokenFilePath(): string {
+  return path.join(getConfigDir(), BRIDGE_TOKEN_FILENAME);
+}
+
+/** Persists the token encrypted with the app key (AES-256-GCM) in bridge-token.bin, mode 0600. */
+function writeEncryptedBridgeToken(token: string): void {
+  const dir = getConfigDir();
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const file = getBridgeTokenFilePath();
+  fs.writeFileSync(file, encrypt(token, getEncryptionKey()), { encoding: 'utf-8', mode: 0o600 });
+  try {
+    fs.chmodSync(file, 0o600); // writeFileSync's mode only applies when the file is created
+  } catch { /* best effort — Windows ignores POSIX mode bits */ }
+}
+
+/**
+ * Migration helper for the pre-encryption layout: older versions kept the token
+ * in plaintext in config.json (`bridge.token`). Returns that legacy value — so
+ * already-paired browser extensions keep working — and removes the field from
+ * config.json via saveConfig. Returns null when there is nothing to migrate.
+ */
+function removePlaintextBridgeTokenFromConfig(): string | null {
+  const config = loadConfig();
+  const legacy = config.bridge?.token;
+  if (!legacy) return null;
+  const bridge = { ...config.bridge };
+  delete bridge.token;
+  saveConfig({ ...config, bridge: Object.keys(bridge).length > 0 ? bridge : undefined });
+  return legacy;
+}
+
 /**
  * Returns the current bridge token, generating and persisting one if none exists.
- * The token is stored in config.json (plaintext) and is a localhost pairing secret,
- * not a hardened credential.
+ * The token authorizes the localhost WebSocket bridge (including an `evaluate`
+ * command), so it is stored encrypted at rest in `<configDir>/bridge-token.bin`
+ * via the keystore machinery in src/storage/encryption.ts — never in plaintext
+ * config.json. A plaintext `bridge.token` left behind by an older version is
+ * adopted once (same value, paired extensions keep working) and then removed.
  */
 export function getBridgeToken(): string {
-  const config = loadConfig();
-  if (config.bridge?.token) return config.bridge.token;
-  const token = randomBytes(16).toString('hex');
-  saveConfig({ ...config, bridge: { ...config.bridge, token } });
+  const tokenFile = getBridgeTokenFilePath();
+  if (fs.existsSync(tokenFile)) {
+    try {
+      const { value, stale } = decryptSecret(fs.readFileSync(tokenFile, 'utf-8').trim());
+      if (stale) writeEncryptedBridgeToken(value); // re-encrypt under the current key
+      removePlaintextBridgeTokenFromConfig(); // drop any lingering plaintext copy
+      return value;
+    } catch (err) {
+      logger.warn(
+        '[BrowserBridge] Failed to decrypt bridge-token.bin — falling back to config.json or a new token:',
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+  // Migrate a legacy plaintext token from config.json, else generate a fresh one
+  const token = removePlaintextBridgeTokenFromConfig() ?? randomBytes(16).toString('hex');
+  writeEncryptedBridgeToken(token);
   return token;
 }
 
 /**
- * Generates a fresh token, saves it, and closes the currently authenticated
- * extension so it must re-pair with the new token.
+ * Generates a fresh token, persists it encrypted, and closes the currently
+ * authenticated extension so it must re-pair with the new token.
  */
 export function regenerateBridgeToken(): string {
-  const config = loadConfig();
   const token = randomBytes(16).toString('hex');
-  saveConfig({ ...config, bridge: { token } });
+  writeEncryptedBridgeToken(token);
+  removePlaintextBridgeTokenFromConfig(); // in case an old plaintext copy is still around
   // Drop the authenticated client — it will need to re-pair
   if (authenticatedClient) {
     authenticatedClient.close(1008, 'Token rotated');
