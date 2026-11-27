@@ -4,13 +4,16 @@ import type { Database as SqlJsDatabase } from 'sql.js';
 import {
   streamChat,
   chatWithTools,
+  checkOllama,
+  embedTexts,
+  pickEmbedModel,
   ToolsNotSupportedError,
   type ChatMessage,
   type OllamaTool,
   type OllamaToolCall,
 } from '../../services/ollama';
 import { getConfigValue, getDatabasePath } from '../../storage/database';
-import { buildSystemContext, searchReposForChat, searchSecretsForChat, searchOneNoteForChat, searchProjectBudgetForChat, searchFilesForChat } from './db-helpers';
+import { buildSystemContext, searchReposForChat, searchSecretsForChat, searchOneNoteForChat, searchProjectBudgetForChat, searchFilesForChat, semanticSearchFilesForChat } from './db-helpers';
 import { getIndexDbPath, openIndexDatabase } from '../../services/local-file-index';
 import { safeHandle } from '../ipc-utils';
 import { loadChatHistory, saveChatHistory, clearChatHistory } from './history';
@@ -118,16 +121,22 @@ const CHAT_TOOLS: OllamaTool[] = [
     function: {
       name: 'search_files',
       description:
-        'Full-text search over file paths and file contents of the local git clones Jarvis has indexed. ' +
+        'Search over file paths and file contents of the local git clones Jarvis has indexed. ' +
         'Use this when the user asks where a script, config or document lives, or which file does or ' +
-        'mentions something (e.g. "where is the script that does X"). All words must match (prefix ' +
-        'matching). Returns absolute paths with a snippet around the match.',
+        'mentions something (e.g. "where is the script that does X"). With mode "text" (default) all ' +
+        'words must match (prefix matching). With mode "semantic" the query is matched by meaning via ' +
+        'local embeddings — better for "where is the code that handles X" questions; when no embedding ' +
+        'model is available it falls back to full-text automatically. Returns absolute paths with a snippet.',
       parameters: {
         type: 'object',
         properties: {
           query: {
             type: 'string',
-            description: 'One or more search terms (space-separated). All terms must match.',
+            description: 'One or more search terms, or a natural-language "where is …" question.',
+          },
+          mode: {
+            type: 'string',
+            description: '"text" (default, full-text) or "semantic" (embedding-based, falls back to full-text when Ollama has no embedding model).',
           },
           repoPath: {
             type: 'string',
@@ -185,11 +194,30 @@ export function readAppLogForChat(filter?: string, lines?: number): string {
 }
 
 /** Open the file index read-only-in-spirit (never saved), search, and close it again. */
-export async function searchFilesFromIndex(query: string, repoPath?: string, kind?: string, limit?: number): Promise<string> {
+export async function searchFilesFromIndex(
+  query: string,
+  repoPath?: string,
+  kind?: string,
+  limit?: number,
+  mode?: 'text' | 'semantic',
+): Promise<string> {
   const dbPath = getDatabasePath();
   if (!dbPath) return searchFilesForChat(null, query);
   const idx = await openIndexDatabase(getIndexDbPath(dbPath));
   try {
+    if (mode === 'semantic') {
+      // Semantic path: embed the query with the local Ollama model; when no
+      // embedding model is available semanticSearchLocalFiles falls back to FTS.
+      let model: string | null = null;
+      let embed: ((texts: string[]) => Promise<number[][]>) | undefined;
+      try {
+        model = pickEmbedModel(await checkOllama());
+        if (model) embed = (texts: string[]) => embedTexts(model!, texts);
+      } catch {
+        // Ollama down — the fallback inside semanticSearchLocalFiles handles it.
+      }
+      return await semanticSearchFilesForChat(idx, query, { embed, model, repoPath, limit });
+    }
     return searchFilesForChat(idx, query, { repoPath, kind, limit });
   } finally {
     idx.close();
@@ -206,6 +234,7 @@ async function dispatchToolCall(db: SqlJsDatabase, call: OllamaToolCall): Promis
         args['repoPath'] != null ? String(args['repoPath']) : undefined,
         args['kind'] != null ? String(args['kind']) : undefined,
         Number.isFinite(limit) ? limit : undefined,
+        args['mode'] === 'semantic' ? 'semantic' : undefined,
       );
     } catch (err) {
       return `File search failed: ${err instanceof Error ? err.message : String(err)}`;

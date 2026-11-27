@@ -364,12 +364,14 @@ export interface SecretsScanResult {
 
 /** Progress of the local file content index (jarvis-index.db) build. */
 export interface LocalIndexProgress {
-  phase: 'indexing' | 'done';
+  phase: 'indexing' | 'embedding' | 'done';
   reposDone: number;
   reposTotal: number;
   filesIndexed: number;
   filesSkipped: number;
   currentRepo?: string;
+  /** Embedding progress within the current repo (present while phase === 'embedding'). */
+  embedding?: { done: number; total: number };
 }
 /** Ready-to-paste MCP client configuration for connecting to this Jarvis instance. */
 export interface McpClientConfig {
@@ -394,6 +396,7 @@ export interface LocalIndexStatus {
     fileCount: number;
     contentCount: number;
     lastRunAt: string | null;
+    embeddings: { model: string | null; chunkCount: number; fileCount: number } | null;
     repos: Array<{ localPath: string; name: string | null; fileCount: number; indexedAt: string | null; skippedReason: string | null }>;
   } | null;
 }
@@ -1568,6 +1571,11 @@ export interface GroupDetail {
 
 import type { DiagnosticReport as DiagnosticReportPayload } from '../types/ipc-payloads';
 import type { FireBrief } from '../services/fire-brief';
+import type { FileSearchHit } from '../services/local-file-index';
+import type { SemanticHit } from '../services/semantic-search';
+import type { NotificationDigest, DigestRepoGroup, DigestPrRow, PrCheckStatus, CheckLight } from '../services/notification-digest';
+
+export type { FileSearchHit, SemanticHit, NotificationDigest, DigestRepoGroup, DigestPrRow, PrCheckStatus, CheckLight };
 
 export type { OnboardingStatus } from '../agent/onboarding';
 
@@ -1787,6 +1795,12 @@ export interface JarvisApi {
   localGetIndexStatus(): Promise<LocalIndexStatus>;
   mcpGetClientConfig(): Promise<McpClientConfig>;
   localStartIndex(): Promise<{ started: boolean }>;
+
+  /** Full-text search over the local file index (paths + contents). */
+  localSearchFiles(query: string, opts?: { repoPath?: string; kind?: string; limit?: number }): Promise<{ ok: true; hits: FileSearchHit[] } | IpcErrorResponse>;
+
+  /** Semantic search over embedded chunks; falls back to full-text when no embedding model is available. */
+  localSemanticSearch(query: string, opts?: { repoPath?: string; limit?: number }): Promise<{ ok: true; mode: 'semantic' | 'full-text'; model: string | null; embeddingsAvailable: boolean; hits: SemanticHit[] } | IpcErrorResponse>;
 
   localStartScan(): Promise<{ started: boolean }>;
 
@@ -2042,6 +2056,9 @@ export interface JarvisApi {
   onBackgroundTaskComplete(cb: (record: BackgroundTaskRunRecord) => void): () => void;
   onNotificationCountsUpdated(cb: (counts: NotificationCounts) => void): () => void;
   onAutoDismissComplete(cb: (payload: AutoDismissCompletePayload) => void): () => void;
+  // Notification digest (grouped per repo, PR rows carry a check traffic light)
+  getNotificationDigest(): Promise<NotificationDigest | IpcErrorResponse>;
+  onNotificationDigestUpdated(cb: (digest: NotificationDigest) => void): () => void;
   // App updates
   getUpdateState(): Promise<UpdateState>;
   checkForUpdatesNow(): Promise<UpdateState>;

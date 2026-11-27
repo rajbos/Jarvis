@@ -126,6 +126,7 @@ const EXPECTED_CHANNELS = [
   'github:dismiss-notification',
   'github:list-auto-dismiss-log',
   'github:auto-dismiss-stats',
+  'notifications:digest',
   // local-repos plugin
   'local:get-folders',
   'local:add-folder',
@@ -134,6 +135,8 @@ const EXPECTED_CHANNELS = [
   'local:start-scan',
   'local:get-index-status',
   'local:start-index',
+  'local:search-files',
+  'local:semantic-search',
   'local:list-repos',
   'local:list-repos-for-folder',
   'local:open-folder',
