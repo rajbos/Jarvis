@@ -19,6 +19,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { useViewHarness, type OpenViewOptions, type ViewName } from './harness/view-harness';
+import { ORG_ACME, REPO_ROCKET } from './harness/fixtures';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const OUT_DIR = path.resolve(ROOT, process.env.JARVIS_SCREENSHOT_DIR ?? 'screenshots');
@@ -213,6 +214,24 @@ const SHOTS: Shot[] = [
     prepare: async (page) => {
       await page.getByRole('button', { name: /Update check failed/ }).click();
       await page.getByRole('button', { name: /Recent log lines/ }).click();
+    },
+  },
+  {
+    // Digest panel appended to the right of the org notifications panel.
+    name: 'setup-notif-digest', view: 'index', tab: /Setup/,
+    waitFor: ['Digest', REPO_ROCKET, '#9001 Add turbo boost to the sled launcher', 'Passed', '1 failed'],
+    prepare: async (page) => {
+      await page.locator('.discovery-toggle').click();
+      await page.locator('.org-item', { hasText: ORG_ACME }).locator('.notif-badge-clickable').first().click();
+      await page.getByRole('button', { name: /Digest/ }).click();
+    },
+  },
+  {
+    // SearchBar in Files mode: semantic hits with scores.
+    name: 'search-files', view: 'index', waitFor: ['Launch-Sled.ps1', '87%', 'semantic'],
+    prepare: async (page) => {
+      await page.locator('.search-mode-btn', { hasText: 'Files' }).click();
+      await page.locator('.search-wrap input').fill('pipeline minutes');
     },
   },
   { name: 'settings', view: 'settings', waitFor: ['Windows Startup', 'GitHub Accounts', 'MCP Server'], fullPage: true },

@@ -101,6 +101,10 @@ contextBridge.exposeInMainWorld('jarvis', {
   localGetIndexStatus: () => ipcRenderer.invoke('local:get-index-status'),
   mcpGetClientConfig: () => ipcRenderer.invoke('mcp:get-client-config'),
   localStartIndex: () => ipcRenderer.invoke('local:start-index'),
+  localSearchFiles: (query: string, opts?: { repoPath?: string; kind?: string; limit?: number }) =>
+    ipcRenderer.invoke('local:search-files', query, opts),
+  localSemanticSearch: (query: string, opts?: { repoPath?: string; limit?: number }) =>
+    ipcRenderer.invoke('local:semantic-search', query, opts),
   localListRepos: () => ipcRenderer.invoke('local:list-repos'),
   localListReposForFolder: (folderPath: string) => ipcRenderer.invoke('local:list-repos-for-folder', folderPath),
   localOpenFolder: (folderPath: string) => ipcRenderer.invoke('local:open-folder', folderPath),
@@ -431,5 +435,11 @@ contextBridge.exposeInMainWorld('jarvis', {
     const listener = (_event: unknown, payload: unknown) => callback(payload);
     ipcRenderer.on('github:auto-dismiss-complete', listener);
     return () => { ipcRenderer.removeListener('github:auto-dismiss-complete', listener); };
+  },
+  getNotificationDigest: () => ipcRenderer.invoke('notifications:digest'),
+  onNotificationDigestUpdated: (callback: (digest: unknown) => void) => {
+    const listener = (_event: unknown, digest: unknown) => callback(digest);
+    ipcRenderer.on('notifications:digest-updated', listener);
+    return () => { ipcRenderer.removeListener('notifications:digest-updated', listener); };
   },
 });

@@ -133,6 +133,39 @@ export async function streamChat(
   }
 }
 
+// ── Embeddings ────────────────────────────────────────────────────────────────
+
+/** Default embedding model when none is installed; `pull` it once to use. */
+export const DEFAULT_EMBED_MODEL = 'nomic-embed-text';
+
+/**
+ * Embed a batch of texts with Ollama's /api/embed endpoint.
+ * Returns one vector per input, in the same order.
+ */
+export async function embedTexts(model: string, inputs: string[], signal?: AbortSignal): Promise<number[][]> {
+  const response = await fetch(`${OLLAMA_BASE_URL}/api/embed`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, input: inputs }),
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(`Ollama embed error: HTTP ${response.status}`);
+  }
+  const data = (await response.json()) as { embeddings?: number[][] };
+  return data.embeddings ?? [];
+}
+
+/**
+ * Pick an embedding model from the Ollama inventory: the first model whose
+ * name mentions "embed", else null (chat-only installs fall back to FTS).
+ */
+export function pickEmbedModel(status: OllamaStatus): string | null {
+  if (!status.available) return null;
+  const embedModel = status.models.find((m) => m.name.toLowerCase().includes('embed'));
+  return embedModel ? embedModel.name : null;
+}
+
 // ── Tool-calling support ──────────────────────────────────────────────────────
 
 export interface OllamaTool {

@@ -115,7 +115,8 @@ export interface RawPullRequest {
 
 // ── Pure evaluation ───────────────────────────────────────────────────────────
 
-const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+/** Conclusions that count as a passing check (shared with the notification digest). */
+export const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 /** Checks can take a little while to register after a push — don't call the PR "check-free" too early. */
 export const CHECKS_REGISTRATION_GRACE_MS = 5 * 60 * 1000;
 
