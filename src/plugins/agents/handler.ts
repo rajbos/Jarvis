@@ -9,7 +9,7 @@ import { logger } from '../../services/logger';
 import { getConfigValue, saveDatabase } from '../../storage/database';
 import { loadGitHubPat } from '../../services/github-oauth';
 import { accessForPrimary, accessForRepo } from '../../services/github-repo-access';
-import { DEFAULT_HOST } from '../../services/github-host';
+import { DEFAULT_HOST, isValidRepoFullName } from '../../services/github-host';
 import {
   fetchAndStoreWorkflowData,
   getWorkflowSummaryForRepo,
@@ -141,6 +141,7 @@ export function registerHandlers(
       if (typeof agentId !== 'number') return { ok: false, error: 'Invalid agentId' };
       if (!['repo', 'org', 'global'].includes(scopeType)) return { ok: false, error: 'Invalid scopeType' };
       if (typeof scopeValue !== 'string' || scopeValue.length === 0) return { ok: false, error: 'Invalid scopeValue' };
+      if (scopeType === 'repo' && !isValidRepoFullName(scopeValue)) return { ok: false, error: 'Invalid repo name' };
       if (workflowFilter !== undefined && typeof workflowFilter !== 'string') return { ok: false, error: 'Invalid workflowFilter' };
 
       const model = getConfigValue(db, 'selected_ollama_model');
@@ -205,7 +206,7 @@ export function registerHandlers(
   // ── Claude Agent SDK escalation ───────────────────────────────────────────
 
   safeHandle('agents:escalation-readiness', async (_event, repoFullName: string) => {
-    if (typeof repoFullName !== 'string' || repoFullName.length === 0) {
+    if (!isValidRepoFullName(repoFullName)) {
       return { ok: false, reason: 'Invalid repository' };
     }
     const readiness = await checkEscalationReadiness(db, repoFullName);
@@ -223,6 +224,7 @@ export function registerHandlers(
     }
 
     const repoFullName = sourceSession.scope_value;
+    if (!isValidRepoFullName(repoFullName)) return { ok: false, error: 'Invalid repo name' };
     const readiness = await checkEscalationReadiness(db, repoFullName);
     if (!readiness.ok) return { ok: false, error: readiness.reason };
 
@@ -323,6 +325,12 @@ export function registerHandlers(
       ? (JSON.parse(row.action_data as string) as Record<string, unknown>)
       : {};
     const repoFullName = row.repo_full_name as string;
+    // The session's scope_value originates in agent findings JSON (LLM output),
+    // so validate it before it reaches a GitHub API call, git clone, or a path.
+    if (!isValidRepoFullName(repoFullName)) {
+      logger.warn('[Agents] Rejected finding with invalid repo full name:', JSON.stringify(repoFullName));
+      return { ok: false, error: 'Invalid repo name' };
+    }
 
     try {
       if (actionType === 'close_notifications') {
@@ -400,7 +408,8 @@ export function registerHandlers(
             { cause: assignErr },
           );
         }
-      } else if (actionType === 'clone_repo') {        const result = await dialog.showOpenDialog({
+      } else if (actionType === 'clone_repo') {
+        const result = await dialog.showOpenDialog({
           title: `Select parent folder to clone ${repoFullName} into`,
           properties: ['openDirectory', 'createDirectory'],
         });
@@ -411,6 +420,13 @@ export function registerHandlers(
         const repoName = repoFullName.split('/').pop() ?? repoFullName;
         const cloneUrl = `https://github.com/${repoFullName}.git`;
         const destDir = path.join(parentDir, repoName);
+        // Defense in depth: the validator above already blocks traversal, but
+        // never clone outside the user-selected parent folder.
+        const resolvedParent = path.resolve(parentDir);
+        const resolvedDest = path.resolve(destDir);
+        if (resolvedDest !== resolvedParent && !resolvedDest.startsWith(resolvedParent + path.sep)) {
+          return { ok: false, error: 'Clone destination would escape the selected folder' };
+        }
         await new Promise<void>((resolve, reject) => {
           execFile('git', ['clone', cloneUrl, destDir], (err) => {
             if (err) reject(new Error(`git clone failed: ${err.message}`));
@@ -443,7 +459,7 @@ export function registerHandlers(
   // instead of offering a button that would always fail.
 
   safeHandle('agents:check-copilot-availability', async (_event, repoFullName: string) => {
-    if (typeof repoFullName !== 'string' || !repoFullName.includes('/')) {
+    if (!isValidRepoFullName(repoFullName)) {
       return { available: false, reason: 'api_error', detail: 'Invalid repo name' };
     }
     const auth = await accessForRepo(db, repoFullName, DEFAULT_HOST);
@@ -454,7 +470,7 @@ export function registerHandlers(
   // ── Workflow data fetching ────────────────────────────────────────────────
 
   safeHandle('github:fetch-workflow-runs', async (_event, repoFullName: string) => {
-    if (typeof repoFullName !== 'string' || !repoFullName.includes('/')) {
+    if (!isValidRepoFullName(repoFullName)) {
       return { ok: false, error: 'Invalid repo name' };
     }
     const auth = await accessForRepo(db, repoFullName, DEFAULT_HOST);
