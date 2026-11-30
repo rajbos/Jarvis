@@ -1047,6 +1047,19 @@ export interface ReadinessStage {
   blocking: boolean;
 }
 export type CopilotReviewStatus = 'not_requested' | 'requested' | 'in_progress' | 'completed' | 'errored' | 'stale';
+export interface PrCheckDetail {
+  id: string | null;
+  name: string;
+  kind: 'check_run' | 'status';
+  status: string;
+  conclusion: string | null;
+  outcome: 'pending' | 'passed' | 'failed' | 'unknown';
+  url: string | null;
+  workflowPath: string | null;
+  runId: number | null;
+  runAttempt: number | null;
+  runUrl: string | null;
+}
 export interface PrReadiness {
   repoFullName: string;
   prNumber: number;
@@ -1058,9 +1071,15 @@ export interface PrReadiness {
   headRef: string;
   /** Base branch; null when the lookup did not return it. */
   baseRef?: string | null;
+  baseSha?: string | null;
   /** Merge state against the base branch: CONFLICTING needs a human or an agent before it can merge. */
   mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
-  checks: ReadinessStage & { total: number; pending: number; failed: number; passed: number; failedNames?: string[] };
+  checks: ReadinessStage & {
+    total: number; pending: number; failed: number; passed: number; failedNames?: string[];
+    details?: PrCheckDetail[];
+    /** False for older snapshots, unrecognised states or a truncated check-context page. */
+    detailsComplete?: boolean;
+  };
   copilotReview: ReadinessStage & { status: CopilotReviewStatus };
   /** Open PR where every gating stage has finished — ready for a human reviewer. */
   ready: boolean;

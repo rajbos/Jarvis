@@ -11,14 +11,7 @@ import {
 const HEAD = 'abcdef1234567890';
 const OLD = '0123456789abcdef';
 
-interface Ctx {
-  __typename: string;
-  name?: string;
-  status?: string;
-  conclusion?: string | null;
-  context?: string;
-  state?: string;
-}
+type Ctx = NonNullable<RawPullRequest['commits']['nodes'][number]['commit']['statusCheckRollup']>['contexts']['nodes'][number];
 
 interface PrOpts {
   state?: RawPullRequest['state'];
@@ -99,6 +92,42 @@ describe('isCopilotReviewerLogin', () => {
 });
 
 describe('evaluatePrReadiness — checks', () => {
+  it('preserves structured check/run identity and legacy status links for MCP consumers', () => {
+    const raw = makePr({
+      contexts: [
+        {
+          ...run('build', 'COMPLETED', 'FAILURE'), id: 'check-1',
+          detailsUrl: 'https://github.com/example-org/widget/actions/runs/12/job/34',
+          checkSuite: { workflowRun: {
+            databaseId: 12, runAttempt: 2, url: 'https://github.com/example-org/widget/actions/runs/12',
+            file: { path: '.github/workflows/ci.yml' },
+          } },
+        },
+        { ...status('external-ci', 'ERROR'), id: 'status-1', targetUrl: 'https://ci.example.test/run/1' },
+      ],
+    });
+    raw.baseRefOid = 'base-sha';
+    const result = evaluatePrReadiness(raw);
+    expect(result.baseSha).toBe('base-sha');
+    expect(result.checks.detailsComplete).toBe(true);
+    expect(result.checks.details).toMatchObject([
+      { id: 'check-1', name: 'build', outcome: 'failed', workflowPath: '.github/workflows/ci.yml', runId: 12, runAttempt: 2 },
+      { id: 'status-1', name: 'external-ci', kind: 'status', outcome: 'failed', url: 'https://ci.example.test/run/1', runId: null },
+    ]);
+  });
+
+  it('marks truncated, mismatched and unrecognised check data incomplete without changing dashboard readiness', () => {
+    const truncated = evaluatePrReadiness(makePr({ contexts: [run('build', 'COMPLETED', 'SUCCESS')], totalCount: 101 }));
+    expect(truncated.ready).toBe(true);
+    expect(truncated.checks.detailsComplete).toBe(false);
+    const mismatch = makePr({ contexts: [run('build', 'COMPLETED', 'FAILURE')] });
+    mismatch.commits.nodes[0].commit.oid = OLD;
+    expect(evaluatePrReadiness(mismatch).checks.detailsComplete).toBe(false);
+    const unknown = evaluatePrReadiness(makePr({ contexts: [run('build', 'COMPLETED', 'FUTURE_CONCLUSION')] }));
+    expect(unknown.checks.detailsComplete).toBe(false);
+    expect(unknown.checks.details?.[0].outcome).toBe('unknown');
+  });
+
   it('is not ready while any check is still running', () => {
     const r = evaluatePrReadiness(makePr({
       contexts: [run('build', 'COMPLETED', 'SUCCESS'), run('test', 'IN_PROGRESS'), status('ci/legacy', 'PENDING')],

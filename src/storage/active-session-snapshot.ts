@@ -1,0 +1,106 @@
+import type { Database as SqlJsDatabase } from 'sql.js';
+import { z } from 'zod';
+import type { ActiveSessionsSnapshot } from '../plugins/types';
+
+export const ACTIVE_SESSION_SNAPSHOT_KEY = 'active_sessions_snapshot_v1';
+
+const nullableText = z.string().nullable();
+const count = z.number().int().nonnegative();
+const timestamp = z.iso.datetime({ offset: true });
+
+const checkSchema = z.object({
+  id: nullableText,
+  name: z.string(),
+  kind: z.enum(['check_run', 'status']),
+  status: z.string(),
+  conclusion: nullableText,
+  outcome: z.enum(['pending', 'passed', 'failed', 'unknown']),
+  url: nullableText,
+  workflowPath: nullableText,
+  runId: count.nullable(),
+  runAttempt: count.nullable(),
+  runUrl: nullableText,
+});
+
+const sourceSchema = z.object({
+  ok: z.boolean(),
+  count,
+  skipped: z.boolean().default(false),
+});
+
+// Parsing strips fields not explicitly allowed here, on both write and read.
+export const activeSessionSnapshotSchema = z.object({
+  version: z.literal(1),
+  refreshedAt: timestamp,
+  sources: z.object({
+    copilotLocal: sourceSchema,
+    claudeLocal: sourceSchema,
+    copilotCloud: sourceSchema,
+  }),
+  entries: z.array(z.object({
+    session: z.object({
+      key: z.string().min(1),
+      provider: z.enum(['copilot', 'claude']),
+      origin: z.enum(['local', 'cloud']),
+      client: z.string(),
+      sessionId: z.string().min(1),
+      title: nullableText.transform((s) => s?.slice(0, 500) ?? null),
+      cwd: nullableText,
+      repoFullName: nullableText,
+      branch: nullableText,
+      activity: z.enum(['working', 'idle', 'waiting_for_user', 'queued', 'completed', 'failed', 'unknown']),
+      startedAt: nullableText,
+      updatedAt: nullableText,
+      entrypoint: nullableText.default(null),
+    }),
+    prLookupFailed: z.boolean(),
+    pr: z.object({
+      repoFullName: z.string(),
+      prNumber: z.number().int().positive(),
+      title: z.string().transform((s) => s.slice(0, 500)),
+      url: z.string(),
+      state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+      isDraft: z.boolean(),
+      headSha: z.string().min(1),
+      headRef: z.string().min(1),
+      baseRef: nullableText.default(null),
+      baseSha: nullableText.default(null),
+      mergeable: z.enum(['MERGEABLE', 'CONFLICTING', 'UNKNOWN']).default('UNKNOWN'),
+      ready: z.boolean(),
+      checkedAt: timestamp,
+      waitingOn: z.array(z.enum(['checks', 'copilot_review'])),
+      checks: z.object({
+        total: count,
+        pending: count,
+        failed: count,
+        passed: count,
+        blocking: z.boolean(),
+        details: z.array(checkSchema).default([]),
+        detailsComplete: z.boolean().default(false),
+      }),
+      copilotReview: z.object({
+        status: z.enum(['not_requested', 'requested', 'in_progress', 'completed', 'errored', 'stale']),
+      }),
+    }).nullable(),
+  })),
+});
+
+export type CachedActiveSession = z.infer<typeof activeSessionSnapshotSchema>['entries'][number];
+
+export function recordActiveSessionSnapshot(db: SqlJsDatabase, snapshot: ActiveSessionsSnapshot): void {
+  const parsed = activeSessionSnapshotSchema.safeParse({
+    version: 1,
+    refreshedAt: snapshot.refreshedAt,
+    sources: snapshot.sources,
+    entries: snapshot.entries.map((entry) => ({
+      session: entry.session,
+      pr: entry.pr,
+      prLookupFailed: !!entry.prError,
+    })),
+  });
+  if (!parsed.success) throw new Error('Invalid active-session snapshot; not persisted.');
+  db.run(
+    'INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [ACTIVE_SESSION_SNAPSHOT_KEY, JSON.stringify(parsed.data)],
+  );
+}

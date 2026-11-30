@@ -58,6 +58,7 @@ import {
 import { collectActiveSessions } from '../../src/services/active-sessions';
 import { saveDatabase } from '../../src/storage/database';
 import { ghCliFallbacks } from '../../src/services/github-repo-access';
+import { triageActiveSessions } from '../../src/mcp-server/tools/active-sessions';
 
 function pr(overrides: Partial<PrReadiness> = {}): PrReadiness {
   const stage = { light: 'green' as const, label: 'ok', detail: 'ok', blocking: false };
@@ -138,6 +139,20 @@ describe('recordReadiness', () => {
 });
 
 describe('refreshActiveSessions', () => {
+  it('publishes the sweep for MCP and replaces it even when the last session disappears', async () => {
+    vi.mocked(collectActiveSessions).mockResolvedValue(snapshotWith([pr()]));
+    await refreshActiveSessions(db, () => null);
+    const read = () => triageActiveSessions(db, { now: Date.parse('2026-03-01T00:00:00Z') });
+    expect(read()).toMatchObject({ ok: true, value: { total: 1, items: [{ session: { sessionId: 's0' } }] } });
+    expect(vi.mocked(collectActiveSessions).mock.calls[0][0].strict).toBe(true);
+
+    vi.mocked(collectActiveSessions).mockResolvedValue(snapshotWith([]));
+    vi.mocked(saveDatabase).mockClear();
+    await refreshActiveSessions(db, () => null);
+    expect(read()).toMatchObject({ ok: true, value: { total: 0, items: [] } });
+    expect(saveDatabase).toHaveBeenCalledTimes(1);
+  });
+
   it('persists readiness, notifies once and pushes the snapshot to the renderer', async () => {
     vi.mocked(collectActiveSessions).mockResolvedValue(snapshotWith([pr(), pr({ prNumber: 2, ready: false, waitingOn: ['checks'] })]));
     const send = vi.fn();
