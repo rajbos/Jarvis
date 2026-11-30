@@ -18,6 +18,7 @@ import {
   discoverCopilotLocalSessions,
   type LocalSessionDiscoveryOptions,
 } from './local-agent-sessions';
+import { discoverMistralVibeLocalSessions } from './mistral-vibe-sessions';
 import { attachLocalSessionUsage, type AnalyzeSessionFile } from './local-session-usage';
 import {
   cloudStateToActivity,
@@ -282,6 +283,7 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
   const sources: ActiveSessionsSnapshot['sources'] = {
     copilotLocal: { ok: true, count: 0 },
     claudeLocal: { ok: true, count: 0 },
+    mistralVibeLocal: { ok: true, count: 0 },
     copilotCloud: { ok: true, count: 0 },
   };
   const fail = (err: unknown): ActiveSessionSourceStatus => ({ ok: false, count: 0, error: err instanceof Error ? err.message : String(err) });
@@ -290,10 +292,17 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
   let mirroredTasks = new Map<string, string>();
   const localSessions: ActiveAgentSession[] = [];
   const discovery = { ...options, timer };
-  const [copilotResult, claudeResult] = await Promise.allSettled([
+  const [copilotResult, claudeResult, vibeResult] = await Promise.allSettled([
     timer.time('copilotLocal', async () => discoverCopilotLocalSessions(discovery)),
     timer.time('claudeLocal', async () => discoverClaudeLocalSessions(discovery)),
+    timer.time('mistralVibeLocal', async () => discoverMistralVibeLocalSessions(discovery)),
   ]);
+  if (vibeResult.status === 'fulfilled') {
+    localSessions.push(...vibeResult.value);
+    sources.mistralVibeLocal = { ok: true, count: vibeResult.value.length };
+  } else {
+    sources.mistralVibeLocal = fail(vibeResult.reason);
+  }
   if (copilotResult.status === 'fulfilled') {
     mirroredTasks = copilotResult.value.mirroredTasks;
     localSessions.push(...copilotResult.value.sessions);

@@ -96,6 +96,7 @@ function snapshotWith(prs: PrReadiness[]): ActiveSessionsSnapshot {
     sources: {
       copilotLocal: { ok: true, count: prs.length },
       claudeLocal: { ok: true, count: 0 },
+      mistralVibeLocal: { ok: true, count: 0 },
       copilotCloud: { ok: false, count: 0, error: 'Agent tasks API 403' },
     },
     readyCount: prs.filter((p) => p.ready).length,

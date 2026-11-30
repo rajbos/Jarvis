@@ -980,7 +980,7 @@ export interface GitHubAccountAssignment {
 
 // ── Active agent sessions + PR review readiness types ─────────────────────────
 /** Which AI coding agent drives a session. */
-export type AgentProvider = 'copilot' | 'claude';
+export type AgentProvider = 'copilot' | 'claude' | 'mistral-vibe';
 /** Where the session runs: on this machine, or in GitHub's cloud. */
 export type AgentSessionOrigin = 'local' | 'cloud';
 export type AgentActivity =
@@ -1096,6 +1096,7 @@ export interface ActiveSessionsSnapshot {
   sources: {
     copilotLocal: ActiveSessionSourceStatus;
     claudeLocal: ActiveSessionSourceStatus;
+    mistralVibeLocal: ActiveSessionSourceStatus;
     copilotCloud: ActiveSessionSourceStatus;
   };
   readyCount: number;
