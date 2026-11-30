@@ -34,6 +34,115 @@ export function resolveDirectory(folderPath: string): string | null {
   }
 }
 
+// ── cmd.exe argument safety ───────────────────────────────────────────────────
+//
+// When a process has to be spawned through cmd.exe (e.g. an npm `.cmd` shim
+// on Windows, which CreateProcess cannot execute directly), every argument
+// crosses a real shell command line. cmd.exe expands %VAR% even inside double
+// quotes and treats &, |, <, >, ^ as command operators, so a raw argument is
+// a command-injection vector. The helpers below detect that risk and make a
+// single argument safe — or refuse when it cannot be made safe.
+
+/** Characters cmd.exe treats specially anywhere on a command line. */
+const CMD_METACHARACTERS = /[%&|<>^"`\r\n]/;
+
+/** Additional characters that force quoting (literal inside quotes for cmd). */
+const CMD_QUOTE_TRIGGERS = /[\s()!]/;
+
+/**
+ * True when `arg` contains characters cmd.exe would interpret as shell syntax
+ * (%VAR% expansion, command separators, redirection, quoting, newlines).
+ */
+export function hasCmdShellMetacharacters(arg: string): boolean {
+  return CMD_METACHARACTERS.test(arg);
+}
+
+/** Thrown when an argument cannot be made safe for a cmd.exe command line. */
+export class UnsafeCmdArgError extends Error {
+  constructor(reason: string) {
+    super(`Argument cannot be passed safely through cmd.exe: ${reason}`);
+    this.name = 'UnsafeCmdArgError';
+  }
+}
+
+/**
+ * Make a single argument safe for a cmd.exe command line.
+ *
+ * Plain arguments (no whitespace, no cmd metacharacters) pass through
+ * unchanged. Anything else is wrapped in double quotes — which makes &, |,
+ * <, >, ^, backticks and parentheses literal — with embedded quotes doubled.
+ * `%` and control characters cannot be escaped on a cmd.exe command line
+ * (percent expansion happens even inside quotes), so those throw
+ * UnsafeCmdArgError: route such content via stdin or a temp file instead.
+ * Never log the argument's contents when reporting this.
+ */
+export function escapeCmdArg(arg: string): string {
+  if (arg.length === 0) return '""';
+  if (!hasCmdShellMetacharacters(arg) && !CMD_QUOTE_TRIGGERS.test(arg)) return arg;
+  if (/[%\r\n]/.test(arg)) {
+    logger.warn(
+      `[process-launch] Refusing to pass an argument of length ${arg.length} through cmd.exe ` +
+      '(% and control characters cannot be escaped on a command line); use stdin or a file instead.',
+    );
+    throw new UnsafeCmdArgError('argument contains % or a control character');
+  }
+  return `"${arg.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Build a full cmd.exe command line from a file and its arguments, with every
+ * element escaped via escapeCmdArg(). Pair with:
+ *   spawn(comspec, ['/d', '/s', '/c', `"${commandLine}"`], { windowsVerbatimArguments: true })
+ */
+export function buildCmdCommandLine(file: string, args: string[]): string {
+  return [file, ...args].map(escapeCmdArg).join(' ');
+}
+
+// ── Executable resolution ─────────────────────────────────────────────────────
+
+const executablePathCache = new Map<string, string | null>();
+
+function findExecutableOnPath(name: string): string | null {
+  const ext = path.extname(name).toLowerCase();
+  // Only .exe/.com can be executed by CreateProcess without a shell; .bat/.cmd
+  // shims (e.g. the npm-installed CLI) must go through cmd.exe.
+  const candidates = ext === '.exe' || ext === '.com' ? [name] : [`${name}.exe`, `${name}.com`];
+  const hasDir = path.isAbsolute(name) || name.includes('\\') || name.includes('/');
+  const dirs = hasDir ? [''] : (process.env.PATH ?? '').split(';');
+  for (const rawDir of dirs) {
+    const dir = rawDir.replace(/^"|"$/g, '');
+    for (const candidate of candidates) {
+      const full = path.join(dir, candidate);
+      try {
+        if (fs.statSync(full).isFile()) return full;
+      } catch {
+        // Not present in this directory — keep looking.
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Windows only: resolve `name` to a directly executable file (.exe/.com) on
+ * PATH, so it can be spawned WITHOUT a shell and arguments never cross a
+ * command line. Returns null when only shell shims (.bat/.cmd) exist, or on
+ * non-Windows platforms (where the caller spawns `name` directly).
+ * Result is cached per name; pass force to re-probe (tests).
+ */
+export function resolveExecutableOnPath(name: string, force = false): string | null {
+  if (process.platform !== 'win32') return null;
+  if (!force && executablePathCache.has(name)) return executablePathCache.get(name) ?? null;
+  const resolved = findExecutableOnPath(name);
+  executablePathCache.set(name, resolved);
+  return resolved;
+}
+
+/** Test-only: clear the cached PATH resolution. */
+export function resetExecutablePathCache(): void {
+  executablePathCache.clear();
+}
+
 /**
  * Open a terminal in `cwd`, running `command` (with `args`) in it when given.
  * Prefers Windows Terminal; falls back to the classic command prompt, which
