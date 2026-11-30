@@ -65,6 +65,26 @@ export function isGitHubApiUrl(url: string): boolean {
   return /^https:\/\/api\.github\.com\//.test(url) || /^https:\/\/api\.[a-z0-9-]+\.ghe\.com\//i.test(url);
 }
 
+// ── Repo full names (`owner/repo`) ───────────────────────────────────────────
+//
+// Agent findings are LLM output (partly influenced by untrusted repo and
+// notification content), so a `repo_full_name` that originates there is
+// untrusted too. Before such a value reaches a git clone URL, a GitHub API
+// path, or a filesystem path, validate it against GitHub's owner/repo naming
+// rules. The charset blocks path separators (`/`, `\`), whitespace, URL
+// metacharacters (`?`, `#`, `%`, …) and non-ASCII; `.`/`..` segments and a
+// leading `-` are rejected separately (traversal / git-option injection).
+
+const REPO_FULL_NAME_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+
+/** True when `value` is a well-formed `owner/repo` (each segment 1–100 chars of GitHub's allowed set). */
+export function isValidRepoFullName(value: unknown): value is string {
+  if (typeof value !== 'string' || !REPO_FULL_NAME_RE.test(value)) return false;
+  const [owner, repo] = value.split('/');
+  return owner !== '.' && owner !== '..' && repo !== '.' && repo !== '..'
+    && !owner.startsWith('-') && !repo.startsWith('-');
+}
+
 // ── Account ids ──────────────────────────────────────────────────────────────
 // One string identifies an account everywhere (config keys, assignments, UI):
 // the bare login on github.com (so all existing data stays valid) and

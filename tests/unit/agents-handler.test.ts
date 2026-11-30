@@ -82,13 +82,37 @@ vi.mock('../../src/services/claude-agent', async (importOriginal) => {
   };
 });
 
+// execFile is mocked so clone_repo tests can assert git was (or was not)
+// invoked; the default implementation reports success via the callback.
+vi.mock('child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('child_process')>();
+  return {
+    ...actual,
+    execFile: vi.fn((...args: unknown[]) => {
+      const cb = args[args.length - 1];
+      if (typeof cb === 'function') (cb as (err: Error | null) => void)(null);
+    }),
+  };
+});
+
+// githubRequest stands in for every direct GitHub API call the handlers make.
+vi.mock('../../src/services/github-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/github-api')>();
+  return { ...actual, githubRequest: vi.fn() };
+});
+
 import { registerHandlers, abortAllAgentSessions } from '../../src/plugins/agents/handler';
 import { runAgentSession } from '../../src/plugins/agents/runner';
 import { checkClaudeRateLimit } from '../../src/services/claude';
 import { resolveAccessToken } from '../../src/plugins/claude/handler';
 import { detectClaudeCli } from '../../src/services/claude-agent';
-import { createGitHubIssue, getWorkflowSummaryForRepo } from '../../src/services/github-workflows';
+import { createGitHubIssue, fetchAndStoreWorkflowData, getWorkflowSummaryForRepo } from '../../src/services/github-workflows';
 import { accessForPrimary, accessForRepo } from '../../src/services/github-repo-access';
+import { execFile } from 'child_process';
+import { dialog } from 'electron';
+import * as path from 'path';
+import { githubRequest } from '../../src/services/github-api';
+import { isValidRepoFullName } from '../../src/services/github-host';
 
 /** Every account lookup (primary and per-repo) answers with `access`. */
 function setAccess(access: Awaited<ReturnType<typeof accessForRepo>>): void {
@@ -123,6 +147,8 @@ function linkLocalRepo(db: SqlJsDatabase, repoFullName: string, localPath: strin
   );
 }
 
+let agentNameSeq = 0;
+
 /** Insert an already-approved agent_findings row (with its parent session) and return its id. */
 function insertApprovedFinding(
   db: SqlJsDatabase,
@@ -130,9 +156,11 @@ function insertApprovedFinding(
   actionData: Record<string, unknown> | null,
   repoFullName = 'owner/repo',
 ): number {
+  // agent_definitions.name is UNIQUE, so each seeded agent gets a fresh name.
   db.run(
     `INSERT INTO agent_definitions (name, description, system_prompt, tools_allowed)
-     VALUES ('Test Agent', 'Desc', 'Prompt', '[]')`,
+     VALUES (?, 'Desc', 'Prompt', '[]')`,
+    [`Test Agent ${++agentNameSeq}`],
   );
   const agentId = (db.exec('SELECT last_insert_rowid() AS id')[0].values[0][0]) as number;
 
@@ -267,6 +295,14 @@ describe('Agents plugin — IPC handlers', () => {
       expect(result).toEqual({ ok: false, error: 'Invalid scopeValue' });
     });
 
+    it('returns error for an unsafe repo scopeValue and does not start a session', async () => {
+      const result = await callHandler('agents:run', 1, 'repo', 'a/..\\..\\evil');
+      expect(result).toEqual({ ok: false, error: 'Invalid repo name' });
+      expect(mockRunAgentSession).not.toHaveBeenCalled();
+      const rows = db.exec('SELECT COUNT(*) AS c FROM agent_sessions');
+      expect(rows[0].values[0][0]).toBe(0);
+    });
+
     it('returns error for non-string workflowFilter', async () => {
       const result = await callHandler('agents:run', 1, 'repo', 'owner/repo', 42);
       expect(result).toEqual({ ok: false, error: 'Invalid workflowFilter' });
@@ -383,6 +419,46 @@ describe('Agents plugin — IPC handlers', () => {
     });
   });
 
+  // ── isValidRepoFullName ─────────────────────────────────────────────────────
+
+  describe('isValidRepoFullName', () => {
+    it('accepts well-formed owner/repo names', () => {
+      expect(isValidRepoFullName('owner/repo')).toBe(true);
+      expect(isValidRepoFullName('example-org/repo.name_1-x')).toBe(true);
+      expect(isValidRepoFullName('A9/b')).toBe(true);
+      expect(isValidRepoFullName('a/.github')).toBe(true);
+    });
+
+    it('rejects malformed, traversal, and oversized values', () => {
+      const rejected: unknown[] = [
+        'a/..',
+        'a/..\\..\\evil',
+        'a/.',
+        'a b/c',
+        'a/b/c',
+        '',
+        'a/',
+        '/b',
+        'öwner/repo',
+        'owner/répo',
+        `${'x'.repeat(101)}/repo`,
+        `owner/${'y'.repeat(101)}`,
+        'a/b?c=d',
+        'a/b#c',
+        'https://github.com/a/b',
+        '-owner/repo',
+        'owner/-repo',
+        null,
+        undefined,
+        42,
+        {},
+      ];
+      for (const value of rejected) {
+        expect(isValidRepoFullName(value)).toBe(false);
+      }
+    });
+  });
+
   // ── agents:execute-finding ──────────────────────────────────────────────────
 
   describe('agents:execute-finding', () => {
@@ -480,6 +556,64 @@ describe('Agents plugin — IPC handlers', () => {
         expect(result.error).toMatch(/secondary rate limit/);
       });
     });
+
+    describe('repo full name validation', () => {
+      it('rejects an invalid repo full name for every action type before any side effect', async () => {
+        const actionTypes = ['create_issue', 'assign_copilot', 'clone_repo', 'close_notifications'];
+        const badRepos = [
+          'a/..',
+          'a/..\\..\\evil',
+          'a b/c',
+          'a/b/c',
+          '',
+          'a/',
+          '/b',
+          'öwner/repo',
+          `${'x'.repeat(101)}/repo`,
+        ];
+        for (const actionType of actionTypes) {
+          for (const badRepo of badRepos) {
+            const findingId = insertApprovedFinding(db, actionType, { notification_ids: ['n1'] }, badRepo);
+            const result = await callHandler('agents:execute-finding', findingId) as { ok: boolean; error?: string };
+            expect(result.ok).toBe(false);
+            expect(result.error).toBe('Invalid repo name');
+          }
+        }
+        // No git clone, no GitHub API call, no auth lookup, no folder picker.
+        expect(execFile).not.toHaveBeenCalled();
+        expect(githubRequest).not.toHaveBeenCalled();
+        expect(accessForPrimary).not.toHaveBeenCalled();
+        expect(accessForRepo).not.toHaveBeenCalled();
+        expect(createGitHubIssue).not.toHaveBeenCalled();
+        expect(checkCopilotAssignable).not.toHaveBeenCalled();
+        expect(assignCopilotToIssue).not.toHaveBeenCalled();
+        expect(dialog.showOpenDialog).not.toHaveBeenCalled();
+        // Nothing was marked executed.
+        const rows = db.exec('SELECT COUNT(*) AS c FROM agent_findings WHERE executed_at IS NOT NULL');
+        expect(rows[0].values[0][0]).toBe(0);
+      });
+
+      it('clone_repo with a valid repo clones into a directory inside the selected parent folder', async () => {
+        const parentDir = path.join(process.cwd(), 'selected-parent');
+        vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: [parentDir] });
+        const findingId = insertApprovedFinding(db, 'clone_repo', null, 'example-org/repo');
+
+        const result = await callHandler('agents:execute-finding', findingId) as { ok: boolean; error?: string };
+        expect(result).toEqual({ ok: true });
+
+        expect(execFile).toHaveBeenCalledTimes(1);
+        const [cmd, args] = vi.mocked(execFile).mock.calls[0] as unknown as [string, string[]];
+        expect(cmd).toBe('git');
+        expect(args[0]).toBe('clone');
+        expect(args[1]).toBe('https://github.com/example-org/repo.git');
+        expect(args[2]).toBe(path.join(parentDir, 'repo'));
+        expect(path.resolve(args[2]).startsWith(path.resolve(parentDir) + path.sep)).toBe(true);
+
+        const row = db.exec('SELECT executed_at, execution_error FROM agent_findings WHERE id = ?', [findingId]);
+        expect(row[0].values[0][0]).not.toBeNull();
+        expect(row[0].values[0][1]).toBeNull();
+      });
+    });
   });
 
   // ── agents:check-copilot-availability ───────────────────────────────────────
@@ -488,6 +622,13 @@ describe('Agents plugin — IPC handlers', () => {
     it('returns unavailable for an invalid repo name', async () => {
       const result = await callHandler('agents:check-copilot-availability', 'norepo') as { available: boolean };
       expect(result.available).toBe(false);
+    });
+
+    it('returns unavailable for a traversal-style repo name without an API call', async () => {
+      const result = await callHandler('agents:check-copilot-availability', 'a/..\\..\\evil');
+      expect(result).toEqual({ available: false, reason: 'api_error', detail: 'Invalid repo name' });
+      expect(accessForRepo).not.toHaveBeenCalled();
+      expect(checkCopilotAssignable).not.toHaveBeenCalled();
     });
 
     it('returns not_authenticated when no GitHub auth is stored', async () => {
@@ -518,6 +659,13 @@ describe('Agents plugin — IPC handlers', () => {
     it('returns error for non-string repo name', async () => {
       const result = await callHandler('github:fetch-workflow-runs', 123);
       expect(result).toEqual({ ok: false, error: 'Invalid repo name' });
+    });
+
+    it('returns error for a traversal-style repo name without an API call', async () => {
+      const result = await callHandler('github:fetch-workflow-runs', 'a/..');
+      expect(result).toEqual({ ok: false, error: 'Invalid repo name' });
+      expect(accessForRepo).not.toHaveBeenCalled();
+      expect(fetchAndStoreWorkflowData).not.toHaveBeenCalled();
     });
 
     it('returns error when not authenticated', async () => {
@@ -582,6 +730,14 @@ describe('Agents plugin — IPC handlers', () => {
     it('returns not-ready for an invalid repo name', async () => {
       const result = await callHandler('agents:escalation-readiness', '');
       expect(result).toEqual({ ok: false, reason: 'Invalid repository' });
+    });
+
+    it('returns not-ready for a traversal-style repo name without probing anything', async () => {
+      const result = await callHandler('agents:escalation-readiness', 'a/..\\..\\evil');
+      expect(result).toEqual({ ok: false, reason: 'Invalid repository' });
+      expect(mockDetectClaudeCli).not.toHaveBeenCalled();
+      expect(mockResolveAccessToken).not.toHaveBeenCalled();
+      expect(mockCheckClaudeRateLimit).not.toHaveBeenCalled();
     });
 
     it('returns not-ready when the repo has no local clone', async () => {
@@ -665,6 +821,24 @@ describe('Agents plugin — IPC handlers', () => {
 
       const result = await callHandler('agents:escalate', sessionId);
       expect(result).toEqual({ ok: false, error: 'Escalation is only available for repo-scoped sessions' });
+    });
+
+    it('returns error when the source session scope is not a valid repo name', async () => {
+      db.run(
+        `INSERT INTO agent_definitions (name, description, system_prompt, tools_allowed)
+         VALUES ('Bad Scope Agent', 'Desc', 'Prompt', '[]')`,
+      );
+      const agentId = db.exec('SELECT last_insert_rowid()')[0].values[0][0] as number;
+      db.run(
+        `INSERT INTO agent_sessions (agent_id, scope_type, scope_value, status, provider)
+         VALUES (?, 'repo', 'a/..', 'completed', 'ollama')`,
+        [agentId],
+      );
+      const sessionId = db.exec('SELECT last_insert_rowid()')[0].values[0][0] as number;
+
+      const result = await callHandler('agents:escalate', sessionId);
+      expect(result).toEqual({ ok: false, error: 'Invalid repo name' });
+      expect(mockRunAgentSession).not.toHaveBeenCalled();
     });
 
     it('returns the readiness reason when escalation is not ready (no local clone)', async () => {
