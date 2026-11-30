@@ -85,6 +85,19 @@ describe('loadConfig', () => {
     // Scopes should remain from defaults
     expect(config.github.scopes).toContain('repo');
   });
+
+  it('still reads a legacy plaintext bridge.token (deprecated — migration only)', () => {
+    const configPath = path.join(tmpDir, 'config.json');
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ bridge: { token: 'legacy-bridge-token' } }),
+      'utf-8',
+    );
+    const config = loadConfig();
+    // Read so the browser bridge can migrate the value into encrypted
+    // bridge-token.bin storage; never written by new code.
+    expect(config.bridge?.token).toBe('legacy-bridge-token');
+  });
 });
 
 // ── saveConfig ────────────────────────────────────────────────────────────────

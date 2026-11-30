@@ -98,6 +98,7 @@ Once the Jarvis desktop app is running, the badge on the extension icon will tur
 - The WebSocket server only binds to `127.0.0.1` (loopback), so it is **not accessible** from other machines on your network.
 - All commands originate from your local Jarvis app — no external service ever sends commands to the extension.
 - The extension never sends your browsing data anywhere except back to your local Jarvis instance.
+- The pairing token is never stored in plaintext on disk by the desktop app: Jarvis keeps it AES-256-GCM encrypted in `%APPDATA%\Jarvis\bridge-token.bin` (mode 0600, key protected by the OS credential store). `config.json` no longer contains it — a plaintext `bridge.token` from an older version is migrated automatically on first launch, keeping the same value so already-paired extensions stay paired.
 
 ## Skill Instructions Format
 

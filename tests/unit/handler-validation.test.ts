@@ -59,9 +59,23 @@ vi.mock('node:child_process', () => ({
   execFile: vi.fn(),
 }));
 
-vi.mock('node:fs', () => ({
-  statSync: statSyncMock,
-}));
+vi.mock('node:fs', () => {
+  // statSync is asserted on by the local-repos handlers; the browser bridge's
+  // encrypted token storage (bridge-token.bin) also calls into fs during
+  // registerIpcHandlers, so provide no-op versions that never touch the disk
+  // (getConfigDir is mocked to /mock/jarvis/config below).
+  const fsMock = {
+    statSync: statSyncMock,
+    existsSync: vi.fn(() => false),
+    mkdirSync: vi.fn(),
+    writeFileSync: vi.fn(),
+    readFileSync: vi.fn(() => {
+      throw new Error('ENOENT: mocked fs');
+    }),
+    chmodSync: vi.fn(),
+  };
+  return { ...fsMock, default: fsMock };
+});
 
 vi.mock('../../src/storage/database', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/storage/database')>();
