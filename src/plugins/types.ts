@@ -2021,6 +2021,8 @@ export interface JarvisApi {
   setGitHubAccountBudget(accountId: string, credits: number | null): Promise<{ ok: true; budgetCredits: number | null } | IpcErrorResponse>;
   addGitHubHostAccount(host: string, pat: string): Promise<{ ok: true; account: string; login: string } | IpcErrorResponse>;
   setPrimaryGitHubAccount(login: string): Promise<{ ok: true } | IpcErrorResponse>;
+  /** Replace the PAT of an existing GHE.com account; rejects a token that belongs to a different user. */
+  updateGitHubHostAccountPat(accountId: string, pat: string): Promise<{ ok: true; account: string; login: string } | IpcErrorResponse>;
   removeGitHubAccount(accountId: string): Promise<{ ok: true } | IpcErrorResponse>;
   setGitHubAccountAssignment(scope: 'owner' | 'repo', key: string, login: string | null): Promise<{ ok: true; assignments: GitHubAccountAssignment[] } | IpcErrorResponse>;
   syncGitHubAccountsFromGitConfig(): Promise<{ ok: true; imported: number; keptManual: number; assignments: GitHubAccountAssignment[] } | IpcErrorResponse>;

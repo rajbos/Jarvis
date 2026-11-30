@@ -277,6 +277,7 @@ function defaultResponses(f: Fixtures): Responses {
     setGitHubAccountBudget: { ok: true, budgetCredits: null },
     addGitHubHostAccount: { ok: true, account: 'new-user@fixture.ghe.com', login: 'new-user' },
     setPrimaryGitHubAccount: ok,
+    updateGitHubHostAccountPat: { ok: true, account: 'fixture-bob@fixture.ghe.com', login: 'fixture-bob' },
     removeGitHubAccount: ok,
     setGitHubAccountAssignment: { ok: true, assignments: f.githubAccounts.assignments },
     syncGitHubAccountsFromGitConfig: { ok: true, imported: 0, keptManual: 0, assignments: [] },
