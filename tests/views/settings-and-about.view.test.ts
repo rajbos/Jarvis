@@ -47,6 +47,34 @@ describe('settings window', () => {
   });
 });
 
+describe('settings window — personal access token', () => {
+  const validPat = { hasPat: true, expired: false, login: FIXTURE_USER, name: 'Test User' } as const;
+
+  it('replaces a valid PAT in place without removing it first', async () => {
+    const view = await harness.open('settings', { responses: { getPatStatus: validPat } });
+    const { page } = view;
+    await page.getByRole('button', { name: 'Update token' }).click();
+    await page.getByLabel('Enter the new token to replace your current PAT').fill('fixture-new-pat-not-real');
+    await page.getByRole('button', { name: 'Update', exact: true }).click();
+    await expect.poll(async () => (await view.calls('savePat')).map((c) => c.args[0])).toEqual([
+      'fixture-new-pat-not-real',
+    ]);
+    expect(await view.calls('deletePat')).toEqual([]);
+    await expectCleanRender(view);
+  });
+
+  it('cancels an update without saving', async () => {
+    const view = await harness.open('settings', { responses: { getPatStatus: validPat } });
+    const { page } = view;
+    await page.getByRole('button', { name: 'Update token' }).click();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => page.getByRole('button', { name: 'Update token' }).isEnabled()).toBe(true);
+    expect(await page.getByLabel('Enter the new token to replace your current PAT').count()).toBe(0);
+    expect(await view.calls('savePat')).toEqual([]);
+    await expectCleanRender(view);
+  });
+});
+
 describe('settings window — GitHub accounts', () => {
   it('shows each account with its usage and the owner → account mapping', async () => {
     const view = await harness.open('settings');

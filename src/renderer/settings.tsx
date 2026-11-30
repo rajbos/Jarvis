@@ -371,6 +371,7 @@ function PatSection() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [runningDiscovery, setRunningDiscovery] = useState(false);
+  const [updating, setUpdating] = useState(false);
 
   const refresh = async () => {
     try {
@@ -403,8 +404,15 @@ function PatSection() {
     } else {
       setPatInput('');
       setError('');
+      setUpdating(false);
       await refresh();
     }
+  };
+
+  const cancelUpdate = () => {
+    setUpdating(false);
+    setPatInput('');
+    setError('');
   };
 
   const handleRemove = async () => {
@@ -436,9 +444,11 @@ function PatSection() {
           that rely on it (like org repo discovery) will fail until you enter a new token below.
         </div>
       )}
-      {(!status?.hasPat || status.expired) && (
+      {(!status?.hasPat || status.expired || updating) && (
         <div>
-          <label for="pat-input">Enter token to add or replace PAT</label>
+          <label for="pat-input">
+            {updating ? 'Enter the new token to replace your current PAT' : 'Enter token to add or replace PAT'}
+          </label>
           <div class="btn-row" style={{ marginTop: 0 }}>
             <input
               type="password"
@@ -448,8 +458,13 @@ function PatSection() {
               onInput={(e: Event) => setPatInput((e.target as HTMLInputElement).value)}
             />
             <button class="btn-save" onClick={handleSave} disabled={saving}>
-              {saving ? 'Saving...' : 'Save'}
+              {saving ? 'Saving...' : updating ? 'Update' : 'Save'}
             </button>
+            {updating && (
+              <button class="btn-secondary" onClick={cancelUpdate} disabled={saving}>
+                Cancel
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -467,6 +482,13 @@ function PatSection() {
               disabled={runningDiscovery}
             >
               {runningDiscovery ? 'Running\u2026' : 'Run PAT Discovery'}
+            </button>
+            <button
+              class="btn-secondary"
+              onClick={() => { setUpdating(true); setError(''); }}
+              disabled={updating}
+            >
+              Update token
             </button>
             <div style={{ flex: 1 }} />
             <button class="btn-danger" onClick={handleRemove}>
