@@ -25,6 +25,15 @@ function ProviderIcon({ provider }: { provider: AgentProvider }) {
       </span>
     );
   }
+  if (provider === 'mistral-vibe') {
+    return (
+      <span class="as-provider as-provider--vibe" title="Mistral Vibe" aria-label="Mistral Vibe">
+        <svg viewBox="0 0 24 24" width={18} height={18} aria-hidden="true">
+          <path fill="currentColor" d="M3 3h4v4H3zM17 3h4v4h-4zM7 7h4v4H7zM13 7h4v4h-4zM10 11h4v4h-4zM3 15h4v4H3zM17 15h4v4h-4z" />
+        </svg>
+      </span>
+    );
+  }
   return (
     <span class="as-provider as-provider--copilot" title="GitHub Copilot">
       <CopilotIcon size={18} />
@@ -111,6 +120,7 @@ function openHint(entry: ActiveSessionEntry): string {
     return 'Open the task on github.com';
   }
   if (s.provider === 'copilot') return s.client.startsWith('Copilot app') ? 'Open this session in the GitHub Copilot app' : 'Resume this Copilot CLI session in a terminal';
+  if (s.provider === 'mistral-vibe') return 'Mistral Vibe Desktop cannot open a session from outside the app — switch to it there';
   if (s.entrypoint === 'claude-desktop') return 'Claude Desktop cannot resume a session by link — opens a new Claude Code session in the same folder';
   return 'Resume this Claude Code session in a terminal';
 }
@@ -260,11 +270,13 @@ type SourceFilter = 'all' | SourceKey;
 const SOURCES: Array<{ key: SourceKey; label: string; description: string }> = [
   { key: 'copilotLocal', label: 'Copilot local', description: 'Running Copilot CLI / app sessions on this machine (~/.copilot/session-state).' },
   { key: 'claudeLocal', label: 'Claude local', description: 'Running Claude Code sessions on this machine (~/.claude/sessions).' },
+  { key: 'mistralVibeLocal', label: 'Vibe local', description: 'Mistral Vibe Desktop sessions on this machine (~/.vibe/logs/session): open ones, plus ones that finished in the last 24h.' },
   { key: 'copilotCloud', label: 'Copilot cloud', description: 'Your Copilot cloud agent tasks from the GitHub agent tasks API (last 24h).' },
 ];
 
 function sourceOf(entry: ActiveSessionEntry): SourceKey {
   if (entry.session.origin === 'cloud') return 'copilotCloud';
+  if (entry.session.provider === 'mistral-vibe') return 'mistralVibeLocal';
   return entry.session.provider === 'claude' ? 'claudeLocal' : 'copilotLocal';
 }
 
@@ -289,7 +301,7 @@ function SourcePills({ snapshot, entries, filter, onChange, showMerged, mergedCo
   staleCount: number;
   onToggleStale: () => void;
 }) {
-  const counts: Record<SourceKey, number> = { copilotLocal: 0, claudeLocal: 0, copilotCloud: 0 };
+  const counts: Record<SourceKey, number> = { copilotLocal: 0, claudeLocal: 0, mistralVibeLocal: 0, copilotCloud: 0 };
   for (const entry of entries) counts[sourceOf(entry)]++;
 
   return (

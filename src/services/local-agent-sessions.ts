@@ -109,7 +109,7 @@ export function getProcessStartTimes(pids: number[]): Promise<Map<number, number
   });
 }
 
-interface LockCandidate {
+export interface LockCandidate {
   pid: number;
   /** mtime of the lock / pid file the process wrote. */
   writtenAtMs: number | null;
@@ -120,7 +120,7 @@ interface LockCandidate {
  * live pid alone doesn't prove the session is running: the process must also
  * have started before it wrote the lock.
  */
-async function lockOwnerVerifier(
+export async function lockOwnerVerifier(
   candidates: LockCandidate[],
   options: LocalSessionDiscoveryOptions,
 ): Promise<(candidate: LockCandidate) => boolean> {
@@ -146,12 +146,12 @@ function isMissing(err: unknown): boolean {
 }
 
 /** Lenient mode treats every read error as "absent"; strict mode only a missing path. */
-function absentOrThrow(err: unknown, strict: boolean | undefined): null {
+export function absentOrThrow(err: unknown, strict: boolean | undefined): null {
   if (strict && !isMissing(err)) throw err;
   return null;
 }
 
-async function mtimeOf(filePath: string, strict?: boolean): Promise<number | null> {
+export async function mtimeOf(filePath: string, strict?: boolean): Promise<number | null> {
   try {
     return (await fsp.stat(filePath)).mtimeMs;
   } catch (err) {
@@ -159,7 +159,7 @@ async function mtimeOf(filePath: string, strict?: boolean): Promise<number | nul
   }
 }
 
-async function readFileText(filePath: string, strict?: boolean): Promise<string | null> {
+export async function readFileText(filePath: string, strict?: boolean): Promise<string | null> {
   try {
     return await fsp.readFile(filePath, 'utf-8');
   } catch (err) {
@@ -168,7 +168,7 @@ async function readFileText(filePath: string, strict?: boolean): Promise<string 
 }
 
 /** Map `items` through `fn` with at most `limit` calls in flight, keeping order. */
-async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -420,7 +420,7 @@ export function deriveCopilotActivity(events: Array<Record<string, unknown>>, no
   return 'unknown';
 }
 
-function toIso(value: string | number | undefined | null): string | null {
+export function toIso(value: string | number | undefined | null): string | null {
   if (value === undefined || value === null || value === '') return null;
   const d = new Date(typeof value === 'number' ? value : value);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
