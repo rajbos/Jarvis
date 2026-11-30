@@ -47,6 +47,34 @@ describe('settings window', () => {
   });
 });
 
+describe('settings window — personal access token', () => {
+  const validPat = { hasPat: true, expired: false, login: FIXTURE_USER, name: 'Test User' } as const;
+
+  it('replaces a valid PAT in place without removing it first', async () => {
+    const view = await harness.open('settings', { responses: { getPatStatus: validPat } });
+    const patSection = view.page.locator('.section', { has: view.page.getByRole('heading', { name: 'GitHub Access — Personal Access Token' }) });
+    await patSection.getByRole('button', { name: 'Update token' }).click();
+    await patSection.getByLabel('Enter the new token to replace your current PAT').fill('fixture-new-pat-not-real');
+    await patSection.getByRole('button', { name: 'Update', exact: true }).click();
+    await expect.poll(async () => (await view.calls('savePat')).map((c) => c.args[0])).toEqual([
+      'fixture-new-pat-not-real',
+    ]);
+    expect(await view.calls('deletePat')).toEqual([]);
+    await expectCleanRender(view);
+  });
+
+  it('cancels an update without saving', async () => {
+    const view = await harness.open('settings', { responses: { getPatStatus: validPat } });
+    const patSection = view.page.locator('.section', { has: view.page.getByRole('heading', { name: 'GitHub Access — Personal Access Token' }) });
+    await patSection.getByRole('button', { name: 'Update token' }).click();
+    await patSection.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => patSection.getByRole('button', { name: 'Update token' }).isEnabled()).toBe(true);
+    expect(await patSection.getByLabel('Enter the new token to replace your current PAT').count()).toBe(0);
+    expect(await view.calls('savePat')).toEqual([]);
+    await expectCleanRender(view);
+  });
+});
+
 describe('settings window — GitHub accounts', () => {
   it('shows each account with its usage and the owner → account mapping', async () => {
     const view = await harness.open('settings');
@@ -68,6 +96,48 @@ describe('settings window — GitHub accounts', () => {
     await expect.poll(async () => (await view.calls('addGitHubHostAccount')).map((c) => c.args)).toEqual([
       ['new.ghe.com', 'fixture-token-not-real'],
     ]);
+    await expectCleanRender(view);
+  });
+
+  it('replaces the token of a GHE.com account in place and keeps the account', async () => {
+    const view = await harness.open('settings');
+    const { page } = view;
+    await expect.poll(() => page.locator('body').innerText()).toContain('@fixture-bob');
+    // Only the GHE.com account has a PAT of its own to update.
+    await expect.poll(() => page.getByRole('button', { name: 'Update token' }).count()).toBe(1);
+    await page.getByRole('button', { name: 'Update token' }).click();
+    await page.getByLabel('New personal access token for fixture-bob@fixture.ghe.com').fill('fixture-new-ghe-token-not-real');
+    await page.getByRole('button', { name: 'Update', exact: true }).click();
+    await expect.poll(async () => (await view.calls('updateGitHubHostAccountPat')).map((c) => c.args)).toEqual([
+      ['fixture-bob@fixture.ghe.com', 'fixture-new-ghe-token-not-real'],
+    ]);
+    expect(await view.calls('removeGitHubAccount')).toEqual([]);
+    expect(await view.calls('addGitHubHostAccount')).toEqual([]);
+    await expectCleanRender(view);
+  });
+
+  it('shows why a GHE.com token update was refused and keeps the form open', async () => {
+    const view = await harness.open('settings', {
+      responses: { updateGitHubHostAccountPat: { ok: false, error: 'This token belongs to someone-else, but this account is fixture-bob' } },
+    });
+    const { page } = view;
+    await expect.poll(() => page.getByRole('button', { name: 'Update token' }).count()).toBe(1);
+    await page.getByRole('button', { name: 'Update token' }).click();
+    await page.getByLabel('New personal access token for fixture-bob@fixture.ghe.com').fill('fixture-wrong-user-token');
+    await page.getByRole('button', { name: 'Update', exact: true }).click();
+    await expect.poll(() => page.locator('body').innerText()).toContain('This token belongs to someone-else');
+    expect(await page.getByLabel('New personal access token for fixture-bob@fixture.ghe.com').count()).toBe(1);
+    await expectCleanRender(view);
+  });
+
+  it('cancels a GHE.com token update without saving', async () => {
+    const view = await harness.open('settings');
+    const { page } = view;
+    await expect.poll(() => page.getByRole('button', { name: 'Update token' }).count()).toBe(1);
+    await page.getByRole('button', { name: 'Update token' }).click();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    expect(await page.getByLabel('New personal access token for fixture-bob@fixture.ghe.com').count()).toBe(0);
+    expect(await view.calls('updateGitHubHostAccountPat')).toEqual([]);
     await expectCleanRender(view);
   });
 

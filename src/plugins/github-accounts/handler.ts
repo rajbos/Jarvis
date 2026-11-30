@@ -195,6 +195,23 @@ export function registerHandlers(db: SqlJsDatabase): void {
     return { ok: true, account: id, login: user.login };
   });
 
+  // Replace the PAT of an existing GHE.com account. Unlike add-host-account this refuses a token that belongs
+  // to a different user, so a wrong paste can't silently create a second account and leave the old one stale.
+  safeHandle('github-accounts:update-host-pat', async (_event, accountId: unknown, pat: unknown) => {
+    if (typeof accountId !== 'string' || !accountId) return { ok: false, error: 'Account is required' };
+    if (typeof pat !== 'string' || !pat.trim()) return { ok: false, error: 'A personal access token is required' };
+    const existing = listHostAccounts(db).find((a) => sameId(a.id, accountId));
+    if (!existing) return { ok: false, error: `Unknown GHE.com account ${accountId}` };
+    const user = await lookupHostUser(existing.host, pat.trim());
+    if (!sameId(user.login, existing.login)) {
+      return { ok: false, error: `This token belongs to ${user.login}, but this account is ${existing.login}` };
+    }
+    saveHostAccountPat(db, existing.host, existing.login, pat.trim(), user.avatarUrl);
+    saveDatabase();
+    logger.info(`[accounts] Updated PAT for ${existing.id}`);
+    return { ok: true, account: existing.id, login: existing.login };
+  });
+
   safeHandle('github-accounts:set-primary', (_event, login: unknown) => {
     if (typeof login !== 'string' || !setPrimaryGitHubLogin(db, login)) {
       return { ok: false, error: 'Only github.com accounts signed in through Jarvis can be the primary account' };

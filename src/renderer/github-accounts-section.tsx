@@ -47,12 +47,41 @@ function AccountRow({
 }) {
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
+  const [updatingPat, setUpdatingPat] = useState(false);
+  const [newPat, setNewPat] = useState('');
+  const [patBusy, setPatBusy] = useState(false);
+  const [patError, setPatError] = useState('');
   const budget = usage?.usage.budgetCredits ?? null;
   useEffect(() => { setDraft(budget !== null ? String(budget) : ''); }, [budget]);
 
   const draftValue = draft.trim() === '' ? null : Number(draft);
   const draftValid = draftValue === null || (Number.isFinite(draftValue) && draftValue >= 0);
   const hasJarvisSignIn = account.sources.includes('oauth') || account.sources.includes('pat');
+
+  // The github.com PAT is managed in the PAT section; only GHE.com host accounts keep theirs here.
+  const canUpdatePat = account.host !== 'github.com' && account.sources.includes('pat');
+
+  const cancelPatUpdate = () => {
+    setUpdatingPat(false);
+    setNewPat('');
+    setPatError('');
+  };
+
+  const savePat = async () => {
+    setPatBusy(true);
+    setPatError('');
+    try {
+      const res = await window.jarvis.updateGitHubHostAccountPat(account.id, newPat.trim());
+      if (isIpcError(res)) {
+        setPatError(res.error);
+        return;
+      }
+      cancelPatUpdate();
+      onChanged();
+    } finally {
+      setPatBusy(false);
+    }
+  };
 
   const saveBudget = async () => {
     setSaving(true);
@@ -94,6 +123,11 @@ function AccountRow({
             Make primary
           </button>
         )}
+        {canUpdatePat && (
+          <button class="btn-secondary" disabled={updatingPat} onClick={() => { setUpdatingPat(true); setPatError(''); }}>
+            Update token
+          </button>
+        )}
         {hasJarvisSignIn && (
           <button
             class="btn-danger"
@@ -108,6 +142,23 @@ function AccountRow({
           </button>
         )}
       </div>
+      {updatingPat && (
+        <div class="btn-row" style={{ alignItems: 'center', gap: '0.5rem', marginTop: '0.25rem' }}>
+          <input
+            type="password"
+            placeholder="New personal access token"
+            aria-label={`New personal access token for ${account.id}`}
+            value={newPat}
+            onInput={(e) => setNewPat((e.target as HTMLInputElement).value)}
+            onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Enter' && newPat.trim() && !patBusy) void savePat(); }}
+          />
+          <button class="btn-save" onClick={() => void savePat()} disabled={patBusy || !newPat.trim()}>
+            {patBusy ? 'Checking…' : 'Update'}
+          </button>
+          <button class="btn-secondary" onClick={cancelPatUpdate} disabled={patBusy}>Cancel</button>
+        </div>
+      )}
+      {patError && <p class="hint" style={{ color: '#ff8080', margin: '0.2rem 0' }}>{patError}</p>}
       {account.signInUnreadable && <p class="hint" style={{ color: '#ffb74d', margin: '0.2rem 0' }}>{unreadableHint(account)}</p>}
       <p class="hint account-usage" style={usage?.usage.error ? { color: '#ffb74d' } : undefined}>{usageLine(usage)}</p>
       <div class="btn-row" style={{ alignItems: 'center', gap: '0.5rem', marginTop: '0.25rem' }}>
