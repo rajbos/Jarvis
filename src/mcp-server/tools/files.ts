@@ -9,8 +9,13 @@ import {
   type FileSearchHit,
   type IndexStatus,
 } from '../../services/local-file-index.js';
+import {
+  semanticSearchLocalFiles,
+  type EmbedFn,
+  type SemanticSearchResult,
+} from '../../services/semantic-search.js';
 
-export type { FileKind, FileSearchHit, IndexStatus };
+export type { FileKind, FileSearchHit, IndexStatus, SemanticSearchResult };
 
 export interface FileSearchResult {
   query: string;
@@ -33,6 +38,22 @@ export function searchLocalFiles(
     lastIndexedAt: status.lastRunAt,
     hits: searchIndexedFiles(indexDb, query, opts),
   };
+}
+
+/**
+ * Semantic (embedding-based) search over the indexed local files, answered by
+ * the local Ollama instance. The server itself stays read-only and holds no
+ * credentials — embedding runs against 127.0.0.1:11434, exactly like the app.
+ * Falls back to full-text when Ollama has no embedding model.
+ */
+export async function semanticSearchFiles(
+  indexDb: SqlJsDatabase | null,
+  query: string,
+  opts: { repoPath?: string; limit?: number; model?: string | null; embed?: EmbedFn } = {},
+): Promise<SemanticSearchResult & { lastIndexedAt: string | null }> {
+  const result = await semanticSearchLocalFiles(indexDb, query, opts);
+  const status = indexDb ? getIndexStatus(indexDb) : null;
+  return { ...result, lastIndexedAt: status?.lastRunAt ?? null };
 }
 
 /** Summary of what the index currently covers. */

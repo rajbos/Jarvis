@@ -17,6 +17,14 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { logger } from './logger';
+import {
+  EMBEDDINGS_SCHEMA,
+  deleteEmbeddingsForFile,
+  embedPendingFiles,
+  getEmbeddingStats,
+  type EmbeddingStats,
+  type EmbedFn,
+} from './semantic-search';
 
 const execFileAsync = promisify(execFile);
 
@@ -31,7 +39,7 @@ export function getIndexDbPath(mainDbPath: string): string {
 
 // ── Schema ────────────────────────────────────────────────────────────────────
 
-export const INDEX_SCHEMA_VERSION = 1;
+export const INDEX_SCHEMA_VERSION = 2;
 
 export function getIndexSchema(): string {
   return `
@@ -75,16 +83,28 @@ export function getIndexSchema(): string {
   `;
 }
 
-/** Create tables; wipe and rebuild when the on-disk schema version is different. */
+/**
+ * Create tables. v1 → v2 is an additive migration (only the embeddings table is
+ * added — old index data is kept); any other unknown version wipes and rebuilds
+ * as before.
+ */
 export function initializeIndexSchema(db: SqlJsDatabase): void {
   const current = readUserVersion(db);
+  if (current === 1) {
+    // Additive migration: v2 only adds file_embeddings.
+    db.run(EMBEDDINGS_SCHEMA);
+    db.run(`PRAGMA user_version = ${INDEX_SCHEMA_VERSION}`);
+    return;
+  }
   if (current !== 0 && current !== INDEX_SCHEMA_VERSION) {
+    db.run('DROP TABLE IF EXISTS file_embeddings');
     db.run('DROP TABLE IF EXISTS indexed_files_fts');
     db.run('DROP TABLE IF EXISTS indexed_files');
     db.run('DROP TABLE IF EXISTS indexed_repos');
     db.run('DROP TABLE IF EXISTS index_meta');
   }
   db.run(getIndexSchema());
+  db.run(EMBEDDINGS_SCHEMA);
   db.run(`PRAGMA user_version = ${INDEX_SCHEMA_VERSION}`);
 }
 
@@ -275,12 +295,14 @@ export interface IndexableRepo {
 }
 
 export interface IndexProgress {
-  phase: 'indexing' | 'done';
+  phase: 'indexing' | 'embedding' | 'done';
   reposDone: number;
   reposTotal: number;
   filesIndexed: number;
   filesSkipped: number;
   currentRepo?: string;
+  /** Embedding progress within the current repo (present while phase === 'embedding'). */
+  embedding?: { done: number; total: number };
 }
 
 export interface IndexRunOptions {
@@ -291,6 +313,10 @@ export interface IndexRunOptions {
   shouldStop?: () => boolean;
   /** Override the per-repo content cap (tests). */
   maxContentBytesPerRepo?: number;
+  /** Pluggable embedder for semantic search; when set, changed files are embedded after each repo. */
+  embed?: EmbedFn;
+  /** Embedding model name stored alongside vectors (required when `embed` is set). */
+  embedModel?: string;
 }
 
 interface ExistingRow {
@@ -318,6 +344,7 @@ function loadExistingRows(db: SqlJsDatabase, repoPath: string): Map<string, Exis
 function deleteFileRow(db: SqlJsDatabase, id: number): void {
   db.run('DELETE FROM indexed_files_fts WHERE docid = ?', [id]);
   db.run('DELETE FROM indexed_files WHERE id = ?', [id]);
+  deleteEmbeddingsForFile(db, id);
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -468,6 +495,29 @@ export async function indexRepos(db: SqlJsDatabase, repos: IndexableRepo[], opts
         [repo.localPath, repo.name, `error: ${(err as Error).message}`.slice(0, 200)],
       );
     }
+    // Embed the repo's content files for semantic search (best-effort: a
+    // failure here must not fail the indexing run — FTS still works).
+    if (opts.embed && opts.embedModel) {
+      if (opts.shouldStop?.()) break;
+      try {
+        const emb = await embedPendingFiles(db, opts.embed, {
+          model: opts.embedModel,
+          repoPath: repo.localPath,
+          shouldStop: opts.shouldStop,
+          onProgress: (done, total) => {
+            progress.embedding = { done, total };
+            opts.onProgress?.({ ...progress, phase: 'embedding' });
+          },
+        });
+        if (emb.chunksStored > 0) {
+          logger.debug(`[FileIndex] Embedded ${emb.chunksStored} chunk(s) across ${emb.filesEmbedded} file(s) for ${repo.localPath} (model ${opts.embedModel})`);
+        }
+      } catch (err) {
+        logger.warn('[FileIndex] Embedding failed for', repo.localPath, (err as Error).message);
+      } finally {
+        progress.embedding = undefined;
+      }
+    }
     progress.reposDone = i + 1;
     opts.onRepoDone?.(repo, i);
   }
@@ -577,6 +627,8 @@ export interface IndexStatus {
   fileCount: number;
   contentCount: number;
   lastRunAt: string | null;
+  /** Embedding coverage (null on pre-v2 index files without the table). */
+  embeddings: EmbeddingStats | null;
   repos: Array<{ localPath: string; name: string | null; fileCount: number; indexedAt: string | null; skippedReason: string | null }>;
 }
 
@@ -599,6 +651,7 @@ export function getIndexStatus(db: SqlJsDatabase): IndexStatus {
     fileCount: counts[1] as number,
     contentCount: counts[2] as number,
     lastRunAt: typeof last === 'string' ? last : null,
+    embeddings: getEmbeddingStats(db),
     repos,
   };
 }

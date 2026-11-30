@@ -181,9 +181,10 @@ interface NotifRepoPanelProps {
   refreshing?: boolean;
   onDismiss?: (id: string) => void;
   onAgentSessionStarted?: (sessionId: number) => void;
+  onOpenDigest?: () => void;
 }
 
-export function NotifRepoPanel({ repoFullName, notifications, onClose, onRefresh, refreshing, onDismiss, onAgentSessionStarted }: NotifRepoPanelProps) {
+export function NotifRepoPanel({ repoFullName, notifications, onClose, onRefresh, refreshing, onDismiss, onAgentSessionStarted, onOpenDigest }: NotifRepoPanelProps) {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; notifId: string } | null>(null);
   const [agentTarget, setAgentTarget] = useState<{ workflowFilter?: string } | null>(null);
   const [recoveryMap, setRecoveryMap] = useState<Map<string, boolean>>(new Map());
@@ -302,6 +303,15 @@ export function NotifRepoPanel({ repoFullName, notifications, onClose, onRefresh
             onClick={() => setAgentTarget({})}
           >
             {'🤖 Analyse'}
+          </button>
+        )}
+        {onOpenDigest && (
+          <button
+            class="notif-analyse-btn digest-open-btn"
+            title="Open the digest: notifications grouped per repo, with each PR's check status as a traffic light"
+            onClick={onOpenDigest}
+          >
+            {'\uD83D\uDCCB Digest'}
           </button>
         )}
         {onRefresh && (

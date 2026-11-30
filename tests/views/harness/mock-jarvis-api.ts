@@ -84,6 +84,7 @@ const EVENT_METHODS: Record<EventMethod, true> = {
   onBackgroundTaskComplete: true,
   onNotificationCountsUpdated: true,
   onAutoDismissComplete: true,
+  onNotificationDigestUpdated: true,
 };
 
 const ok = { ok: true } as const;
@@ -151,6 +152,10 @@ function defaultResponses(f: Fixtures): Responses {
     githubGetIssueState: { state: 'open', closedByMe: false, closedViaMergedPr: false },
     listAutoDismissLog: f.autoDismissLog,
     getAutoDismissStats: f.autoDismissStats,
+    getNotificationDigest: f.digest,
+    // Local file search (SearchBar "Files" mode + chat)
+    localSearchFiles: () => f.localFileSearch,
+    localSemanticSearch: () => f.localSemanticSearch,
     // Ollama + chat
     checkOllama: f.ollama,
     getSelectedOllamaModel: null,

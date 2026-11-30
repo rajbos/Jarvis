@@ -38,6 +38,7 @@ import { isWorkflowDataFresh } from './workflow-cache';
 import { safeHandle, safeSend } from '../ipc-utils';
 import { logger } from '../../services/logger';
 import { githubRequest } from '../../services/github-api';
+import { computeNotificationDigest, type NotificationDigest } from '../../services/notification-digest';
 
 // ── Boot workflow check constants ─────────────────────────────────────────────
 
@@ -131,6 +132,10 @@ export async function syncGitHubNotifications(
   const counts = getNotificationCounts(db);
   const win = getWindow();
   safeSend(win, 'github:notification-counts-updated', counts);
+  // The inbox changed — recompute the digest so pushed digests stay current.
+  void refreshNotificationDigest(db, getWindow).catch((err: unknown) => {
+    logger.warn('[Notifications] Digest refresh after sync failed:', err instanceof Error ? err.message : String(err));
+  });
   return { ok: true, counts };
 }
 
@@ -496,11 +501,56 @@ export async function runAutoDismissSweep(
   return { ok: true, counts, result, logEntries };
 }
 
+// ── Notification digest ───────────────────────────────────────────────────────
+
+/** How long a computed digest is served as-is before recomputing. */
+const DIGEST_CACHE_MS = 30_000;
+
+let lastDigest: NotificationDigest | null = null;
+let digestRun: Promise<NotificationDigest> | null = null;
+
+/**
+ * Recompute the notification digest (grouped per repo, PR check traffic lights)
+ * and push it to the renderer. Concurrent callers share one run. Check statuses
+ * come from the cached workflow runs first; GitHub is only called for PRs the
+ * cache cannot answer.
+ */
+export async function refreshNotificationDigest(
+  db: SqlJsDatabase,
+  getWindow: () => BrowserWindow | null,
+): Promise<NotificationDigest> {
+  if (digestRun) return digestRun;
+  digestRun = computeNotificationDigest(db, {
+    accessForRepo: (repoFullName, host) => accessForRepo(db, repoFullName, host),
+  }).then((digest) => {
+    lastDigest = digest;
+    safeSend(getWindow(), 'notifications:digest-updated', digest);
+    return digest;
+  }).finally(() => {
+    digestRun = null;
+  });
+  return digestRun;
+}
+
+/** Test hook: reset module state between runs. */
+export function _resetNotificationDigestStateForTests(): void {
+  lastDigest = null;
+  digestRun = null;
+}
+
 export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWindow | null): void {
   safeHandle('github:fetch-notifications', async () => {
     const result = await syncGitHubNotifications(db, _getWindow);
     if (result.skipped) return { ok: false, error: result.error ?? 'Skipped' };
     return result.counts ?? getNotificationCounts(db);
+  });
+
+  safeHandle('notifications:digest', async () => {
+    // Serve a just-computed digest as-is; older ones are recomputed.
+    if (lastDigest && Date.now() - Date.parse(lastDigest.generatedAt) < DIGEST_CACHE_MS) {
+      return lastDigest;
+    }
+    return await refreshNotificationDigest(db, _getWindow);
   });
 
   safeHandle('github:notification-counts', () => {
