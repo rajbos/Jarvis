@@ -4,7 +4,7 @@ import path from 'path';
 import { createRequire } from 'module';
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  encrypt, decrypt, decryptSecret, deriveKey, generateKey, getEncryptionKey, resetEncryptionKeyCache, MAX_ARCHIVED_KEYS,
+  encrypt, decrypt, decryptSecret, decryptBytes, decryptSecretBytes, encryptBytes, deriveKey, generateKey, getEncryptionKey, resetEncryptionKeyCache, MAX_ARCHIVED_KEYS,
 } from '../../src/storage/encryption';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -68,6 +68,37 @@ describe('Encryption', () => {
     const encrypted = encrypt(plaintext, key1);
 
     expect(() => decrypt(encrypted, key2)).toThrow();
+  });
+
+  it('encryptBytes/decryptBytes round-trip raw bytes with a random IV', () => {
+    const key = generateKey();
+    const data = Buffer.concat([generateKey(), Buffer.from([0, 0, 255, 1])]);
+
+    const enc1 = encryptBytes(data, key);
+    const enc2 = encryptBytes(data, key);
+    expect(enc1.equals(enc2)).toBe(false);
+    expect(enc1.equals(data)).toBe(false);
+    expect(decryptBytes(enc1, key).equals(data)).toBe(true);
+    expect(decryptBytes(enc2, key).equals(data)).toBe(true);
+  });
+
+  it('decryptBytes fails with the wrong key', () => {
+    const data = generateKey();
+    const encrypted = encryptBytes(data, generateKey());
+    expect(() => decryptBytes(encrypted, generateKey())).toThrow();
+  });
+
+  it('decryptSecretBytes decrypts with the current key and reports stale=false', () => {
+    const data = generateKey();
+    const encrypted = encryptBytes(data, getEncryptionKey());
+    const result = decryptSecretBytes(encrypted);
+    expect(result.stale).toBe(false);
+    expect(result.value.equals(data)).toBe(true);
+  });
+
+  it('decryptSecretBytes throws when no available key can decrypt the bytes', () => {
+    const foreign = encryptBytes(generateKey(), generateKey());
+    expect(() => decryptSecretBytes(foreign)).toThrow();
   });
 
   it('should derive consistent keys from the same passphrase', () => {

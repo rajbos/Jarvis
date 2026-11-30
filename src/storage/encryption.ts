@@ -19,30 +19,45 @@ let retiredKeysCache: { dir: string; keys: Buffer[] } | null = null;
 export const MAX_ARCHIVED_KEYS = 10;
 
 /**
- * Encrypts a plaintext string using AES-256-GCM.
- * Returns a base64-encoded string containing IV + ciphertext + auth tag.
+ * Encrypts raw bytes with AES-256-GCM.
+ * Returns IV + ciphertext + auth tag (no encoding).
  */
-export function encrypt(plaintext: string, key: Buffer): string {
+export function encryptBytes(data: Buffer, key: Buffer): Buffer {
   const iv = crypto.randomBytes(IV_LENGTH);
   const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
-  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const encrypted = Buffer.concat([cipher.update(data), cipher.final()]);
   const tag = cipher.getAuthTag();
   // IV (16) + encrypted data + auth tag (16)
-  return Buffer.concat([iv, encrypted, tag]).toString('base64');
+  return Buffer.concat([iv, encrypted, tag]);
 }
 
 /**
- * Decrypts a base64-encoded AES-256-GCM encrypted string.
+ * Decrypts raw bytes produced by {@link encryptBytes} (IV + ciphertext + auth tag).
+ * Throws when the key is wrong or the data was tampered with.
  */
-export function decrypt(encryptedBase64: string, key: Buffer): string {
-  const data = Buffer.from(encryptedBase64, 'base64');
+export function decryptBytes(data: Buffer, key: Buffer): Buffer {
   const iv = data.subarray(0, IV_LENGTH);
   const tag = data.subarray(data.length - TAG_LENGTH);
   const ciphertext = data.subarray(IV_LENGTH, data.length - TAG_LENGTH);
 
   const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
   decipher.setAuthTag(tag);
-  return decipher.update(ciphertext) + decipher.final('utf8');
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+/**
+ * Encrypts a plaintext string using AES-256-GCM.
+ * Returns a base64-encoded string containing IV + ciphertext + auth tag.
+ */
+export function encrypt(plaintext: string, key: Buffer): string {
+  return encryptBytes(Buffer.from(plaintext, 'utf8'), key).toString('base64');
+}
+
+/**
+ * Decrypts a base64-encoded AES-256-GCM encrypted string.
+ */
+export function decrypt(encryptedBase64: string, key: Buffer): string {
+  return decryptBytes(Buffer.from(encryptedBase64, 'base64'), key).toString('utf8');
 }
 
 /**
@@ -330,22 +345,35 @@ function getRetiredKeys(): Buffer[] {
 }
 
 /**
- * Decrypts a secret with the current key, falling back to archived keys.
- * `stale` is true when an archived key was needed: the caller should store
- * `encrypt(value, getEncryptionKey())` so the secret moves to the current key.
+ * Decrypts raw bytes (IV + ciphertext + auth tag) with the current key, falling
+ * back to archived keys — the bytes twin of {@link decryptSecret}, used for
+ * whole-file encryption where base64 would waste a third of the size.
+ * `stale` is true when an archived key was needed: the caller should re-encrypt
+ * with `encryptBytes(value, getEncryptionKey())` so the data moves to the current key.
  * Throws when no available key can decrypt it.
  */
-export function decryptSecret(encryptedBase64: string): { value: string; stale: boolean } {
+export function decryptSecretBytes(data: Buffer): { value: Buffer; stale: boolean } {
   try {
-    return { value: decrypt(encryptedBase64, getEncryptionKey()), stale: false };
+    return { value: decryptBytes(data, getEncryptionKey()), stale: false };
   } catch (err) {
     for (const key of getRetiredKeys()) {
       try {
-        return { value: decrypt(encryptedBase64, key), stale: true };
+        return { value: decryptBytes(data, key), stale: true };
       } catch {
         // Try the next archived key
       }
     }
     throw err;
   }
+}
+
+/**
+ * Decrypts a secret with the current key, falling back to archived keys.
+ * `stale` is true when an archived key was needed: the caller should store
+ * `encrypt(value, getEncryptionKey())` so the secret moves to the current key.
+ * Throws when no available key can decrypt it.
+ */
+export function decryptSecret(encryptedBase64: string): { value: string; stale: boolean } {
+  const { value, stale } = decryptSecretBytes(Buffer.from(encryptedBase64, 'base64'));
+  return { value: value.toString('utf8'), stale };
 }

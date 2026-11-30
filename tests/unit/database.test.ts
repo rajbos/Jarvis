@@ -6,6 +6,12 @@ import path from 'path';
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import { getSchema } from '../../src/storage/schema';
 import { writeFileAtomic, getDatabase, closeDatabase, saveDatabase, flushDatabase, SAVE_DEBOUNCE_MS, SAVE_MAX_WAIT_MS, getConfigValue, setConfigValue, initializeSchema, LATEST_SCHEMA_VERSION } from '../../src/storage/database';
+import { DB_FILE_MAGIC, DB_FILE_FORMAT_VERSION, encryptDbFileBytes, decryptDbFileBytes, isEncryptedDbFile } from '../../src/storage/db-file';
+import { resetEncryptionKeyCache } from '../../src/storage/encryption';
+
+// No Electron in unit tests: loadSafeStorage() must fall back to the file-based
+// keystore instead of touching the real electron binary (slow/missing on CI).
+vi.mock('electron', () => ({}));
 
 describe('Database Schema', () => {
   let db: SqlJsDatabase;
@@ -609,5 +615,122 @@ describe('Migration v41 -> v42', () => {
     const row = oldDb.exec('SELECT secret_name, created_at, updated_at FROM repo_secrets')[0].values[0];
     expect(row).toEqual(['OLD_ROW', null, null]);
     oldDb.close();
+  });
+});
+
+describe('Encrypted database file at rest', () => {
+  let dir: string;
+  let dbFile: string;
+  let savedEnvKey: string | undefined;
+  let savedConfigDir: string | undefined;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-encrypted-db-'));
+    dbFile = path.join(dir, 'jarvis.db');
+    savedEnvKey = process.env.JARVIS_ENCRYPTION_KEY;
+    savedConfigDir = process.env.JARVIS_CONFIG_DIR;
+  });
+
+  afterEach(() => {
+    closeDatabase();
+    if (savedEnvKey === undefined) delete process.env.JARVIS_ENCRYPTION_KEY;
+    else process.env.JARVIS_ENCRYPTION_KEY = savedEnvKey;
+    if (savedConfigDir === undefined) delete process.env.JARVIS_CONFIG_DIR;
+    else process.env.JARVIS_CONFIG_DIR = savedConfigDir;
+    resetEncryptionKeyCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('writes an encrypted file (magic header, no plaintext sqlite header) and round-trips save → close → reopen', async () => {
+    const db1 = await getDatabase(dbFile);
+    setConfigValue(db1, 'roundtrip_key', 'roundtrip_value');
+    setConfigValue(db1, 'plaintext_marker', 'plaintext-marker-xyz');
+    closeDatabase();
+
+    const onDisk = fs.readFileSync(dbFile);
+    expect(isEncryptedDbFile(onDisk)).toBe(true);
+    expect(onDisk.subarray(0, DB_FILE_MAGIC.length).toString('ascii')).toBe('JARVISDB');
+    expect(onDisk[DB_FILE_MAGIC.length]).toBe(DB_FILE_FORMAT_VERSION);
+    expect(onDisk.includes(Buffer.from('SQLite format 3'))).toBe(false);
+    expect(onDisk.includes(Buffer.from('plaintext-marker-xyz'))).toBe(false);
+
+    const db2 = await getDatabase(dbFile);
+    expect(getConfigValue(db2, 'roundtrip_key')).toBe('roundtrip_value');
+    expect(getConfigValue(db2, 'plaintext_marker')).toBe('plaintext-marker-xyz');
+    closeDatabase();
+  });
+
+  it('opens a legacy plaintext file and migrates it to encrypted on save', async () => {
+    const SQL = await initSqlJs();
+    const legacy = new SQL.Database();
+    legacy.run("CREATE TABLE legacy_probe (v TEXT); INSERT INTO legacy_probe VALUES ('legacy-row')");
+    fs.writeFileSync(dbFile, Buffer.from(legacy.export()));
+    legacy.close();
+    expect(fs.readFileSync(dbFile).includes(Buffer.from('SQLite format 3'))).toBe(true);
+
+    // The initial save after schema init already migrates the file.
+    const db = await getDatabase(dbFile);
+    expect(db.exec('SELECT v FROM legacy_probe')[0].values[0][0]).toBe('legacy-row');
+    closeDatabase();
+
+    const onDisk = fs.readFileSync(dbFile);
+    expect(isEncryptedDbFile(onDisk)).toBe(true);
+    expect(onDisk.includes(Buffer.from('SQLite format 3'))).toBe(false);
+
+    const reopened = await getDatabase(dbFile);
+    expect(reopened.exec('SELECT v FROM legacy_probe')[0].values[0][0]).toBe('legacy-row');
+    closeDatabase();
+  });
+
+  it('throws a clear error with the wrong key and leaves the file untouched on disk', async () => {
+    const db1 = await getDatabase(dbFile);
+    setConfigValue(db1, 'k', 'v');
+    closeDatabase();
+    const before = fs.readFileSync(dbFile);
+
+    process.env.JARVIS_ENCRYPTION_KEY = 'a-completely-different-key';
+    resetEncryptionKeyCache();
+    await expect(getDatabase(dbFile)).rejects.toThrow(/encryption key is unavailable/i);
+    expect(fs.readFileSync(dbFile).equals(before)).toBe(true);
+  });
+
+  it('throws a clear error when no key is available and leaves the file untouched on disk', async () => {
+    const db1 = await getDatabase(dbFile);
+    setConfigValue(db1, 'k', 'v');
+    closeDatabase();
+    const before = fs.readFileSync(dbFile);
+
+    // No env key + empty config dir: a brand-new fallback key is generated,
+    // which cannot decrypt the file written under the original key.
+    delete process.env.JARVIS_ENCRYPTION_KEY;
+    const emptyConfig = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-empty-config-'));
+    process.env.JARVIS_CONFIG_DIR = emptyConfig;
+    resetEncryptionKeyCache();
+    try {
+      await expect(getDatabase(dbFile)).rejects.toThrow(/encryption key is unavailable/i);
+      expect(fs.readFileSync(dbFile).equals(before)).toBe(true);
+    } finally {
+      fs.rmSync(emptyConfig, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('db-file format helpers', () => {
+  it('encryptDbFileBytes/decryptDbFileBytes round-trip and detect tampering', () => {
+    const plain = Buffer.from('SQLite format 3\0fake-db-bytes');
+    const enc = encryptDbFileBytes(plain);
+    expect(isEncryptedDbFile(enc)).toBe(true);
+    expect(isEncryptedDbFile(plain)).toBe(false);
+    expect(decryptDbFileBytes(enc).equals(plain)).toBe(true);
+
+    const tampered = Buffer.from(enc);
+    tampered[tampered.length - 1] ^= 0xff;
+    expect(() => decryptDbFileBytes(tampered)).toThrow(/encryption key is unavailable/i);
+  });
+
+  it('rejects an unknown format version without touching the payload', () => {
+    const enc = encryptDbFileBytes(Buffer.from('x'));
+    enc[DB_FILE_MAGIC.length] = 99;
+    expect(() => decryptDbFileBytes(enc)).toThrow(/format version 99/);
   });
 });

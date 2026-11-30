@@ -7,6 +7,7 @@
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import fs from 'fs';
 import { DB_PATH } from './db.js';
+import { readDbFileBytes } from '../storage/db-file.js';
 import { getIndexDbPath } from '../services/local-file-index.js';
 
 /** Index path resolved once at startup; can be overridden via JARVIS_INDEX_DB. */
@@ -35,7 +36,8 @@ export async function openIndexSnapshot(): Promise<SqlJsDatabase | null> {
   const stat = fs.statSync(INDEX_DB_PATH);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.db;
   const sql = await getSql();
-  const db = new sql.Database(fs.readFileSync(INDEX_DB_PATH));
+  // Decrypts in memory when the file is encrypted; legacy plaintext loads as-is.
+  const db = new sql.Database(readDbFileBytes(INDEX_DB_PATH));
   cached?.db.close();
   cached = { db, mtimeMs: stat.mtimeMs, size: stat.size };
   return db;

@@ -50,7 +50,7 @@
 | R15 | Async actor pattern | **Not implemented** (deferred, see §10) |
 | R16 | Cross-repo activity summaries | Find latest PRs/issues across orgs, generate weekly summaries |
 | R17 | Work journal / thought capture | Track things the user has been thinking about or working on |
-| R18 | Encrypt sensitive data at rest | Field-level AES-256-GCM for tokens/credentials; the database file itself is not encrypted (see §8) |
+| R18 | Encrypt sensitive data at rest | Whole-file AES-256-GCM for the database file plus field-level AES-256-GCM for tokens/credentials (see §8) |
 | R19 | Claude rate limit awareness | Reuse local Claude Code OAuth credentials to track Pro/Max subscription usage limits, with a status-bar countdown when limited |
 | R20 | Copilot AI credit budget tracking | Show this month's GitHub Copilot AI credit usage against a user-set monthly budget |
 | R21 | Active agent sessions & PR review readiness | List running Copilot / Claude sessions (local + cloud), link them to their PRs and signal when a PR is ready for human review |
@@ -479,11 +479,12 @@ Jarvis uses [`sql.js`](https://github.com/sql-js/sql.js) (SQLite compiled to Web
 |--------|---------|
 | **Engine** | `sql.js` (in-memory SQLite, serialized to a file) |
 | **Location** | `%APPDATA%\Jarvis\jarvis.db` (config directory overridable with `JARVIS_CONFIG_DIR`) |
+| **At-rest encryption** | Whole-file AES-256-GCM under `getEncryptionKey()` (`src/storage/db-file.ts`): saves write `'JARVISDB'` + format-version byte + IV + ciphertext + auth tag via `writeFileAtomic()`; opens sniff the magic header and decrypt in memory (legacy plaintext files load as-is and are migrated on the next save; a decrypt failure throws and leaves the file intact). The file-index DB (`jarvis-index.db`) uses the same format |
 | **Schema** | Base schema in `src/storage/schema.ts` (`getSchema()`); forward-only migrations in `initializeSchema()` in `src/storage/database.ts`, tracked with `PRAGMA user_version` |
 | **Current version** | `LATEST_SCHEMA_VERSION = 31` |
 | **Tests** | `createMemoryDatabase()` provides an in-memory database |
 
-The database is **not** encrypted as a whole: there is no sqleet or SQLCipher. Anyone with read access to `jarvis.db` can read non-secret data such as repo metadata and conversation history.
+The database file is **encrypted as a whole**: `saveDatabaseNow()` (`src/storage/database.ts`) encrypts the exported sql.js bytes with AES-256-GCM under `getEncryptionKey()` and prefixes a self-describing header (`'JARVISDB'` magic + 1 format-version byte), so chat history, notification bodies and caches are not readable from `jarvis.db` on disk. On open, the magic header is sniffed: encrypted files are decrypted in memory (with the archived-retired-key fallback), legacy plaintext files load as-is and are migrated to the encrypted format on the next save. If no available key can decrypt the file, startup throws a clear error and leaves the file untouched — the data is never deleted or regenerated. There is no sqleet or SQLCipher; the encryption lives in `src/storage/db-file.ts`.
 
 ### Schema
 
@@ -515,7 +516,7 @@ Sensitive values are encrypted by the application before they are written to a c
 
 ```
 %APPDATA%\Jarvis\
-├── jarvis.db               # sql.js database file
+├── jarvis.db               # sql.js database file, whole-file AES-256-GCM encrypted ('JARVISDB' magic header)
 ├── keystore.bin            # Encryption key, protected by Electron safeStorage
 ├── keystore.fallback.bin   # CSPRNG key used when safeStorage is unavailable
 ├── bridge-token.bin        # Browser-companion pairing token, AES-256-GCM encrypted (mode 0600)
@@ -1088,7 +1089,7 @@ Sensitive values (tokens, keys) should come from environment variables, never st
 
 #### Encryption Key Management
 
-Sensitive fields (OAuth tokens, PAT, Claude credentials) are encrypted with AES-256-GCM at the application layer; the database file itself is not encrypted (see [Section 8](#8-local-storage)). `getEncryptionKey()` in `src/storage/encryption.ts` resolves the 32-byte key in this order:
+The database file itself is whole-file encrypted with AES-256-GCM (magic header + IV + ciphertext + auth tag, see [Section 8](#8-local-storage)), and sensitive fields (OAuth tokens, PAT, Claude credentials) are additionally encrypted at the application layer. `getEncryptionKey()` in `src/storage/encryption.ts` resolves the 32-byte key in this order:
 
 1. **`JARVIS_ENCRYPTION_KEY` environment variable**: if set, the key is derived from it with scrypt. Intended for tests and CI.
 2. **Electron `safeStorage`**: when `safeStorage.isEncryptionAvailable()` is true, a random key is generated once, encrypted by the OS credential store (DPAPI on Windows, Keychain on macOS, libsecret on Linux) and persisted as `keystore.bin` in the config directory.
