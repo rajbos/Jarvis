@@ -1303,10 +1303,19 @@ A PR is **ready for review** when it is open and neither *Checks* nor *Copilot r
 
 The `active-sessions-readiness` background task (`src/main/background-tasks.ts`) sweeps every 2 minutes (first run 20 s after start). Each sweep upserts the `pr_readiness` table (schema v30) and raises a desktop notification when a PR becomes ready — once per head commit, tracked in `ready_notified_sha`. The notification is held while a linked agent is still *working* or *queued* (it may push more commits) and fires on the first sweep after it settles. The renderer receives each snapshot via `active-sessions:updated`; `active-sessions:get` returns the latest snapshot and `active-sessions:refresh` forces a sweep. Concurrent refreshes share one in-flight sweep.
 
+### Read-only MCP handoff to an external controller
+
+Each sweep also replaces `config.active_sessions_snapshot_v1` with an allowlisted snapshot, including empty sweeps. The existing encrypted database and config table are reused without a migration. Source discovery runs in strict mode so unreadable session stores are reported as unavailable instead of silently appearing empty. Credentials, transcripts, usage payloads and raw errors are not part of this snapshot.
+
+`triage_active_sessions` exposes that snapshot to a controller such as a GitHub Copilot app session. It includes stable session targeting fields, PR head/base revisions, check IDs and links, workflow file identities, run attempts, source coverage and freshness. A pure read-side evaluation classifies candidate CI/conflict follow-ups, applies caller-supplied exact human-only guard rules and defers unsafe or incomplete observations. It does not change the dashboard's review-readiness definition or its existing manual actions.
+
+Jarvis supplies data only: computer use, editor/session verification, scheduling, deduplication and prompt delivery belong to the external Copilot app session using its supported tools. No editor-control engine or controller is installed or enabled by this feature. See [MCP-SERVER.md](MCP-SERVER.md#using-active-sessions-from-the-github-copilot-app) for the contract and guard configuration.
+
 ### Not covered yet
 
 - Claude Code on the web / cloud sessions (no public listing API).
 - VS Code Copilot Chat sessions (no liveness signal in the chat session store).
+- Mistral Vibe discovery (reported explicitly as unsupported by the MCP snapshot tool).
 
 ---
 

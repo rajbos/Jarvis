@@ -7,7 +7,7 @@
 // All PR data is fetched with batched GraphQL queries (one request per sweep
 // for up to BATCH_SIZE lookups) and evaluated by the pure evaluatePrReadiness().
 
-import type { CopilotReviewStatus, PrReadiness, ReadinessStage } from '../plugins/types';
+import type { CopilotReviewStatus, PrCheckDetail, PrReadiness, ReadinessStage } from '../plugins/types';
 import { githubRequest } from './github-api';
 
 const GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql';
@@ -23,7 +23,7 @@ export function isCopilotReviewerLogin(login: string | null | undefined): boolea
 
 // Team{…} is deliberately not selected — it requires read:org and fails otherwise.
 const PR_FIELDS = `
-  number title url state isDraft headRefName headRefOid baseRefName mergeable closedAt
+  number title url state isDraft headRefName headRefOid baseRefName mergeable baseRefOid closedAt
   headRepositoryOwner { login }
   repository { nameWithOwner }
   commits(last: 1) {
@@ -37,8 +37,13 @@ const PR_FIELDS = `
             totalCount
             nodes {
               __typename
-              ... on CheckRun { name status conclusion }
-              ... on StatusContext { context state }
+              ... on CheckRun {
+                id name status conclusion detailsUrl url
+                checkSuite {
+                  workflowRun { databaseId runAttempt url file { path } }
+                }
+              }
+              ... on StatusContext { id context state targetUrl }
             }
           }
         }
@@ -64,11 +69,23 @@ const PR_FIELDS = `
 
 interface RawContext {
   __typename: 'CheckRun' | 'StatusContext' | string;
+  id?: string;
   name?: string;
   status?: string;
   conclusion?: string | null;
   context?: string;
   state?: string;
+  detailsUrl?: string | null;
+  url?: string | null;
+  targetUrl?: string | null;
+  checkSuite?: {
+    workflowRun: {
+      databaseId: number | null;
+      runAttempt: number;
+      url: string;
+      file: { path: string } | null;
+    } | null;
+  } | null;
 }
 
 interface RawCheckRun {
@@ -89,6 +106,7 @@ export interface RawPullRequest {
   headRefOid: string;
   /** Absent in older fixtures / cached payloads. */
   baseRefName?: string;
+  baseRefOid?: string;
   /** GitHub computes this lazily; UNKNOWN right after a push. */
   mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   /** When the PR was merged or closed; null while open. Absent in older fixtures / cached payloads. */
@@ -123,6 +141,37 @@ function shortSha(sha: string): string {
   return sha.slice(0, 7);
 }
 
+function describeCheck(c: RawContext): PrCheckDetail | null {
+  if (c.__typename !== 'CheckRun' && c.__typename !== 'StatusContext') return null;
+  const isRun = c.__typename === 'CheckRun';
+  const workflow = isRun ? c.checkSuite?.workflowRun : null;
+  const status = (isRun ? c.status : c.state) ?? 'UNKNOWN';
+  const conclusion = isRun ? c.conclusion ?? null : c.state ?? null;
+  let outcome: PrCheckDetail['outcome'] = 'unknown';
+  if (isRun) {
+    if (['QUEUED', 'IN_PROGRESS', 'PENDING', 'REQUESTED', 'WAITING'].includes(status)) outcome = 'pending';
+    else if (status === 'COMPLETED' && conclusion) {
+      if (PASSING_CONCLUSIONS.has(conclusion)) outcome = 'passed';
+      else if (['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STALE', 'STARTUP_FAILURE'].includes(conclusion)) outcome = 'failed';
+    }
+  } else if (status === 'PENDING' || status === 'EXPECTED') outcome = 'pending';
+  else if (status === 'SUCCESS') outcome = 'passed';
+  else if (status === 'ERROR' || status === 'FAILURE') outcome = 'failed';
+  return {
+    id: c.id ?? null,
+    name: (isRun ? c.name : c.context) ?? '',
+    kind: isRun ? 'check_run' : 'status',
+    status,
+    conclusion,
+    outcome,
+    url: isRun ? c.detailsUrl ?? c.url ?? null : c.targetUrl ?? null,
+    workflowPath: workflow?.file?.path ?? null,
+    runId: workflow?.databaseId ?? null,
+    runAttempt: workflow?.runAttempt ?? null,
+    runUrl: workflow?.url ?? null,
+  };
+}
+
 function evaluateChecks(pr: RawPullRequest, nowMs: number): PrReadiness['checks'] {
   const commit = pr.commits.nodes[0]?.commit;
   const rollup = commit?.statusCheckRollup ?? null;
@@ -131,6 +180,16 @@ function evaluateChecks(pr: RawPullRequest, nowMs: number): PrReadiness['checks'
     (c) => !(c.__typename === 'CheckRun' && c.name === COPILOT_REVIEW_CHECK_NAME),
   );
   const excluded = rawContexts.length - contexts.length;
+  const details = contexts.flatMap((c) => {
+    const detail = describeCheck(c);
+    return detail ? [detail] : [];
+  });
+  const metadata = {
+    details,
+    detailsComplete: commit?.oid === pr.headRefOid &&
+      (rollup?.contexts.totalCount ?? 0) === rawContexts.length &&
+      details.length === contexts.length && details.every((c) => c.name !== '' && c.outcome !== 'unknown'),
+  };
 
   let pending = 0;
   let failed = 0;
@@ -172,7 +231,7 @@ function evaluateChecks(pr: RawPullRequest, nowMs: number): PrReadiness['checks'
     return {
       light: 'amber', label: `Running ${total - pending}/${total}`, blocking: true,
       detail: `Waiting on ${pending} check${pending === 1 ? '' : 's'}${pendingNames.length ? `: ${list(pendingNames)}` : ''}`,
-      total, pending, failed, passed,
+      total, pending, failed, passed, ...metadata,
     };
   }
   if (total === 0) {
@@ -181,26 +240,26 @@ function evaluateChecks(pr: RawPullRequest, nowMs: number): PrReadiness['checks'
       return {
         light: 'amber', label: 'Waiting for checks', blocking: true,
         detail: `${shortSha(pr.headRefOid)} was just pushed — waiting for checks to register.`,
-        total, pending, failed, passed,
+        total, pending, failed, passed, ...metadata,
       };
     }
     return {
       light: 'grey', label: 'No checks', blocking: false,
       detail: `No checks reported on ${shortSha(pr.headRefOid)}.`,
-      total, pending, failed, passed,
+      total, pending, failed, passed, ...metadata,
     };
   }
   if (failed > 0) {
     return {
       light: 'red', label: `${failed} failed`, blocking: false,
       detail: `All checks finished; ${failed} failed: ${list(failedNames)}`,
-      total, pending, failed, passed, failedNames,
+      total, pending, failed, passed, failedNames, ...metadata,
     };
   }
   return {
     light: 'green', label: 'Passed', blocking: false,
     detail: `All ${total} check${total === 1 ? '' : 's'} passed on ${shortSha(pr.headRefOid)}.`,
-    total, pending, failed, passed,
+    total, pending, failed, passed, ...metadata,
   };
 }
 
@@ -257,6 +316,7 @@ export function evaluatePrReadiness(pr: RawPullRequest, checkedAt: string = new 
     headSha: pr.headRefOid,
     headRef: pr.headRefName,
     baseRef: pr.baseRefName ?? null,
+    baseSha: pr.baseRefOid ?? null,
     mergeable: pr.mergeable ?? 'UNKNOWN',
     checks,
     copilotReview,
