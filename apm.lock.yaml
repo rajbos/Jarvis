@@ -1,12 +1,12 @@
 lockfile_version: '2'
-apm_version: 0.35.1
+apm_version: 0.34.0
 dependencies:
 - repo_url: addyosmani/agent-skills
   name: constraint-driven-development
   host: github.com
-  resolved_commit: 39b723ceebf81474d0557c1fecd01eddab585563
-  resolved_ref: 0.6.16
-  version: 0.6.16
+  resolved_commit: 8c99fa36d90068c82d547f7c12a9d67a3e95f4ee
+  resolved_ref: 0.6.17
+  version: 0.6.17
   virtual_path: skills/constraint-driven-development
   is_virtual: true
   package_type: claude_skill
@@ -27,15 +27,15 @@ dependencies:
     .claude/skills/constraint-driven-development/references/floor-guard.md: sha256:b24459dd17569a1cc12686afb2253d8a47991325310e6e003cba4b384d7535d9
     .claude/skills/constraint-driven-development/scripts/quality-gate.mjs: sha256:460decdd1365c8bedb2538e9e4b7b248693bd78ea662268b314df4f5907d5fc2
   content_hash: sha256:4082d1e214962464c46d306b4928a93341192a0378419ed6938f1188a9196b28
-  constraint: 0.6.16
-  resolved_tag: 0.6.16
-  resolved_at: '2026-11-22T13:56:39+00:00'
+  constraint: 0.6.17
+  resolved_tag: 0.6.17
+  resolved_at: '2026-12-02T02:07:17+00:00'
 - repo_url: addyosmani/agent-skills
   name: doubt-driven-development
   host: github.com
-  resolved_commit: 39b723ceebf81474d0557c1fecd01eddab585563
-  resolved_ref: 0.6.16
-  version: 0.6.16
+  resolved_commit: 8c99fa36d90068c82d547f7c12a9d67a3e95f4ee
+  resolved_ref: 0.6.17
+  version: 0.6.17
   virtual_path: skills/doubt-driven-development
   is_virtual: true
   package_type: claude_skill
@@ -48,9 +48,9 @@ dependencies:
     .agents/skills/doubt-driven-development/SKILL.md: sha256:7a7d53d9d2b93ca7af8d882718753dc7887716f143e7937ecbc381f26416bda7
     .claude/skills/doubt-driven-development/SKILL.md: sha256:7a7d53d9d2b93ca7af8d882718753dc7887716f143e7937ecbc381f26416bda7
   content_hash: sha256:f6f4c46da613b9631c666976169d5fdddafe33e072377824da224e8712abfb2c
-  constraint: 0.6.16
-  resolved_tag: 0.6.16
-  resolved_at: '2026-11-22T13:56:39+00:00'
+  constraint: 0.6.17
+  resolved_tag: 0.6.17
+  resolved_at: '2026-12-02T02:07:20+00:00'
 - repo_url: cloudflare/security-audit-skill
   name: security-audit-skill
   host: github.com
