@@ -28,6 +28,7 @@ function snapshot(checks = [check()]): ActiveSessionsSnapshot {
     sources: {
       copilotLocal: { ok: true, count: 0 },
       claudeLocal: { ok: true, count: 1 },
+      mistralVibeLocal: { ok: true, count: 0 },
       copilotCloud: { ok: true, count: 0 },
     },
     entries: [{
