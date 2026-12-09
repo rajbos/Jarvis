@@ -268,9 +268,8 @@ describe('report', () => {
   });
 
   it('keeps hostile table cells inside their cell', () => {
-    const name = `x${cp(0x5c)}| @someone`;
-    const row = render({ packages: [{ name, change: 'updated', oldRef: name, newRef: name }] }).split('
-').find((l) => l.startsWith('| `x'));
+    const name = 'x\\| @someone';
+    const row = render({ packages: [{ name, change: 'updated', oldRef: name, newRef: name }] }).split('\n').find((l) => l.startsWith('| `x'));
     expect(row?.split('|')).toHaveLength(7);
   });
 

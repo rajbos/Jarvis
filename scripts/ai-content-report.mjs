@@ -122,7 +122,7 @@ export function verdict(report) {
 function refCell(ref, commit) {
   const short = commit ? commit.slice(0, 7) : '';
   if (!ref && !short) return '—';
-  return !ref || ref === commit ? `\`${short}\`` : `${code(ref, 60).replace(/\|/g, '\\|')}${short ? ` (\`${short}\`)` : ''}`;
+  return !ref || ref === commit ? `\`${short}\`` : `${cell(ref, 60)}${short ? ` (\`${short}\`)` : ''}`;
 }
 
 function packageSection(p) {
@@ -180,7 +180,7 @@ export function renderReport(report, { limit = COMMENT_LIMIT, runUrl = '' } = {}
       let link = '—';
       if (p.repo && p.newCommit && p.oldCommit && p.oldCommit !== p.newCommit) link = `[compare](${base}/compare/${p.oldCommit}...${p.newCommit})`;
       else if (p.repo && p.newCommit) link = `[files](${base}/tree/${p.newCommit})`;
-      out.push(`| ${code(p.name).replace(/\|/g, '\\|')} (${p.change}) | ${refCell(p.oldRef, p.oldCommit)} | ${refCell(p.newRef, p.newCommit)} | ${hash} | ${link} |`);
+      out.push(`| ${cell(p.name)} (${p.change}) | ${refCell(p.oldRef, p.oldCommit)} | ${refCell(p.newRef, p.newCommit)} | ${hash} | ${link} |`);
     }
     out.push('', 'Files that change upstream:', '');
     for (const p of report.packages.filter((x) => x.change !== 'removed')) out.push(...packageSection(p));
