@@ -29,7 +29,8 @@
     "test:coverage": "vitest run --coverage",
     "build:mcp": "tsc --project tsconfig.json && echo MCP server built",
     "mcp": "npm run build:mcp && node dist/mcp-server/index.js",
-    "check:deps": "knip"
+    "check:deps": "knip",
+    "review:ai": "node scripts/ai-content-review.mjs scan"
   },
   "author": "",
   "license": "MIT",
@@ -52,7 +53,8 @@
     "playwright": "^1.65.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.73.0",
-    "vitest": "^5.0.0"
+    "vitest": "^5.0.0",
+    "yaml": "^2.9.1"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
