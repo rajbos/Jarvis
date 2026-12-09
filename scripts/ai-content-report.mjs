@@ -44,6 +44,9 @@ export function code(value, max = 200) {
   return `\`${s || ' '}\``;
 }
 
+/** A code span for a table cell. Pipes are replaced: an escaped one can be unescaped by a backslash before it. */
+const cell = (value, max) => code(String(value).replaceAll('|', '¦'), max);
+
 /** Untrusted text as a fenced block, with a fence longer than any inside it. */
 export function block(value, lang = 'text') {
   const s = defang(value);

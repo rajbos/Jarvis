@@ -267,6 +267,13 @@ describe('report', () => {
     expect(md.startsWith(COMMENT_MARKER)).toBe(true);
   });
 
+  it('keeps hostile table cells inside their cell', () => {
+    const name = `x${cp(0x5c)}| @someone`;
+    const row = render({ packages: [{ name, change: 'updated', oldRef: name, newRef: name }] }).split('
+').find((l) => l.startsWith('| `x'));
+    expect(row?.split('|')).toHaveLength(7);
+  });
+
   it('fences a block longer than any fence inside it and shows hidden characters', () => {
     expect(block('a\n````\nb')).toBe('`````text\na\n````\nb\n`````');
     expect(code(`a${cp(0x202e)}b`)).toBe('`a⟨U+202E⟩b`');
