@@ -54,8 +54,9 @@ import {
   type TriageResult,
 } from './tools/triage.js';
 import { openIndexSnapshot, INDEX_DB_PATH } from './index-db.js';
-import { describeIndex, searchLocalFiles } from './tools/files.js';
-import { errorResult, indexStatusReply, okOrError, searchFilesReply } from './results.js';
+import { describeIndex, searchLocalFiles, semanticSearchFiles } from './tools/files.js';
+import { checkOllama, embedTexts, pickEmbedModel } from '../services/ollama.js';
+import { errorResult, indexStatusReply, okOrError, searchFilesReply, semanticSearchReply } from './results.js';
 import { activeSessionQuerySchema, triageActiveSessions, type ActiveSessionQuery } from './tools/active-sessions.js';
 
 // Result convention (see ./results.ts): isError for missing prerequisites, invalid input and
@@ -74,7 +75,8 @@ Tool families:
 - github_*  : cached GitHub data: discovered remote repos, local git clones on disk, notifications,
               workflow runs, plus a full-text index of file paths and contents inside the local clones
               (built by the app into ${INDEX_DB_PATH}). Start with github_find to locate something when
-              you do not know where it lives; use github_search_files to search inside files.
+              you do not know where it lives; use github_search_files to search inside files by words, or
+              github_semantic_search to search them by meaning (local Ollama embeddings, full-text fallback).
 - ruddr_*   : Ruddr project registry and cached budget/actuals. Use ruddr_customer_budget for
               "what is the budget utilization for customer X". The user's own logged hours are in
               ruddr_hours (totals by day/week/client/project/work type/note/group),
@@ -351,6 +353,47 @@ server.registerTool(
   async ({ query, repoPath, kind, limit }: { query: string; repoPath?: string; kind?: 'script' | 'doc' | 'config' | 'source' | 'other'; limit?: number }) => {
     const result = searchLocalFiles(await openIndexSnapshot(), query, { repoPath, kind, limit: limit ?? 20 });
     return searchFilesReply(result, INDEX_DB_PATH);
+  },
+);
+
+// ── Tool: github_semantic_search ──────────────────────────────────────────────
+
+server.registerTool(
+  'github_semantic_search',
+  {
+    title: 'Semantic search inside local repo files',
+    description:
+      'Meaning-based search over the file contents of every local git clone Jarvis has indexed: the query ' +
+      'is embedded with the local Ollama embedding model and ranked against the stored chunk embeddings by ' +
+      'cosine similarity. Best for "where is the code that handles X" / "which file does Y" questions where ' +
+      'the exact words are unknown. Each hit has the absolute path, repo, a similarity score (0..1), the ' +
+      'embedding model and a snippet of the best-matching chunk. When Ollama has no embedding model (or is ' +
+      'not running) the tool falls back to full-text search and reports mode "full-text". ' +
+      'Optionally restrict to one `repoPath` (absolute local path).',
+    inputSchema: {
+      query: z.string().min(1).describe('Natural-language question or words, e.g. "where is the script that collects pipeline minutes"'),
+      repoPath: z.string().optional().describe('Absolute local repo path to search within'),
+      limit: z.number().int().min(1).max(200).optional().default(20),
+    },
+  },
+  async ({ query, repoPath, limit }: { query: string; repoPath?: string; limit?: number }) => {
+    const indexDb = await openIndexSnapshot();
+    // The server holds no credentials; embedding runs against the local Ollama only.
+    let model: string | null = null;
+    let embed: ((texts: string[]) => Promise<number[][]>) | undefined;
+    try {
+      model = pickEmbedModel(await checkOllama());
+      if (model) embed = (texts: string[]) => embedTexts(model!, texts);
+    } catch {
+      // Ollama down — semanticSearchFiles falls back to full-text.
+    }
+    const result = await semanticSearchFiles(indexDb, query, {
+      repoPath,
+      limit: limit ?? 20,
+      model,
+      embed,
+    });
+    return semanticSearchReply(result, INDEX_DB_PATH);
   },
 );
 

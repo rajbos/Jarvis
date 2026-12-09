@@ -189,7 +189,8 @@ describe('against real git repos', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    // Windows: a just-exited git process can still hold a handle in tmp, so retry EPERM/EBUSY.
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it('offers a squash-merged branch and a worktree, prunes both, and keeps everything unsafe', async () => {

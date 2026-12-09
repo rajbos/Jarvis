@@ -27,6 +27,7 @@ import type {
   GroupDetail,
   LocalIndexStatus,
   LocalRepo,
+  NotificationDigest,
   PruneCandidates,
   McpClientConfig,
   NotificationCounts,
@@ -175,6 +176,133 @@ export function createFixtures(now: number) {
     total: 3,
     starredTotal: 0,
     fetchedAt: iso(now, -5 * 60 * 1000),
+  };
+
+  // Digest over the notifications above: PR rows carry a check traffic light.
+  const digest: NotificationDigest = {
+    generatedAt: iso(now, -60 * 1000),
+    total: notifications.length,
+    repoCount: 2,
+    prCount: 2,
+    rateLimited: false,
+    sources: { cache: 1, api: 1, none: 0 },
+    repos: [
+      {
+        repoFullName: REPO_ROCKET,
+        host: 'github.com',
+        total: 3,
+        byType: { PullRequest: 2, CheckSuite: 1 },
+        byReason: { review_requested: 1, subscribed: 1, ci_activity: 1 },
+        actors: [
+          { login: 'fixture-contributor', count: 1 },
+          { login: 'dependabot[bot]', count: 1 },
+        ],
+        prs: [
+          {
+            prKey: `${REPO_ROCKET.toLowerCase()}#9001`,
+            repoFullName: REPO_ROCKET,
+            prNumber: 9001,
+            title: 'Add turbo boost to the sled launcher',
+            subjectUrl: `https://api.github.com/repos/${REPO_ROCKET}/pulls/9001`,
+            actor: 'fixture-contributor',
+            reason: 'review_requested',
+            notificationIds: ['9001'],
+            updatedAt: iso(now, -2 * 60 * 60 * 1000),
+            checks: {
+              light: 'green', total: 3, passed: 3, failed: 0, pending: 0, failedNames: [],
+              label: 'Passed', detail: 'All 3 checks passed.', source: 'api',
+            },
+          },
+          {
+            prKey: `${REPO_ROCKET.toLowerCase()}#9002`,
+            repoFullName: REPO_ROCKET,
+            prNumber: 9002,
+            title: 'Bump fixture-lib from 1.0.0 to 1.1.0',
+            subjectUrl: `https://api.github.com/repos/${REPO_ROCKET}/pulls/9002`,
+            actor: 'dependabot[bot]',
+            reason: 'subscribed',
+            notificationIds: ['9002'],
+            updatedAt: iso(now, -2 * 60 * 60 * 1000),
+            checks: {
+              light: 'red', total: 2, passed: 1, failed: 1, pending: 0, failedNames: ['build'],
+              label: '1 failed', detail: 'All checks finished; 1 failed: build', source: 'cache',
+            },
+          },
+        ],
+        others: [
+          {
+            id: '9004', subjectType: 'CheckSuite', title: 'Launch tests workflow run failed for main branch',
+            subjectUrl: null, actor: null, reason: 'ci_activity', updatedAt: iso(now, -2 * 60 * 60 * 1000),
+          },
+        ],
+      },
+      {
+        repoFullName: REPO_HAMMOCK,
+        host: 'github.com',
+        total: 1,
+        byType: { Issue: 1 },
+        byReason: { mention: 1 },
+        actors: [{ login: 'fixture-contributor', count: 1 }],
+        prs: [],
+        others: [
+          {
+            id: '9003', subjectType: 'Issue', title: 'Hammock swings too far to the left',
+            subjectUrl: `https://api.github.com/repos/${REPO_HAMMOCK}/issues/9003`,
+            actor: 'fixture-contributor', reason: 'mention', updatedAt: iso(now, -2 * 60 * 60 * 1000),
+          },
+        ],
+      },
+    ],
+  };
+
+  // SearchBar "Files" mode: semantic hits over the fixture local repos.
+  const localSemanticSearch = {
+    ok: true as const,
+    mode: 'semantic' as const,
+    model: 'fixture-embed-model',
+    embeddingsAvailable: true,
+    hits: [
+      {
+        repoPath: `${LOCAL_ROOT}\\${ORG_ACME}\\rocket-sled`,
+        repoName: 'rocket-sled',
+        relativePath: 'scripts\\Launch-Sled.ps1',
+        absolutePath: `${LOCAL_ROOT}\\${ORG_ACME}\\rocket-sled\\scripts\\Launch-Sled.ps1`,
+        kind: 'script' as const,
+        extension: 'ps1',
+        size: 2410,
+        score: 0.87,
+        snippet: 'Collect the pipeline minutes used per project, then arm the launcher…',
+      },
+      {
+        repoPath: `${LOCAL_ROOT}\\${ORG_GLOBEX}\\hammock`,
+        repoName: 'hammock',
+        relativePath: 'README.md',
+        absolutePath: `${LOCAL_ROOT}\\${ORG_GLOBEX}\\hammock\\README.md`,
+        kind: 'doc' as const,
+        extension: 'md',
+        size: 640,
+        score: 0.42,
+        snippet: 'How to swing without tipping over.',
+      },
+    ],
+  };
+
+  const localFileSearch = {
+    ok: true as const,
+    hits: [
+      {
+        repoPath: `${LOCAL_ROOT}\\${ORG_ACME}\\rocket-sled`,
+        repoName: 'rocket-sled',
+        relativePath: 'scripts\\Launch-Sled.ps1',
+        absolutePath: `${LOCAL_ROOT}\\${ORG_ACME}\\rocket-sled\\scripts\\Launch-Sled.ps1`,
+        kind: 'script' as const,
+        extension: 'ps1',
+        size: 2410,
+        modifiedAt: iso(now, -DAY),
+        hasContent: true,
+        snippet: 'Collect the [pipeline] minutes used per project',
+      },
+    ],
   };
 
   const orgs: OrgListResult = {
@@ -686,7 +814,11 @@ export function createFixtures(now: number) {
 
   const localIndexStatus: LocalIndexStatus = {
     running: false, progress: null, error: null, indexPath: 'C:\\fixtures\\index.sqlite',
-    status: { schemaVersion: 1, repoCount: 3, fileCount: 120, contentCount: 100, lastRunAt: iso(now, -DAY), repos: [] },
+    status: {
+      schemaVersion: 2, repoCount: 3, fileCount: 120, contentCount: 100, lastRunAt: iso(now, -DAY),
+      embeddings: { model: 'fixture-embed-model', chunkCount: 96, fileCount: 100 },
+      repos: [],
+    },
   };
 
   const mcpConfig: McpClientConfig = {
@@ -786,7 +918,8 @@ export function createFixtures(now: number) {
   return {
     fireBrief,
     ruddrHoursWeek, ruddrHoursSummary,
-    localRepos, pruneCandidates, notifications, notificationCounts, orgs, reposByOrg, scanFolders, dashboard, ciHealth,
+    localRepos, pruneCandidates, notifications, notificationCounts, digest, localSemanticSearch, localFileSearch,
+    orgs, reposByOrg, scanFolders, dashboard, ciHealth,
     workflowSummary, groups, groupDetails, ruddrBudget, secrets, ollama, rateLimit, usageStored, claudeStatus,
     claudeRateLimit, copilotUsage, githubAccounts, githubAccountsUsage, activeSessions, autoDismissLog, autoDismissStats, backgroundTasks,
     browserSkills, browserRuns, agents, onedriveRoots, localIndexStatus, mcpConfig,
