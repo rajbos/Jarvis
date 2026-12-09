@@ -1,12 +1,12 @@
 lockfile_version: '2'
-apm_version: 0.35.1
+apm_version: 0.34.0
 dependencies:
 - repo_url: addyosmani/agent-skills
   name: constraint-driven-development
   host: github.com
-  resolved_commit: 39b723ceebf81474d0557c1fecd01eddab585563
-  resolved_ref: 0.6.16
-  version: 0.6.16
+  resolved_commit: e997ac5b9a74eab332d5e9793bb38a38c8cfdd74
+  resolved_ref: 0.6.18
+  version: 0.6.18
   virtual_path: skills/constraint-driven-development
   is_virtual: true
   package_type: claude_skill
@@ -26,16 +26,16 @@ dependencies:
     .claude/skills/constraint-driven-development/SKILL.md: sha256:4b8934e4026745ae663dbe80150230f2bbcdbb3dec49a6fbcaef23e07f34b22a
     .claude/skills/constraint-driven-development/references/floor-guard.md: sha256:b24459dd17569a1cc12686afb2253d8a47991325310e6e003cba4b384d7535d9
     .claude/skills/constraint-driven-development/scripts/quality-gate.mjs: sha256:460decdd1365c8bedb2538e9e4b7b248693bd78ea662268b314df4f5907d5fc2
-  content_hash: sha256:4082d1e214962464c46d306b4928a93341192a0378419ed6938f1188a9196b28
-  constraint: 0.6.16
-  resolved_tag: 0.6.16
-  resolved_at: '2026-11-22T13:56:39+00:00'
+  content_hash: sha256:3ee0454e2a002d294be63871437c28139cc81261cd9597f8b7e0cd1102348a59
+  constraint: 0.6.18
+  resolved_tag: 0.6.18
+  resolved_at: '2026-12-09T22:41:21+00:00'
 - repo_url: addyosmani/agent-skills
   name: doubt-driven-development
   host: github.com
-  resolved_commit: 39b723ceebf81474d0557c1fecd01eddab585563
-  resolved_ref: 0.6.16
-  version: 0.6.16
+  resolved_commit: e997ac5b9a74eab332d5e9793bb38a38c8cfdd74
+  resolved_ref: 0.6.18
+  version: 0.6.18
   virtual_path: skills/doubt-driven-development
   is_virtual: true
   package_type: claude_skill
@@ -47,10 +47,10 @@ dependencies:
   deployed_file_hashes:
     .agents/skills/doubt-driven-development/SKILL.md: sha256:7a7d53d9d2b93ca7af8d882718753dc7887716f143e7937ecbc381f26416bda7
     .claude/skills/doubt-driven-development/SKILL.md: sha256:7a7d53d9d2b93ca7af8d882718753dc7887716f143e7937ecbc381f26416bda7
-  content_hash: sha256:f6f4c46da613b9631c666976169d5fdddafe33e072377824da224e8712abfb2c
-  constraint: 0.6.16
-  resolved_tag: 0.6.16
-  resolved_at: '2026-11-22T13:56:39+00:00'
+  content_hash: sha256:543458fd1989bd9fbb445533a5b2ddaab2512415fe607acda2edf3b9cad8030c
+  constraint: 0.6.18
+  resolved_tag: 0.6.18
+  resolved_at: '2026-12-09T22:41:24+00:00'
 - repo_url: cloudflare/security-audit-skill
   name: security-audit-skill
   host: github.com
