@@ -19,6 +19,25 @@ import {
 } from '../../services/local-file-index';
 import { logger } from '../../services/logger';
 import { safeSend } from '../ipc-utils';
+import { checkOllama, embedTexts, pickEmbedModel } from '../../services/ollama';
+import type { EmbedFn } from '../../services/semantic-search';
+
+/**
+ * Resolve an embedding function from the local Ollama instance, or null when
+ * Ollama is down or has no embedding model — indexing then runs FTS-only and
+ * search falls back to full-text.
+ */
+async function resolveEmbedder(): Promise<{ embed: EmbedFn; model: string } | null> {
+  try {
+    const status = await checkOllama();
+    const model = pickEmbedModel(status);
+    if (!model) return null;
+    return { model, embed: (texts: string[]) => embedTexts(model, texts) };
+  } catch (err) {
+    logger.warn('[FileIndex] Ollama embed model unavailable:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
 
 /** Persist after this many repos so a crash mid-run keeps most of the work. */
 const SAVE_EVERY_REPOS = 10;
@@ -112,7 +131,15 @@ async function runFileIndex(
 ): Promise<IndexProgress> {
   const idx = await openIndexDatabase(indexPath);
   try {
+    const embedder = await resolveEmbedder();
+    if (embedder) {
+      logger.info(`[FileIndex] Embedding content with Ollama model ${embedder.model}`);
+    } else {
+      logger.info('[FileIndex] No Ollama embedding model available — full-text index only');
+    }
     const done = await indexRepos(idx, repos, {
+      embed: embedder?.embed,
+      embedModel: embedder?.model,
       onProgress: (progress) => {
         lastIndexProgress = progress;
         safeSend(getWindow(), 'local:index-progress', progress);

@@ -5,6 +5,7 @@ import type { Database as SqlJsDatabase } from 'sql.js';
 import { loadGitHubAuth } from '../../services/github-oauth';
 import { listOrgs } from '../../services/github-discovery';
 import { getIndexStatus, searchIndexedFiles, type FileKind } from '../../services/local-file-index';
+import { semanticSearchLocalFiles, type EmbedFn, type SemanticSearchResult } from '../../services/semantic-search';
 
 // ── System context builder ────────────────────────────────────────────────────
 
@@ -479,4 +480,48 @@ export function searchFilesForChat(
     lines.push(`- ${h.absolutePath} [${h.repoName ?? 'unknown repo'}, ${h.kind}]${snippet ? `: ${snippet}` : ''}`);
   }
   return lines.join('\n');
+}
+
+// ── Semantic file search ──────────────────────────────────────────────────────
+
+/** Format a semantic-search result (or its full-text fallback) for the model. */
+export function formatSemanticHitsForChat(result: SemanticSearchResult): string {
+  const notBuilt = 'The local file index has not been built yet. Let the local repo scan finish (Local Repos step), then try again.';
+  if (!result.indexAvailable) return notBuilt;
+  if (result.hits.length === 0) {
+    if (result.mode === 'semantic') {
+      return `No indexed files are semantically similar to "${result.query}" (model ${result.model ?? 'unknown'}). Try different words.`;
+    }
+    return `No indexed files match "${result.query}" (full-text fallback — no embedding model available). Try fewer or different words.`;
+  }
+  const modeNote = result.mode === 'semantic'
+    ? `semantic, model ${result.model ?? 'unknown'}`
+    : 'full-text fallback (embeddings unavailable)';
+  const lines = [`Found ${result.hits.length} file${result.hits.length === 1 ? '' : 's'} matching "${result.query}" [${modeNote}]:`];
+  for (const h of result.hits) {
+    const score = h.score != null ? ` ${(h.score * 100).toFixed(0)}%` : '';
+    const snippet = h.snippet.replace(/\s+/g, ' ').trim().slice(0, 160);
+    lines.push(`- ${h.absolutePath} [${h.repoName ?? 'unknown repo'}, ${h.kind}]${score}${snippet ? `: ${snippet}` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Semantic search over embedded file chunks for chat answers. `embed`/`model`
+ * come from the local Ollama; when they are missing the search falls back to
+ * full-text inside semanticSearchLocalFiles.
+ */
+export async function semanticSearchFilesForChat(
+  indexDb: SqlJsDatabase | null,
+  query: string,
+  opts: { embed?: EmbedFn; model?: string | null; repoPath?: string; limit?: number } = {},
+): Promise<string> {
+  if (!query.trim()) return 'No search terms provided.';
+  const result = await semanticSearchLocalFiles(indexDb, query, {
+    repoPath: opts.repoPath || undefined,
+    limit: Math.min(Math.max(Math.floor(opts.limit ?? 10), 1), 20),
+    model: opts.model ?? null,
+    embed: opts.embed,
+  });
+  return formatSemanticHitsForChat(result);
 }

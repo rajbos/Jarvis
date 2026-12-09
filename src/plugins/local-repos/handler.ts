@@ -11,7 +11,11 @@ import {
   runLocalDiscovery,
   type ScanProgress,
 } from '../../services/local-discovery';
-import { getFileIndexState, startFileIndexIfNeeded } from './file-index-runner';
+import { getFileIndexState, resolveIndexPath, startFileIndexIfNeeded } from './file-index-runner';
+import { openIndexDatabase, searchIndexedFiles } from '../../services/local-file-index';
+import { semanticSearchLocalFiles } from '../../services/semantic-search';
+import { checkOllama, embedTexts, pickEmbedModel } from '../../services/ollama';
+import fs from 'node:fs';
 import { safeHandle, safeSend } from '../ipc-utils';
 import { logger } from '../../services/logger';
 import { openTerminal, resolveDirectory } from '../../services/process-launch';
@@ -156,6 +160,57 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
   safeHandle('local:start-index', () => {
     const started = startFileIndexIfNeeded(db, getWindow, true);
     return { started };
+  });
+
+  /** Full-text search over the local file index (paths + contents). */
+  safeHandle('local:search-files', async (_event, query: string, opts?: { repoPath?: string; kind?: string; limit?: number }) => {
+    if (typeof query !== 'string' || query.trim().length === 0) return { ok: false, error: 'Invalid query' };
+    const indexPath = resolveIndexPath();
+    if (!indexPath || !fs.existsSync(indexPath)) return { ok: false, error: 'File index not built yet' };
+    const idx = await openIndexDatabase(indexPath);
+    try {
+      const kinds = ['script', 'doc', 'config', 'source', 'other'] as const;
+      const kind = opts?.kind && (kinds as readonly string[]).includes(opts.kind) ? (opts.kind as (typeof kinds)[number]) : undefined;
+      const hits = searchIndexedFiles(idx, query, {
+        repoPath: typeof opts?.repoPath === 'string' && opts.repoPath ? opts.repoPath : undefined,
+        kind,
+        limit: typeof opts?.limit === 'number' && Number.isFinite(opts.limit) ? opts.limit : undefined,
+      });
+      return { ok: true, hits };
+    } finally {
+      idx.close();
+    }
+  });
+
+  /**
+   * Semantic search over embedded file chunks; embeds the query with the local
+   * Ollama model when available and falls back to full-text when it is not.
+   */
+  safeHandle('local:semantic-search', async (_event, query: string, opts?: { repoPath?: string; limit?: number }) => {
+    if (typeof query !== 'string' || query.trim().length === 0) return { ok: false, error: 'Invalid query' };
+    const indexPath = resolveIndexPath();
+    if (!indexPath || !fs.existsSync(indexPath)) return { ok: false, error: 'File index not built yet' };
+    const idx = await openIndexDatabase(indexPath);
+    try {
+      let model: string | null = null;
+      let embed: ((texts: string[]) => Promise<number[][]>) | undefined;
+      try {
+        const status = await checkOllama();
+        model = pickEmbedModel(status);
+        if (model) embed = (texts: string[]) => embedTexts(model!, texts);
+      } catch {
+        // Ollama down — full-text fallback below.
+      }
+      const result = await semanticSearchLocalFiles(idx, query, {
+        repoPath: typeof opts?.repoPath === 'string' && opts.repoPath ? opts.repoPath : undefined,
+        limit: typeof opts?.limit === 'number' && Number.isFinite(opts.limit) ? opts.limit : undefined,
+        model,
+        embed,
+      });
+      return { ok: true, ...result };
+    } finally {
+      idx.close();
+    }
   });
 
   safeHandle('local:list-repos', () => {
