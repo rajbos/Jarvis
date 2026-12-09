@@ -7,6 +7,10 @@ vi.mock('../../src/services/local-agent-sessions', () => ({
   discoverClaudeLocalSessions: vi.fn(),
 }));
 
+vi.mock('../../src/services/mistral-vibe-sessions', () => ({
+  discoverMistralVibeLocalSessions: vi.fn(async () => []),
+}));
+
 vi.mock('../../src/services/git-context', () => ({
   resolveGitContext: vi.fn(),
 }));

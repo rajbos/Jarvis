@@ -99,6 +99,7 @@ const EXPECTED_CHANNELS = [
   'github-accounts:probe',
   'github-accounts:set-budget',
   'github-accounts:add-host-account',
+  'github-accounts:update-host-pat',
   'github-accounts:set-primary',
   'github-accounts:remove',
   'github-accounts:set-assignment',

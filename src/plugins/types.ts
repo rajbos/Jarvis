@@ -983,7 +983,7 @@ export interface GitHubAccountAssignment {
 
 // ── Active agent sessions + PR review readiness types ─────────────────────────
 /** Which AI coding agent drives a session. */
-export type AgentProvider = 'copilot' | 'claude';
+export type AgentProvider = 'copilot' | 'claude' | 'mistral-vibe';
 /** Where the session runs: on this machine, or in GitHub's cloud. */
 export type AgentSessionOrigin = 'local' | 'cloud';
 export type AgentActivity =
@@ -1050,6 +1050,19 @@ export interface ReadinessStage {
   blocking: boolean;
 }
 export type CopilotReviewStatus = 'not_requested' | 'requested' | 'in_progress' | 'completed' | 'errored' | 'stale';
+export interface PrCheckDetail {
+  id: string | null;
+  name: string;
+  kind: 'check_run' | 'status';
+  status: string;
+  conclusion: string | null;
+  outcome: 'pending' | 'passed' | 'failed' | 'unknown';
+  url: string | null;
+  workflowPath: string | null;
+  runId: number | null;
+  runAttempt: number | null;
+  runUrl: string | null;
+}
 export interface PrReadiness {
   repoFullName: string;
   prNumber: number;
@@ -1061,9 +1074,15 @@ export interface PrReadiness {
   headRef: string;
   /** Base branch; null when the lookup did not return it. */
   baseRef?: string | null;
+  baseSha?: string | null;
   /** Merge state against the base branch: CONFLICTING needs a human or an agent before it can merge. */
   mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
-  checks: ReadinessStage & { total: number; pending: number; failed: number; passed: number; failedNames?: string[] };
+  checks: ReadinessStage & {
+    total: number; pending: number; failed: number; passed: number; failedNames?: string[];
+    details?: PrCheckDetail[];
+    /** False for older snapshots, unrecognised states or a truncated check-context page. */
+    detailsComplete?: boolean;
+  };
   copilotReview: ReadinessStage & { status: CopilotReviewStatus };
   /** Open PR where every gating stage has finished — ready for a human reviewer. */
   ready: boolean;
@@ -1099,6 +1118,7 @@ export interface ActiveSessionsSnapshot {
   sources: {
     copilotLocal: ActiveSessionSourceStatus;
     claudeLocal: ActiveSessionSourceStatus;
+    mistralVibeLocal: ActiveSessionSourceStatus;
     copilotCloud: ActiveSessionSourceStatus;
   };
   readyCount: number;
@@ -2035,6 +2055,8 @@ export interface JarvisApi {
   setGitHubAccountBudget(accountId: string, credits: number | null): Promise<{ ok: true; budgetCredits: number | null } | IpcErrorResponse>;
   addGitHubHostAccount(host: string, pat: string): Promise<{ ok: true; account: string; login: string } | IpcErrorResponse>;
   setPrimaryGitHubAccount(login: string): Promise<{ ok: true } | IpcErrorResponse>;
+  /** Replace the PAT of an existing GHE.com account; rejects a token that belongs to a different user. */
+  updateGitHubHostAccountPat(accountId: string, pat: string): Promise<{ ok: true; account: string; login: string } | IpcErrorResponse>;
   removeGitHubAccount(accountId: string): Promise<{ ok: true } | IpcErrorResponse>;
   setGitHubAccountAssignment(scope: 'owner' | 'repo', key: string, login: string | null): Promise<{ ok: true; assignments: GitHubAccountAssignment[] } | IpcErrorResponse>;
   syncGitHubAccountsFromGitConfig(): Promise<{ ok: true; imported: number; keptManual: number; assignments: GitHubAccountAssignment[] } | IpcErrorResponse>;

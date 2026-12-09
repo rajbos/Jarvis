@@ -394,6 +394,7 @@ contextBridge.exposeInMainWorld('jarvis', {
   setGitHubAccountBudget: (login: string, credits: number | null) => ipcRenderer.invoke('github-accounts:set-budget', login, credits),
   addGitHubHostAccount: (host: string, pat: string) => ipcRenderer.invoke('github-accounts:add-host-account', host, pat),
   setPrimaryGitHubAccount: (login: string) => ipcRenderer.invoke('github-accounts:set-primary', login),
+  updateGitHubHostAccountPat: (accountId: string, pat: string) => ipcRenderer.invoke('github-accounts:update-host-pat', accountId, pat),
   removeGitHubAccount: (login: string) => ipcRenderer.invoke('github-accounts:remove', login),
   setGitHubAccountAssignment: (scope: 'owner' | 'repo', key: string, login: string | null) =>
     ipcRenderer.invoke('github-accounts:set-assignment', scope, key, login),

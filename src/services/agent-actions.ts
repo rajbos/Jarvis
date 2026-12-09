@@ -193,6 +193,11 @@ export function planAgentAction(kind: AgentActionKind, entry: ActiveSessionEntry
     };
   }
 
+  // ── Mistral Vibe Desktop ───────────────────────────────────────────────────
+  if (session.provider === 'mistral-vibe') {
+    return unsupported('Mistral Vibe Desktop has no link or command to open or continue a session — switch to it in the app.', prompt);
+  }
+
   // ── Claude Code (desktop app) ──────────────────────────────────────────────
   if (session.entrypoint === 'claude-desktop') {
     if (!session.cwd) return unsupported('Claude Desktop has no link to an existing session and this one has no folder.', prompt);

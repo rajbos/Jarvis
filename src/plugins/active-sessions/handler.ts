@@ -16,6 +16,7 @@ import { collectActiveSessions } from '../../services/active-sessions';
 import { PhaseTimer } from '../../services/phase-timer';
 import { summarizeGitHubApiCalls } from '../../services/github-api';
 import { saveDatabase } from '../../storage/database';
+import { recordActiveSessionSnapshot } from '../../storage/active-session-snapshot';
 import type { ActiveSessionEntry, ActiveSessionsSnapshot, AgentActionKind, AgentActionResult, PrReadiness } from '../types';
 import { AGENT_ACTION_KINDS, AGENT_DEEP_LINK_SCHEMES, planAgentAction, type AgentActionPlan } from '../../services/agent-actions';
 import { githubRequest } from '../../services/github-api';
@@ -117,6 +118,7 @@ export async function refreshActiveSessions(
     const primary = await timer.time('primary', () => accessForPrimary(db));
     const snapshot = await collectActiveSessions({
       timer,
+      strict: true,
       accessToken: primary?.token ?? null,
       accessAccount: primary?.id ?? null,
       // When that account's token can't see the repo (e.g. not SSO-authorized for
@@ -142,7 +144,8 @@ export async function refreshActiveSessions(
     }
     try {
       const newlyReady = timer.sync('recordReadiness', () => recordReadiness(db, [...openPrs.values()], holdNotify));
-      if (openPrs.size > 0) timer.sync('saveDatabase', () => saveDatabase());
+      timer.sync('recordSnapshot', () => recordActiveSessionSnapshot(db, snapshot));
+      timer.sync('saveDatabase', () => saveDatabase());
       try {
         notifyReady(newlyReady);
       } catch (err) {

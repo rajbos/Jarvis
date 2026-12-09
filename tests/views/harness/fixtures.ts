@@ -755,10 +755,23 @@ export function createFixtures(now: number) {
         verdict: 'no_pr',
         verdictLabel: 'PR unknown',
       },
+      {
+        session: {
+          key: 'local:mistral-vibe:fixture-6', provider: 'mistral-vibe', origin: 'local', client: 'Mistral Vibe',
+          sessionId: 'fixture-6', title: 'Tidy the launch checklist', cwd: `${LOCAL_ROOT}\\acme-labs\\rocket-sled`,
+          repoFullName: REPO_ROCKET, branch: 'vibe/launch-checklist', activity: 'completed',
+          startedAt: iso(now, -3 * 60 * 60 * 1000), updatedAt: iso(now, -2 * 60 * 60 * 1000), entrypoint: 'vibe-desktop',
+        },
+        agent: { light: 'green', label: 'Done', detail: 'The agent task completed.', blocking: false },
+        pr: null,
+        verdict: 'no_pr',
+        verdictLabel: 'No PR yet',
+      },
     ],
     sources: {
       copilotLocal: { ok: true, count: 1 },
       claudeLocal: { ok: true, count: 2 },
+      mistralVibeLocal: { ok: true, count: 1 },
       copilotCloud: { ok: true, count: 2, hidden: 1 },
     },
     readyCount: 1,

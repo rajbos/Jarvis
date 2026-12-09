@@ -6130,6 +6130,11 @@ h5.ec-heading { font-size: 0.9375rem; }
   color: #e8a07a;
 }
 
+.as-provider--vibe {
+  background: #3a2a10;
+  color: #ffb347;
+}
+
 .as-row-main {
   min-width: 0;
   display: flex;
