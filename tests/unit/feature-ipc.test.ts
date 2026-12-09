@@ -37,6 +37,13 @@ vi.mock('../../src/storage/database', async (importOriginal) => {
   return { ...actual, saveDatabase: vi.fn(), getDatabasePath: () => dbState.dbPath };
 });
 
+// Never shell out to the real `gh` CLI: digest's PR-check fallback resolves the primary account
+// through it, and spawning gh on the Windows runner can exceed the 5 s test timeout.
+vi.mock('../../src/services/github-accounts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/github-accounts')>();
+  return { ...actual, listGhCliAccounts: vi.fn(async () => []), listGhCliAccountsCached: vi.fn(async () => []) };
+});
+
 // No network in these tests.
 const githubRequestMock = vi.hoisted(() => vi.fn(async () => { throw new Error('network disabled in tests'); }));
 vi.mock('../../src/services/github-api', async (importOriginal) => {
