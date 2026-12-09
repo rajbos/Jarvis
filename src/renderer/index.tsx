@@ -13,6 +13,7 @@ import { OrgPanel } from '../plugins/orgs/OrgPanel';
 import { RepoPanelView } from '../plugins/repos/RepoPanelView';
 import { OrgNotifPanel } from '../plugins/notifications/OrgNotifPanel';
 import { NotifRepoPanel } from '../plugins/notifications/NotifRepoPanel';
+import { DigestPanel } from '../plugins/notifications/DigestPanel';
 import { EmbeddedChatPanel } from '../plugins/chat/EmbeddedChatPanel';
 import { showDiagnosticInChat } from '../plugins/chat/diagnostics';
 import { SearchBar } from '../plugins/search/SearchBar';
@@ -43,6 +44,7 @@ import { UsageHistoryDialog, historyTriggerProps } from '../plugins/shared/Usage
 import { UsageHistorySparkline } from '../plugins/shared/UsageHistorySparkline';
 import { ClaudeIcon } from '../plugins/shared/BrandIcons';
 import { ActiveSessionsPanel } from '../plugins/active-sessions/ActiveSessionsPanel';
+import { repoWebUrl } from '../plugins/shared/github-urls';
 
 // ── Types (imported from single source of truth in plugins/types.ts) ─────────
 // The global augmentation `Window.jarvis` is declared in plugins/types.ts and
@@ -120,6 +122,7 @@ function App() {
     repoFullName: string;
     notifications: StoredNotification[];
   } | null>(null);
+  const [showDigest, setShowDigest] = useState(false);
   const [refreshingOwners, setRefreshingOwners] = useState<Set<string>>(new Set());
   const [refreshingRepos, setRefreshingRepos] = useState<Set<string>>(new Set());
 
@@ -702,6 +705,7 @@ function App() {
     setActiveOrg(null);
     setNotifRepoPanel(null);
     setNotifDive(null);
+    setShowDigest(false);
     // Local repos
     setShowLocalPanel(false);
     setShowLocalConfig(false);
@@ -734,6 +738,7 @@ function App() {
     setActiveOrg(key);
     setNotifDive(null);
     setNotifRepoPanel(null);
+    setShowDigest(false);
     setSortByNotifsRepo(false);
     // Show panel immediately with spinner if the org is expected to have many repos
     const orgRepoCount = orgLogin === '__starred__'
@@ -895,7 +900,7 @@ function App() {
     requestAnimationFrame(() => {
       main.scrollTo({ left: main.scrollWidth, behavior: 'smooth' });
     });
-  }, [repoPanel, notifRepoPanel, notifDive, showLocalPanel, showLocalConfig, localNavStack, localLeafFolder, localNotifRepoPanel, showOllamaPanel, showClaudePanel]);
+  }, [repoPanel, notifRepoPanel, notifDive, showDigest, showLocalPanel, showLocalConfig, localNavStack, localLeafFolder, localNotifRepoPanel, showOllamaPanel, showClaudePanel]);
 
   // ── Secrets handlers ────────────────────────────────────────────────────────
 
@@ -1163,6 +1168,7 @@ function App() {
             onClose={() => setNotifRepoPanel(null)}
             onRefresh={() => void handleRefreshRepo(notifRepoPanel.repoFullName)}
             refreshing={refreshingRepos.has(notifRepoPanel.repoFullName)}
+            onOpenDigest={() => setShowDigest(true)}
             onDismiss={(id) => {
               setNotifRepoPanel((prev) => prev ? { ...prev, notifications: prev.notifications.filter((n) => n.id !== id) } : null);
               setNotifCounts((prev) => prev ? { ...prev, total: Math.max(0, prev.total - 1), perRepo: { ...prev.perRepo, [notifRepoPanel.repoFullName]: Math.max(0, (prev.perRepo[notifRepoPanel.repoFullName] ?? 1) - 1) } } : prev);
@@ -1178,10 +1184,18 @@ function App() {
             onClose={() => setNotifDive(null)}
             onRefresh={() => void handleNotifDive(notifDive.owner, notifDive.title, notifDive.kind)}
             refreshing={notifDive.loading}
+            onOpenDigest={() => setShowDigest(true)}
             onDismiss={(id) => {
               setNotifDive((prev) => prev ? { ...prev, notifications: prev.notifications.filter((n) => n.id !== id) } : null);
               setNotifCounts((prev) => prev ? { ...prev, total: Math.max(0, prev.total - 1) } : prev);
             }}
+          />
+        )}
+
+        {showDigest && (
+          <DigestPanel
+            onClose={() => setShowDigest(false)}
+            onOpenRepo={(repoFullName, host) => { void window.jarvis.openUrl(repoWebUrl(repoFullName, host)); }}
           />
         )}
       </div>

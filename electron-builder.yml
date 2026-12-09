@@ -23,6 +23,8 @@ files:
 asarUnpack:
   - dist/mcp-server/**
   - dist/services/local-file-index.js
+  - dist/services/semantic-search.js
+  - dist/services/ollama.js
   - dist/services/logger.js
   - dist/services/local-session-usage-worker.js
   - node_modules/@rajbos/ai-engineering-fluency/**

@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { createRequire } from 'module';
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import { getSchema } from '../../src/storage/schema';
 import { writeFileAtomic, getDatabase, closeDatabase, saveDatabase, flushDatabase, SAVE_DEBOUNCE_MS, SAVE_MAX_WAIT_MS, getConfigValue, setConfigValue, initializeSchema, LATEST_SCHEMA_VERSION } from '../../src/storage/database';
@@ -10,8 +11,24 @@ import { DB_FILE_MAGIC, DB_FILE_FORMAT_VERSION, encryptDbFileBytes, decryptDbFil
 import { resetEncryptionKeyCache } from '../../src/storage/encryption';
 
 // No Electron in unit tests: loadSafeStorage() must fall back to the file-based
-// keystore instead of touching the real electron binary (slow/missing on CI).
-vi.mock('electron', () => ({}));
+// keystore instead of touching the real electron binary. vi.mock() does not reach
+// encryption.ts's CommonJS require('electron'), and on a runner without the binary
+// that require starts a synchronous download that blew the 5 s timeout on Windows
+// CI — so stub the module in Node's require cache for this whole file instead.
+const nodeRequire = createRequire(import.meta.url);
+const electronModuleId = nodeRequire.resolve('electron');
+nodeRequire.cache[electronModuleId] = {
+  id: electronModuleId,
+  filename: electronModuleId,
+  loaded: true,
+  exports: {},
+  children: [],
+  paths: [],
+  isPreloading: false,
+  parent: undefined,
+  path: path.dirname(electronModuleId),
+  require: nodeRequire,
+} as unknown as NodeJS.Module;
 
 describe('Database Schema', () => {
   let db: SqlJsDatabase;

@@ -6,7 +6,7 @@
 //   - textResult / jsonResult (no isError) for successful calls, including a
 //     search that legitimately matched nothing: "found nothing" is a valid answer.
 
-import type { FileSearchResult, IndexStatus } from './tools/files.js';
+import type { FileSearchResult, IndexStatus, SemanticSearchResult } from './tools/files.js';
 
 export interface ToolResult {
   [key: string]: unknown;
@@ -47,4 +47,19 @@ export function searchFilesReply(result: FileSearchResult, indexPath: string): T
 export function indexStatusReply(status: IndexStatus | null, indexPath: string): ToolResult {
   if (!status) return fileIndexMissing(indexPath, true);
   return jsonResult({ indexPath, ...status });
+}
+
+/** Semantic search reply: reports the mode so the caller can tell fallback from real vector results. */
+export function semanticSearchReply(
+  result: SemanticSearchResult & { lastIndexedAt?: string | null },
+  indexPath: string,
+): ToolResult {
+  if (!result.indexAvailable) return fileIndexMissing(indexPath, true);
+  if (result.hits.length === 0) {
+    const modeNote = result.mode === 'semantic'
+      ? ` (semantic, model ${result.model ?? 'unknown'})`
+      : ' (full-text fallback — no local embedding model available)';
+    return textResult(`No indexed files match "${result.query}"${modeNote}.`);
+  }
+  return jsonResult(result);
 }

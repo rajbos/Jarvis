@@ -37,9 +37,10 @@ interface OrgNotifPanelProps {
   onRefresh?: () => void;
   refreshing?: boolean;
   onDismiss?: (id: string) => void;
+  onOpenDigest?: () => void;
 }
 
-export function OrgNotifPanel({ title, notifications, loading, onClose, onRefresh, refreshing, onDismiss }: OrgNotifPanelProps) {
+export function OrgNotifPanel({ title, notifications, loading, onClose, onRefresh, refreshing, onDismiss, onOpenDigest }: OrgNotifPanelProps) {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; notifId: string } | null>(null);
   const [closedByMeIds, setClosedByMeIds] = useState<string[]>([]);
   const [dismissingClosed, setDismissingClosed] = useState(false);
@@ -129,6 +130,15 @@ export function OrgNotifPanel({ title, notifications, loading, onClose, onRefres
             </span>
           )}
         </span>
+        {onOpenDigest && (
+          <button
+            class="notif-analyse-btn digest-open-btn"
+            title="Open the digest: notifications grouped per repo, with each PR's check status as a traffic light"
+            onClick={onOpenDigest}
+          >
+            {'\uD83D\uDCCB Digest'}
+          </button>
+        )}
         {onRefresh && (
           <span
             class={`notif-refresh-btn${refreshing ? ' notif-refresh-btn-spinning' : ''}`}

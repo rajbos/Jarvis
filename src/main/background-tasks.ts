@@ -4,7 +4,7 @@ import { TaskScheduler } from './task-scheduler';
 import type { TaskRunRecord, TaskStatus } from './task-scheduler';
 import { getScanFolders } from '../services/local-discovery';
 import { startLocalScanIfNeeded } from '../plugins/local-repos/handler';
-import { runBootWorkflowCheck, syncGitHubNotifications, runAutoDismissSweep } from '../plugins/notifications/handler';
+import { runBootWorkflowCheck, syncGitHubNotifications, runAutoDismissSweep, refreshNotificationDigest } from '../plugins/notifications/handler';
 import { refreshRuddrProjectsInBackground, prewarmRuddrCache, hoursDiscoveryDeps } from '../plugins/groups/handler';
 import { runRuddrHoursDiscovery } from '../plugins/groups/ruddr-hours-discovery';
 import { checkCopilotUsage } from '../plugins/copilot-usage/handler';
@@ -31,6 +31,8 @@ export const RUDDR_HOURS_INITIAL_DELAY_MS = 5 * 60 * 1000;
 export const RUDDR_HOURS_INTERVAL_MS = 10 * 60 * 1000;
 export const GITHUB_NOTIFICATIONS_INITIAL_DELAY_MS = 60_000;
 export const GITHUB_NOTIFICATIONS_INTERVAL_MS = 5 * 60 * 1000;
+export const NOTIFICATION_DIGEST_INITIAL_DELAY_MS = 90_000;
+export const NOTIFICATION_DIGEST_INTERVAL_MS = 5 * 60 * 1000;
 export const GITHUB_AUTO_DISMISS_INITIAL_DELAY_MS = 90_000;
 export const GITHUB_AUTO_DISMISS_INTERVAL_MS = 10 * 60 * 1000;
 export const COPILOT_USAGE_INITIAL_DELAY_MS = 20_000;
@@ -134,6 +136,26 @@ export function createBackgroundTaskScheduler(
     initialDelayMs: GITHUB_AUTO_DISMISS_INITIAL_DELAY_MS,
     intervalMs: GITHUB_AUTO_DISMISS_INTERVAL_MS,
     run: () => runAutoDismissSweep(db, getWindow),
+  });
+
+  // Recompute the notification digest (per-repo grouping + PR check traffic
+  // lights) on a schedule and push it to the renderer. Runs just after the
+  // notifications sync so it digests fresh data.
+  registerTask(taskScheduler, getWindow, {
+    id: 'notifications-digest',
+    label: 'Notification digest',
+    initialDelayMs: NOTIFICATION_DIGEST_INITIAL_DELAY_MS,
+    intervalMs: NOTIFICATION_DIGEST_INTERVAL_MS,
+    run: async () => {
+      const digest = await refreshNotificationDigest(db, getWindow);
+      return {
+        repos: digest.repoCount,
+        total: digest.total,
+        prs: digest.prCount,
+        rateLimited: digest.rateLimited,
+        sources: digest.sources,
+      };
+    },
   });
 
   registerTask(taskScheduler, getWindow, {
