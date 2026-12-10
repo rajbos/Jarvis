@@ -74,6 +74,7 @@
     "esbuild": true
   },
   "overrides": {
+    "node-gyp": "^13.2.0",
     "tar": "^8.0.2"
   }
 }
