@@ -108,11 +108,17 @@ changed (magenta pixels in the diff changed; unchanged views are collapsed).
   uploads the `view-screenshots` artifact. It runs with a read-only token, so it
   works for forks too.
 - `.github/workflows/pr-screenshots-comment.yml` runs from `main` after that,
-  checks the artifact belongs to the PR's current head, publishes the PNGs of the
-  changed views to the `view-screenshots` branch and creates or updates one
-  comment (`scripts/screenshot-comment.mjs`). It never runs PR code. When the PR
-  closes its folder is removed from that branch; the comment keeps rendering
-  because the images are linked by commit.
+  checks the artifact belongs to the PR's current head, and posts one comment
+  (`scripts/screenshot-comment.mjs`) with the PNGs of the changed views attached,
+  replacing the comment from an earlier push. It never runs PR code. Fork and
+  Dependabot PRs get no comment; their screenshots are in the run's artifact.
+
+Attaching images needs a user token. Create a fine-grained PAT for this
+repository with **Contents: write** and **Pull requests: write**, and add it as
+the `GH_PAT` secret of the `pr-screenshots` environment, with that environment's
+deployment branches restricted to `main`. Comments are posted as that user.
+Without the secret the comment is posted without images; with an expired one it
+is too, and the workflow run fails.
 
 To see the same diff locally:
 

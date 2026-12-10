@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error plain ESM script without type declarations
-import { buildComment, COMMENT_MARKER, isPng, publishImages, validateReport } from '../../scripts/screenshot-comment.mjs';
+import { buildComment, collectImages, COMMENT_MARKER, isPng, validateReport } from '../../scripts/screenshot-comment.mjs';
 
 const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 const HEAD_SHA = '0123456789abcdef0123456789abcdef01234567';
@@ -46,17 +46,16 @@ describe('validateReport', () => {
 });
 
 describe('buildComment', () => {
-  const imageBase = 'https://raw.githubusercontent.com/example-owner/example-repo/abc123/pr-7/sha/';
   const all = () => true;
 
   it('renders a Name | Before | After | Diff table for the views that changed', () => {
-    const { body, hasChanges } = buildComment({ report: validateReport(report), hasImage: all, imageBase, headSha: HEAD_SHA, runUrl: RUN_URL });
+    const { body, hasChanges } = buildComment({ report: validateReport(report), hasImage: all, headSha: HEAD_SHA, runUrl: RUN_URL });
     expect(hasChanges).toBe(true);
     expect(body.startsWith(COMMENT_MARKER)).toBe(true);
     expect(body).toContain('| Name | Before | After | Diff |');
     expect(body).toContain('1 changed, 1 added, 1 removed of 4 views at `0123456`');
     expect(body).toContain('**agent-sessions**<br>2.50% changed');
-    expect(body).toContain('<img src="https://raw.githubusercontent.com/example-owner/example-repo/abc123/pr-7/sha/after/agent-sessions.png"');
+    expect(body).toContain('![agent-sessions after](after/agent-sessions.png)');
     expect(body).toContain(`[workflow run](${RUN_URL})`);
     // Unchanged views are collapsed, not shown as rows
     expect(body).not.toMatch(/\| \*\*settings\*\*/);
@@ -67,18 +66,25 @@ describe('buildComment', () => {
     const { body } = buildComment({
       report: validateReport(report),
       hasImage: (kind: string, name: string) => !(name === 'new-view' && kind !== 'after'),
-      imageBase,
       headSha: HEAD_SHA,
     });
     const row = body.split('\n').find((line: string) => line.startsWith('| **new-view**'));
-    expect(row).toMatch(/^\| \*\*new-view\*\*<br>added \| — \| <img [^|]+ \| — \|$/);
+    expect(row).toMatch(/^\| \*\*new-view\*\*<br>added \| — \| !\[new-view after\]\(after\/new-view\.png\) \| — \|$/);
+  });
+
+  it('lists the changed views without images in plain mode', () => {
+    const { body, hasChanges } = buildComment({ report: validateReport(report), hasImage: all, headSha: HEAD_SHA, runUrl: RUN_URL, plain: true });
+    expect(hasChanges).toBe(true);
+    expect(body.startsWith(COMMENT_MARKER)).toBe(true);
+    expect(body).not.toContain('![');
+    expect(body).toContain('- **agent-sessions**: 2.50% changed');
+    expect(body).toContain('could not be attached');
   });
 
   it('reports no visual changes when every view is unchanged', () => {
     const { body, hasChanges } = buildComment({
       report: validateReport([report[0]]),
       hasImage: all,
-      imageBase,
       headSha: HEAD_SHA,
     });
     expect(hasChanges).toBe(false);
@@ -90,7 +96,6 @@ describe('buildComment', () => {
     const { body } = buildComment({
       report: validateReport(report),
       hasImage: all,
-      imageBase,
       headSha: 'not-a-sha',
       runUrl: 'https://evil.example/actions/runs/1',
     });
@@ -99,7 +104,7 @@ describe('buildComment', () => {
   });
 });
 
-describe('publishImages', () => {
+describe('collectImages', () => {
   let dir: string;
 
   beforeEach(() => {
@@ -124,10 +129,19 @@ describe('publishImages', () => {
     put('after', 'unlisted.png', PNG_HEADER);
 
     const out = path.join(dir, 'out');
-    const published = await publishImages(validateReport(report), path.join(dir, 'in'), out);
+    const collected = await collectImages(validateReport(report), path.join(dir, 'in'), out);
 
-    expect([...published].sort()).toEqual(['after/agent-sessions', 'before/agent-sessions', 'diff/agent-sessions']);
+    expect([...collected].sort()).toEqual(['after/agent-sessions', 'before/agent-sessions', 'diff/agent-sessions']);
     expect(fs.readdirSync(path.join(out, 'after'))).toEqual(['agent-sessions.png']);
+  });
+
+  it('leaves out a whole view rather than exceed the attachment limit', async () => {
+    for (const kind of ['before', 'after', 'diff']) put(kind, 'agent-sessions.png', PNG_HEADER);
+    put('after', 'new-view.png', PNG_HEADER);
+
+    const collected = await collectImages(validateReport(report), path.join(dir, 'in'), path.join(dir, 'out'), 2);
+
+    expect([...collected]).toEqual(['after/new-view']);
   });
 
   it('isPng rejects missing files, directories and non-PNG content', async () => {
