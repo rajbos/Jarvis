@@ -1,5 +1,7 @@
 import path from 'path';
 import fs from 'fs';
+import { logger } from '../services/logger';
+import { decryptSecret, encrypt, getEncryptionKey } from '../storage/encryption';
 
 export interface JarvisConfig {
   github: {
@@ -39,7 +41,11 @@ export interface JarvisConfig {
   webhookRelay?: {
     /** Base URL of the relay, e.g. https://jarvis-relay.azurewebsites.net/api */
     url?: string;
-    /** Bearer token the relay expects from Jarvis. */
+    /**
+     * Bearer token the relay expects from Jarvis. Only an inbox: a value pasted
+     * here is moved to the encrypted `webhook-relay-token.bin` next to
+     * config.json on the next read, and removed from this file.
+     */
     token?: string;
   };
 }
@@ -111,10 +117,105 @@ export function loadConfig(): JarvisConfig {
   };
 }
 
+/** File in the config directory holding the webhook relay token, encrypted at rest. */
+const RELAY_TOKEN_FILENAME = 'webhook-relay-token.bin';
+
+/** The relay is polled every 30s, so a lasting token problem is logged once, not per poll. */
+let lastRelayTokenWarning: string | null = null;
+
+function warnRelayTokenOnce(message: string): void {
+  if (message === lastRelayTokenWarning) return;
+  lastRelayTokenWarning = message;
+  logger.warn(`[WebhookRelay] ${message}`);
+}
+
+function getRelayTokenFilePath(): string {
+  return path.join(getConfigDir(), RELAY_TOKEN_FILENAME);
+}
+
+/**
+ * Encrypts the token into webhook-relay-token.bin. The existing file is only
+ * replaced once the new one has been read back and decrypted; throws otherwise.
+ */
+function writeRelayToken(token: string): void {
+  const file = getRelayTokenFilePath();
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, encrypt(token, getEncryptionKey()), { encoding: 'utf-8', mode: 0o600 });
+  if (decryptSecret(fs.readFileSync(tmp, 'utf-8')).value !== token) {
+    throw new Error('encrypted token did not read back correctly');
+  }
+  fs.renameSync(tmp, file);
+}
+
+/**
+ * The stored token, or null when there is none. Throws when the file cannot be
+ * read or decrypted.
+ */
+function readRelayToken(): string | null {
+  const file = getRelayTokenFilePath();
+  if (!fs.existsSync(file)) return null;
+  const { value, stale } = decryptSecret(fs.readFileSync(file, 'utf-8').trim());
+  if (stale) {
+    try {
+      writeRelayToken(value); // re-encrypt under the current key
+    } catch { /* still readable with the archived key; retried on the next read */ }
+  }
+  return value;
+}
+
+/** Removes `webhookRelay.token` from config.json, unless it changed since `token` was read. */
+function stripPlaintextRelayToken(token: string): void {
+  const configPath = path.join(getConfigDir(), 'config.json');
+  const onDisk = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Partial<JarvisConfig>;
+  if (onDisk.webhookRelay?.token?.trim() !== token) return;
+  delete onDisk.webhookRelay.token;
+  fs.writeFileSync(configPath, JSON.stringify(onDisk, null, 2), 'utf-8');
+}
+
+/** Stores a token pasted into config.json encrypted, then removes the plaintext copy. */
+function migratePlaintextRelayToken(token: string): void {
+  let stored: string | null = null;
+  try {
+    stored = readRelayToken();
+  } catch { /* unreadable: the pasted token replaces it */ }
+  try {
+    if (stored !== token) writeRelayToken(token);
+    stripPlaintextRelayToken(token);
+    lastRelayTokenWarning = null;
+  } catch (err) {
+    // Not the message: a JSON parse error quotes the file, which holds the token.
+    const reason = (err as NodeJS.ErrnoException)?.code ?? (err instanceof Error ? err.name : 'unknown error');
+    warnRelayTokenOnce(`Could not move webhookRelay.token from config.json to ${RELAY_TOKEN_FILENAME} (${reason}); using the plaintext value`);
+  }
+}
+
+/**
+ * The relay token. A plaintext `webhookRelay.token` in config.json always wins:
+ * it is either left from before the token was encrypted or newly pasted by the
+ * user. Null when there is no token or the stored one cannot be decrypted.
+ */
+function resolveRelayToken(plaintext: string | undefined): string | null {
+  if (plaintext) {
+    migratePlaintextRelayToken(plaintext);
+    return plaintext;
+  }
+  try {
+    const token = readRelayToken();
+    lastRelayTokenWarning = null;
+    return token;
+  } catch (err) {
+    warnRelayTokenOnce(
+      `Could not read ${RELAY_TOKEN_FILENAME} (${err instanceof Error ? err.message : String(err)}); the relay is treated as ` +
+      'not configured. Set webhookRelay.token in config.json again to replace it',
+    );
+    return null;
+  }
+}
+
 /** The relay settings when both the URL and the token are configured; null otherwise. */
 export function getWebhookRelayConfig(config: JarvisConfig = loadConfig()): { url: string; token: string } | null {
   const url = config.webhookRelay?.url?.trim();
-  const token = config.webhookRelay?.token?.trim();
+  const token = resolveRelayToken(config.webhookRelay?.token?.trim());
   if (!url || !token || !/^https:\/\//i.test(url)) return null;
   return { url, token };
 }
