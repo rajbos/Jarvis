@@ -143,6 +143,9 @@ function parseBody(body: string): unknown {
   }
 }
 
+/** GitHub REST version for the billing reports; shared with the endpoint probe so both send the same request. */
+export const BILLING_API_VERSION = '2022-11-28';
+
 export type AiCreditFetchResult =
   | { ok: true; summary: AiCreditUsageSummary; raw?: CopilotRawResponse }
   | { ok: false; status: number; error: string; missingScope: boolean; raw?: CopilotRawResponse };
@@ -163,7 +166,7 @@ export async function fetchAiCreditUsage(
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
+        'X-GitHub-Api-Version': BILLING_API_VERSION,
       },
     }, { purpose: 'copilot-usage:billing' });
     const body = await res.text().catch(() => '');

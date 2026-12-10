@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseProbeRequest, probeEndpoint, summarizeProbeResponse } from '../../src/services/copilot-probe';
+import { fetchAiCreditUsage } from '../../src/services/copilot-usage';
 import { buildProbePresets, sumUsageItems } from '../../src/plugins/copilot-usage/probe-presets';
 
 describe('parseProbeRequest', () => {
@@ -43,6 +44,25 @@ describe('probeEndpoint', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }];
     expect(url).toBe('https://api.github.com/organizations/o/settings/billing/ai_credit/usage');
     expect(init.headers.Authorization).toBe('Bearer tok');
+  });
+
+  it('requests billing reports with the same API version as the production usage fetch', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ usageItems: [] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchAiCreditUsage('tok', 'octocat', { year: 2026, month: 10 });
+    await probeEndpoint('tok', '/users/octocat/settings/billing/ai_credit/usage?year=2026&month=10');
+    const [production, probe] = (fetchMock.mock.calls as [string, { headers: Record<string, string> }][])
+      .map(([url, init]) => ({ url, version: init.headers['X-GitHub-Api-Version'] }));
+    expect(production.version).toBeTruthy();
+    expect(probe).toEqual(production);
+  });
+
+  it('sends no API version to the internal quota endpoint', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await probeEndpoint('tok', '/copilot_internal/user');
+    const [, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }];
+    expect(init.headers).not.toHaveProperty('X-GitHub-Api-Version');
   });
 
   it('reports a network failure as status 0', async () => {

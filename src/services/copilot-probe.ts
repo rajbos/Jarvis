@@ -7,6 +7,7 @@
 // allowlist of read-only billing paths is ever requested.
 
 import type { CopilotRawResponse } from '../plugins/types';
+import { BILLING_API_VERSION } from './copilot-usage';
 import { githubRequest } from './github-api';
 
 const SEGMENT = '[A-Za-z0-9][A-Za-z0-9_.-]*';
@@ -72,7 +73,7 @@ export async function probeEndpoint(
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: internal ? 'application/json' : 'application/vnd.github+json',
-        ...(internal ? { 'User-Agent': 'Jarvis-Agent/0.1.0' } : { 'X-GitHub-Api-Version': '2026-03-10' }),
+        ...(internal ? { 'User-Agent': 'Jarvis-Agent/0.1.0' } : { 'X-GitHub-Api-Version': BILLING_API_VERSION }),
       },
     }, { purpose: 'copilot-probe' });
     const body = await res.text().catch(() => '');
