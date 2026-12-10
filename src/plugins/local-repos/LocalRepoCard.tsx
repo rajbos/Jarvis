@@ -23,8 +23,9 @@ export function LocalRepoCard({ repo, notifCount, allLocalPaths, onOpenPath, onC
 
   return (
     <div class="repo-card" onClick={onClick}>
+      {/* Keyboard target: its click bubbles to the card's onClick, so it needs no handler of its own. */}
       <div class="repo-card-name" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span>{repo.name}</span>
+        <button type="button" class="card-title-btn">{repo.name}</button>
         {notifCount != null && notifCount > 0 && (
           <span
             class="notif-badge"

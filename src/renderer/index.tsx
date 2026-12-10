@@ -1098,6 +1098,7 @@ function App() {
           deviceCode={deviceCode}
           discoveryProgress={discoveryProgress}
           discoveryFinished={discoveryFinished}
+          orgsOpen={showOrgPanel}
           onLogin={handleLogin}
           onToggleOrgs={handleToggleOrgs}
           onOpenSettings={() => void window.jarvis.openSettings()}

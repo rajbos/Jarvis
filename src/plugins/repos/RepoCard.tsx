@@ -27,11 +27,12 @@ export function RepoCard({ repo, showOwner, notifCount, favorited, onClick, onNo
   const owner = repo.full_name.split('/')[0];
   return (
     <div class="repo-card" onClick={onClick}>
+      {/* Keyboard target: its click bubbles to the card's onClick, so it needs no handler of its own. */}
       <div class="repo-card-name" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span>
+        <button type="button" class="card-title-btn">
           {showOwner && <span class="repo-card-owner">{owner} / </span>}
           {repo.name}
-        </span>
+        </button>
         <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
           {onToggleFavorite != null && (
             <span

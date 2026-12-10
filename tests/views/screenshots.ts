@@ -67,6 +67,17 @@ const SHOTS: Shot[] = [
     prepare: (page) => page.locator('.discovery-toggle').click(),
   },
   {
+    // Repo cards of one org, with the keyboard focus ring on the second card's title.
+    name: 'setup-org-repos', view: 'index', tab: /Setup/, waitFor: ['rocket-sled', 'anvil-api', 'Fixture repository'],
+    prepare: async (page) => {
+      await page.locator('.discovery-toggle').click();
+      await page.locator('.org-item', { hasText: ORG_ACME }).click();
+      await page.locator('.repo-panel-close').focus();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+    },
+  },
+  {
     name: 'setup-secrets', view: 'index', tab: /Setup/, waitFor: ['Repository Secrets', 'FIXTURE_DEPLOY_KEY'],
     prepare: (page) => page.locator('#secrets-step').click(),
   },

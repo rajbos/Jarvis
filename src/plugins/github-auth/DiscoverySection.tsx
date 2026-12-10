@@ -5,10 +5,12 @@ import type { DiscoveryProgress } from '../types';
 interface DiscoverySectionProps {
   progress: DiscoveryProgress | null;
   finished: boolean;
+  /** Whether the organizations panel this header toggles is open. */
+  orgsOpen: boolean;
   onToggleOrgs: () => void;
 }
 
-export function DiscoverySection({ progress, finished, onToggleOrgs }: DiscoverySectionProps) {
+export function DiscoverySection({ progress, finished, orgsOpen, onToggleOrgs }: DiscoverySectionProps) {
   let badgeStatus: 'pending' | 'completed' | 'in-progress' = 'in-progress';
   let badgeLabel = 'Starting...';
   let detail = 'Scanning organizations and repositories...';
@@ -39,10 +41,11 @@ export function DiscoverySection({ progress, finished, onToggleOrgs }: Discovery
   return (
     <div style={{ marginTop: '1rem' }}>
       <div class="discovery-toggle" onClick={onToggleOrgs}>
+        {/* Keyboard target: its click bubbles to the header's onClick, so it needs no handler of its own. */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-          <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>
-            Repository Discovery <span style={{ color: '#99a', fontSize: '0.8rem' }}>{'\u203A'}</span>
-          </span>
+          <button type="button" class="card-title-btn" style={{ fontSize: '0.9rem', fontWeight: 600 }} aria-expanded={orgsOpen}>
+            Repository Discovery <span aria-hidden="true" style={{ color: '#99a', fontSize: '0.8rem' }}>{'\u203A'}</span>
+          </button>
           <StatusBadge status={badgeStatus} label={badgeLabel} />
         </div>
         <div style={{ fontSize: '0.85rem', color: '#aaa' }}>{detail}</div>
