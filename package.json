@@ -72,5 +72,8 @@
     "electron": true,
     "electron-winstaller": true,
     "esbuild": true
+  },
+  "overrides": {
+    "tar": "^8.0.2"
   }
 }
