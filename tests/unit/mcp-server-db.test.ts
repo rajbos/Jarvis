@@ -16,6 +16,24 @@ afterEach(() => {
   }
 });
 
+async function writeDb(label: string, values: string[]): Promise<string> {
+  const SQL = await initSqlJs();
+  const source = new SQL.Database();
+  source.run('CREATE TABLE sample (value TEXT)');
+  for (const v of values) source.run('INSERT INTO sample VALUES (?)', [v]);
+  const dbPath = path.join(os.tmpdir(), `jarvis-mcp-${label}-${process.pid}-${Date.now()}.db`);
+  tempPaths.push(dbPath);
+  fs.writeFileSync(dbPath, Buffer.from(source.export()));
+  source.close();
+  return dbPath;
+}
+
+const CORRUPT_FILES: [string, (good: Buffer) => Buffer][] = [
+  ['file of garbage bytes', () => Buffer.alloc(5000, 7)],
+  ['truncated file', (good) => good.subarray(0, good.length / 2)],
+  ['zero-byte file', () => Buffer.alloc(0)],
+];
+
 describe('MCP database snapshot loader', () => {
   it('loads a fresh snapshot from JARVIS_DB', async () => {
     const SQL = await initSqlJs();
@@ -116,5 +134,60 @@ describe('MCP database snapshot loader', () => {
     const { openSnapshot } = await import('../../src/mcp-server/db');
     await expect(openSnapshot()).rejects.toThrow(/encryption key is unavailable/i);
     expect(fs.readFileSync(dbPath).equals(before)).toBe(true);
+  });
+
+  it.each(CORRUPT_FILES)('reports a %s as damaged and does not re-read it until it changes', async (_name, makeBytes) => {
+    const good = fs.readFileSync(await writeDb('corrupt-src', ['ok']));
+    const dbPath = await writeDb('corrupt', ['ok']);
+    fs.writeFileSync(dbPath, makeBytes(good));
+    vi.stubEnv('JARVIS_DB', dbPath);
+    const { openSnapshot } = await import('../../src/mcp-server/db');
+    const readSpy = vi.spyOn(fs, 'readFileSync');
+
+    const error = await openSnapshot().catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
+    const message = (error as Error).message;
+    expect(message).toContain(dbPath);
+    expect(message).toMatch(/damaged/);
+    expect(message).toMatch(/Restart the Jarvis desktop app.*\.bak\.1/);
+
+    await expect(openSnapshot()).rejects.toThrow(message);
+    expect(readSpy.mock.calls.filter(([p]) => p === dbPath)).toHaveLength(1);
+    readSpy.mockRestore();
+
+    fs.writeFileSync(dbPath, good);
+    const future = new Date(Date.now() + 5000);
+    fs.utimesSync(dbPath, future, future);
+    const db = await openSnapshot();
+    expect(db.exec('SELECT value FROM sample')[0].values).toEqual([['ok']]);
+  });
+
+  it('does not serve the previous snapshot when the file becomes damaged', async () => {
+    const dbPath = await writeDb('turned-bad', ['stale']);
+    vi.stubEnv('JARVIS_DB', dbPath);
+    const { openSnapshot } = await import('../../src/mcp-server/db');
+    await openSnapshot();
+
+    fs.writeFileSync(dbPath, 'not a database');
+    await expect(openSnapshot()).rejects.toThrow(/damaged/);
+    await expect(openSnapshot()).rejects.toThrow(/damaged/);
+  });
+
+  it('retries a decrypt failure, so a key that becomes available works without a file change', async () => {
+    const dbPath = await writeDb('late-key', ['secret']);
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'right-key-for-this-test');
+    fs.writeFileSync(dbPath, encryptDbFileBytes(fs.readFileSync(dbPath)));
+    vi.stubEnv('JARVIS_DB', dbPath);
+
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'wrong-key-for-this-test');
+    const { openSnapshot } = await import('../../src/mcp-server/db');
+    const error = await openSnapshot().catch((e: Error) => e);
+    expect((error as Error).message).toContain(dbPath);
+    expect((error as Error).message).toMatch(/encryption key is unavailable/);
+    expect((error as Error).message).not.toMatch(/damaged/);
+
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'right-key-for-this-test');
+    const db = await openSnapshot();
+    expect(db.exec('SELECT value FROM sample')[0].values).toEqual([['secret']]);
   });
 });

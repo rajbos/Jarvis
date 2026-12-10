@@ -4,6 +4,7 @@ import initSqlJs from 'sql.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { encryptDbFileBytes } from '../../src/storage/db-file';
 
 const tempPaths: string[] = [];
 
@@ -26,6 +27,12 @@ async function writeIndex(label: string, values: string[]): Promise<string> {
   source.close();
   return dbPath;
 }
+
+const CORRUPT_FILES: [string, (good: Buffer) => Buffer][] = [
+  ['file of garbage bytes', () => Buffer.alloc(5000, 7)],
+  ['truncated file', (good) => good.subarray(0, good.length / 2)],
+  ['zero-byte file', () => Buffer.alloc(0)],
+];
 
 describe('MCP index snapshot loader', () => {
   it('loads a snapshot from JARVIS_INDEX_DB', async () => {
@@ -85,5 +92,60 @@ describe('MCP index snapshot loader', () => {
     const second = await openIndexSnapshot();
     expect(second).not.toBe(first);
     expect(second!.exec('SELECT value FROM sample')[0].values[0][0]).toBe('new');
+  });
+
+  it.each(CORRUPT_FILES)('reports a %s as damaged and does not re-read it until it changes', async (_name, makeBytes) => {
+    const good = fs.readFileSync(await writeIndex('corrupt-src', ['ok']));
+    const dbPath = await writeIndex('corrupt', ['ok']);
+    fs.writeFileSync(dbPath, makeBytes(good));
+    vi.stubEnv('JARVIS_INDEX_DB', dbPath);
+    const { openIndexSnapshot } = await import('../../src/mcp-server/index-db');
+    const readSpy = vi.spyOn(fs, 'readFileSync');
+
+    const error = await openIndexSnapshot().catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
+    const message = (error as Error).message;
+    expect(message).toContain(dbPath);
+    expect(message).toMatch(/damaged/);
+    expect(message).toMatch(/delete the file/);
+
+    await expect(openIndexSnapshot()).rejects.toThrow(message);
+    expect(readSpy.mock.calls.filter(([p]) => p === dbPath)).toHaveLength(1);
+    readSpy.mockRestore();
+
+    fs.writeFileSync(dbPath, good);
+    const future = new Date(Date.now() + 5000);
+    fs.utimesSync(dbPath, future, future);
+    const db = await openIndexSnapshot();
+    expect(db!.exec('SELECT value FROM sample')[0].values).toEqual([['ok']]);
+  });
+
+  it('does not serve the previous snapshot when the file becomes damaged', async () => {
+    const dbPath = await writeIndex('turned-bad', ['stale']);
+    vi.stubEnv('JARVIS_INDEX_DB', dbPath);
+    const { openIndexSnapshot } = await import('../../src/mcp-server/index-db');
+    await openIndexSnapshot();
+
+    fs.writeFileSync(dbPath, 'not a database');
+    await expect(openIndexSnapshot()).rejects.toThrow(/damaged/);
+    await expect(openIndexSnapshot()).rejects.toThrow(/damaged/);
+  });
+
+  it('retries a decrypt failure, so a key that becomes available works without a file change', async () => {
+    const dbPath = await writeIndex('late-key', ['secret']);
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'right-key-for-this-test');
+    fs.writeFileSync(dbPath, encryptDbFileBytes(fs.readFileSync(dbPath)));
+    vi.stubEnv('JARVIS_INDEX_DB', dbPath);
+
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'wrong-key-for-this-test');
+    const { openIndexSnapshot } = await import('../../src/mcp-server/index-db');
+    const error = await openIndexSnapshot().catch((e: Error) => e);
+    expect((error as Error).message).toContain(dbPath);
+    expect((error as Error).message).toMatch(/encryption key is unavailable/);
+    expect((error as Error).message).not.toMatch(/damaged/);
+
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'right-key-for-this-test');
+    const db = await openIndexSnapshot();
+    expect(db!.exec('SELECT value FROM sample')[0].values).toEqual([['secret']]);
   });
 });
