@@ -95,7 +95,7 @@ dependencies:
     # this repo's own instructions already cover.
     # Writes CONSTRAINTS.md with measured thresholds that may only go up and
     # flags diffs that weaken them (new suppressions, skipped tests).
-    - addyosmani/agent-skills/skills/constraint-driven-development#0.6.16
+    - addyosmani/agent-skills/skills/constraint-driven-development#0.6.18
     # Before a non-trivial decision stands, a fresh-context reviewer tries to
     # disprove it. Lighter than an EGM review.
-    - addyosmani/agent-skills/skills/doubt-driven-development#0.6.16
+    - addyosmani/agent-skills/skills/doubt-driven-development#0.6.18
