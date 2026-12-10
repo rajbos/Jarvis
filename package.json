@@ -72,5 +72,11 @@
     "electron": true,
     "electron-winstaller": true,
     "esbuild": true
+  },
+  "overrides": {
+    "@electron/asar": "^4.3.4",
+    "temp": {
+      "rimraf": "~4.1.4"
+    }
   }
 }
