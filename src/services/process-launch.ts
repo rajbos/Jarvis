@@ -7,9 +7,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { logger } from './logger';
 
-export function launchDetached(command: string, args: string[], cwd: string, onError: (error: unknown) => void): void {
+export function launchDetached(command: string, args: string[], cwd: string, onError: (error: unknown) => void, options: { windowsVerbatimArguments?: boolean } = {}): void {
   try {
     const child = spawn(command, args, {
+      ...options,
       cwd,
       detached: true,
       stdio: 'ignore',
@@ -143,20 +144,50 @@ export function resetExecutablePathCache(): void {
   executablePathCache.clear();
 }
 
+// ── Terminal launching ────────────────────────────────────────────────────────
+//
+// Both ways to open a terminal re-parse the arguments as text, so neither is a
+// plain argv hand-over (verified against Windows Terminal 1.25):
+//   wt.exe   splits its command line into separate commands on every `;`, even
+//            inside a quoted argument (`\;` is the literal form), expands
+//            %VAR%, and re-quotes arguments without escaping embedded quotes or
+//            a trailing backslash, which lets a value add arguments of its own.
+//   cmd.exe  is a shell; see the argument-safety section above.
+
+/**
+ * True when `arg` reaches the launched command unchanged through openTerminal().
+ * Quotes, `%`, control characters and a trailing backslash cannot be escaped
+ * for both Windows Terminal and cmd.exe.
+ */
+export function isSafeTerminalArg(arg: string): boolean {
+  return !/["%\p{Cc}]|\\$/u.test(arg);
+}
+
+/** Keep `;` literal for wt.exe, which otherwise starts a new command at it. */
+function escapeWtArg(arg: string): string {
+  return arg.replace(/;/g, '\\;');
+}
+
 /**
  * Open a terminal in `cwd`, running `command` (with `args`) in it when given.
  * Prefers Windows Terminal; falls back to the classic command prompt, which
  * keeps the window open (`/k`) so the command's output stays readable.
- * Launch failures are reported asynchronously through `onError`.
+ * Throws UnsafeCmdArgError, before launching anything, when an argument fails
+ * isSafeTerminalArg(). Launch failures are reported asynchronously through
+ * `onError`.
  */
 export function openTerminal(cwd: string, command?: { file: string; args: string[] }, onError?: (error: unknown) => void): void {
-  const wtArgs = ['-d', cwd, ...(command ? [command.file, ...command.args] : [])];
-  launchDetached('wt.exe', wtArgs, cwd, () => {
+  const commandArgs = command ? [command.file, ...command.args] : [];
+  if (!commandArgs.every(isSafeTerminalArg)) {
+    throw new UnsafeCmdArgError('argument contains a quote, %, a control character or a trailing backslash');
+  }
+  launchDetached('wt.exe', ['-d', cwd, ...commandArgs].map(escapeWtArg), cwd, () => {
     const shell = process.env.ComSpec ?? process.env.COMSPEC ?? 'cmd.exe';
-    const shellArgs = command ? ['/k', command.file, ...command.args] : ['/k'];
+    // /v:off: a machine-wide delayed-expansion setting would expand !VAR!.
+    const shellArgs = command ? ['/v:off', '/s', '/k', `"${buildCmdCommandLine(command.file, command.args)}"`] : ['/k'];
     launchDetached(shell, shellArgs, cwd, (err) => {
       logger.error('[Launch] Could not open a terminal:', err);
       onError?.(err);
-    });
+    }, { windowsVerbatimArguments: true });
   });
 }

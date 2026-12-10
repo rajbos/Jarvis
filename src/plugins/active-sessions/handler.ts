@@ -232,7 +232,12 @@ export async function executeAgentAction(db: SqlJsDatabase, entry: ActiveSession
       const cwd = plan.cwd ? resolveDirectory(plan.cwd) : null;
       if (!cwd) return { ok: false, error: `The session folder is missing: ${plan.cwd ?? '(none)'}` };
       logger.info(`[ActiveSessions] ${label}: ${plan.file} ${plan.args.slice(0, 2).join(' ')} in ${cwd}`);
-      openTerminal(cwd, { file: plan.file, args: plan.args });
+      try {
+        openTerminal(cwd, { file: plan.file, args: plan.args });
+      } catch (err) {
+        return { ok: false, error: `Could not open a terminal: ${err instanceof Error ? err.message : String(err)}` };
+      }
+      if (plan.copyPrompt && plan.prompt) clipboard.writeText(plan.prompt);
       return { ok: true, kind: 'terminal', message: plan.description, prompt: plan.prompt };
     }
     case 'pr-comment': {

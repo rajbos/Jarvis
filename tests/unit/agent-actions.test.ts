@@ -145,6 +145,21 @@ describe('planAgentAction', () => {
     expect(plan.args[3]).toContain('origin/main');
   });
 
+  it('keeps a prompt built from hostile names out of the terminal arguments', () => {
+    for (const headRef of ['x"--flag', 'x%PATH%', 'x\u0001y']) {
+      for (const [session, args] of [
+        [{ sessionId: 's1' }, ['--resume', 's1']],
+        [{ provider: 'copilot' as const, client: 'Copilot CLI', sessionId: 'cli-1' }, ['--resume', 'cli-1']],
+      ] as const) {
+        const plan = planAgentAction('fix_checks', entry(session, { ...failing, headRef }));
+        expect(plan).toMatchObject({ kind: 'terminal', args, copyPrompt: true, prompt: expect.stringContaining(headRef) });
+      }
+    }
+    // Characters openTerminal() can escape stay inline.
+    const plan = planAgentAction('fix_checks', entry({}, { ...failing, headRef: 'x;y&z|w' }));
+    expect(plan).toMatchObject({ kind: 'terminal', copyPrompt: false, args: ['--resume', 's1', expect.stringContaining('x;y&z|w')] });
+  });
+
   it('opens cloud tasks in the Copilot app and triggers them through a PR comment', () => {
     const cloud = { provider: 'copilot' as const, origin: 'cloud' as const, client: 'Copilot cloud agent', sessionId: 't1', cloudTaskId: 't1', cwd: null };
     expect(planAgentAction('open', entry(cloud, failing))).toMatchObject({ kind: 'deep-link', url: 'ghapp://github.com/acme/rocket/tasks/t1' });

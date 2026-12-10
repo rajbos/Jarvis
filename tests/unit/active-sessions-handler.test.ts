@@ -20,7 +20,8 @@ vi.mock('electron', () => ({
   clipboard: { writeText: vi.fn() },
 }));
 
-vi.mock('../../src/services/process-launch', () => ({
+vi.mock('../../src/services/process-launch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/services/process-launch')>()),
   openTerminal: vi.fn(),
   resolveDirectory: vi.fn((p: string) => (p.startsWith('C:\missing') ? null : p)),
 }));
@@ -48,7 +49,9 @@ vi.mock('../../src/services/active-sessions', () => ({
 import { Notification, shell, clipboard } from 'electron';
 import { openTerminal } from '../../src/services/process-launch';
 import { sendCopilotSessionMessage } from '../../src/services/copilot-session-message';
+import { planAgentAction } from '../../src/services/agent-actions';
 import {
+  executeAgentAction,
   recordReadiness,
   refreshActiveSessions,
   registerHandlers,
@@ -285,6 +288,22 @@ describe('active-sessions:run-action', () => {
     const [cwd, command] = vi.mocked(openTerminal).mock.calls[0];
     expect(cwd).toBe('C:\src\repo');
     expect(command).toMatchObject({ file: 'claude', args: ['--resume', 'c-1', expect.stringContaining('build, lint')] });
+  });
+
+  it('puts a prompt that cannot cross the command line safely on the clipboard', async () => {
+    const hostile = pr({ headRef: 'x"&echo&"', state: 'OPEN', checks: { light: 'red', label: 'x', detail: 'x', blocking: true, total: 1, pending: 0, failed: 1, passed: 0, failedNames: ['%PATH%'] } });
+    const entry = { ...snapshotWith([hostile]).entries[0] };
+    entry.session = { ...entry.session, provider: 'claude', client: 'Claude Code', sessionId: 'c-1', cwd: 'C:/src/repo' };
+    const result = await executeAgentAction(db, entry, planAgentAction('fix_checks', entry));
+    expect(result).toMatchObject({ ok: true, kind: 'terminal', message: expect.stringContaining('clipboard') });
+    expect(vi.mocked(openTerminal).mock.calls[0][1]).toEqual({ file: 'claude', args: ['--resume', 'c-1'] });
+    expect(vi.mocked(clipboard.writeText)).toHaveBeenCalledWith(expect.stringContaining('%PATH%'));
+  });
+
+  it('reports a refused terminal launch instead of throwing', async () => {
+    vi.mocked(openTerminal).mockImplementationOnce(() => { throw new Error('refused'); });
+    const key = await snapshotReady({ provider: 'claude', client: 'Claude Code', cwd: 'C:/src/repo' });
+    expect(await handlers.get('active-sessions:run-action')!({}, key, 'open')).toEqual({ ok: false, error: 'Could not open a terminal: refused' });
   });
 
   it('fails cleanly when the session folder is gone', async () => {

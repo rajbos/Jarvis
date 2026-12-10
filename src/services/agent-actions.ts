@@ -21,6 +21,7 @@
 //                    prefilled (the user presses Enter).
 
 import type { ActiveSessionEntry, AgentActionKind, PrReadiness } from '../plugins/types';
+import { isSafeTerminalArg } from './process-launch';
 
 export type { AgentActionKind };
 
@@ -32,7 +33,7 @@ export const NUDGE_PROMPT = 'Where are we?';
 export type AgentActionPlan =
   | { kind: 'deep-link'; url: string; description: string; prompt: string | null; copyPrompt: boolean }
   | { kind: 'session-message'; sessionId: string; content: string; description: string; prompt: string }
-  | { kind: 'terminal'; file: string; args: string[]; cwd: string | null; description: string; prompt: string | null }
+  | { kind: 'terminal'; file: string; args: string[]; cwd: string | null; description: string; prompt: string | null; copyPrompt: boolean }
   | { kind: 'pr-comment'; repoFullName: string; prNumber: number; body: string; description: string; prompt: string }
   | { kind: 'unsupported'; description: string; prompt: string | null };
 
@@ -75,6 +76,27 @@ export function buildAgentPrompt(kind: AgentActionKind, entry: ActiveSessionEntr
 
 function isCopilotApp(entry: ActiveSessionEntry): boolean {
   return entry.session.client.startsWith('Copilot app');
+}
+
+/**
+ * Plan a CLI resume in a terminal. Prompts quote branch and check names, which
+ * others control; one that cannot cross the terminal's command line intact goes
+ * on the clipboard instead.
+ */
+function terminalResume(cli: { file: string; name: string; promptFlags: string[] }, sessionId: string, cwd: string | null, prompt: string | null): AgentActionPlan {
+  const args = ['--resume', sessionId];
+  const copyPrompt = prompt !== null && !isSafeTerminalArg(prompt);
+  if (prompt !== null && !copyPrompt) args.push(...cli.promptFlags, prompt);
+  const suffix = copyPrompt ? ' — the prompt is on your clipboard, paste it there' : prompt ? ' with the prompt' : '';
+  return {
+    kind: 'terminal',
+    file: cli.file,
+    args,
+    cwd,
+    description: `Resume the ${cli.name} session in a terminal${suffix}`,
+    prompt,
+    copyPrompt,
+  };
 }
 
 function unsupported(description: string, prompt: string | null): AgentActionPlan {
@@ -181,16 +203,7 @@ export function planAgentAction(kind: AgentActionKind, entry: ActiveSessionEntry
 
   // ── Copilot CLI ────────────────────────────────────────────────────────────
   if (session.provider === 'copilot') {
-    const args = ['--resume', session.sessionId];
-    if (prompt) args.push('-i', prompt);
-    return {
-      kind: 'terminal',
-      file: 'copilot',
-      args,
-      cwd: session.cwd,
-      description: prompt ? 'Resume the Copilot CLI session in a terminal with the prompt' : 'Resume the Copilot CLI session in a terminal',
-      prompt,
-    };
+    return terminalResume({ file: 'copilot', name: 'Copilot CLI', promptFlags: ['-i'] }, session.sessionId, session.cwd, prompt);
   }
 
   // ── Mistral Vibe Desktop ───────────────────────────────────────────────────
@@ -215,14 +228,5 @@ export function planAgentAction(kind: AgentActionKind, entry: ActiveSessionEntry
   }
 
   // ── Claude Code (terminal) ─────────────────────────────────────────────────
-  const args = ['--resume', session.sessionId];
-  if (prompt) args.push(prompt);
-  return {
-    kind: 'terminal',
-    file: 'claude',
-    args,
-    cwd: session.cwd,
-    description: prompt ? 'Resume the Claude Code session in a terminal with the prompt' : 'Resume the Claude Code session in a terminal',
-    prompt,
-  };
+  return terminalResume({ file: 'claude', name: 'Claude Code', promptFlags: [] }, session.sessionId, session.cwd, prompt);
 }
