@@ -6,7 +6,7 @@
  *
  * Limits of the cached data (see the PR for #567):
  *  - Only the last 7 days (max 100 runs per repo) are fetched and the cache is
- *    replaced on every fetch, so a 30-day window reports whatever is stored.
+ *    replaced on every fetch, so no longer window can be reported.
  *  - A re-run keeps the same run id, so the earlier failed attempt is
  *    overwritten. "Flaky" is therefore detected across separate run rows
  *    of the same workflow on the same commit SHA (fail, then pass).
@@ -43,13 +43,15 @@ export interface CiWorkflowHealth {
 }
 
 export interface CiHealthReport {
-  windowDays: number;
   generatedAt: string;
   workflows: CiWorkflowHealth[];
   topFailing: CiWorkflowHealth[];
   topFlaky: CiWorkflowHealth[];
   topSlowing: CiWorkflowHealth[];
 }
+
+/** Matches the period `fetchAndStoreWorkflowData` fetches and keeps. */
+export const CI_HEALTH_WINDOW_DAYS = 7;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PASS = new Set(['success']);
@@ -109,12 +111,11 @@ export function countFlakyShas(runs: CiRunInput[]): number {
 
 export function computeCiHealth(
   runs: CiRunInput[],
-  windowDays: number,
   now: Date = new Date(),
   topN = 5,
 ): CiHealthReport {
-  const cutoff = now.getTime() - windowDays * DAY_MS;
-  const midpoint = now.getTime() - (windowDays * DAY_MS) / 2;
+  const cutoff = now.getTime() - CI_HEALTH_WINDOW_DAYS * DAY_MS;
+  const midpoint = now.getTime() - (CI_HEALTH_WINDOW_DAYS * DAY_MS) / 2;
 
   const groups = new Map<string, CiRunInput[]>();
   for (const r of runs) {
@@ -179,5 +180,5 @@ export function computeCiHealth(
     .sort((a, b) => (b.durationDrift as number) - (a.durationDrift as number) || byName(a, b))
     .slice(0, topN);
 
-  return { windowDays, generatedAt: now.toISOString(), workflows, topFailing, topFlaky, topSlowing };
+  return { generatedAt: now.toISOString(), workflows, topFailing, topFlaky, topSlowing };
 }

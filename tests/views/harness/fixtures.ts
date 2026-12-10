@@ -336,7 +336,7 @@ export function createFixtures(now: number) {
     wf(REPO_HAMMOCK, '3', 'Lint', { medianDurationMs: 90_000, previousMedianDurationMs: 60_000, durationDrift: 0.5 }),
   ];
   const ciHealth: CiHealthReport = {
-    windowDays: 7, generatedAt: iso(now, 0),
+    generatedAt: iso(now, 0),
     workflows: [...ciFailing, ...ciSlowing],
     topFailing: ciFailing, topFlaky: ciFlaky, topSlowing: ciSlowing,
   };
