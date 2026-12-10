@@ -279,6 +279,7 @@ describe('Migration chain completeness (no orphaned user_version)', () => {
   };
 
   preSeedByVersion[41] = 'CREATE TABLE repo_secrets (id INTEGER PRIMARY KEY AUTOINCREMENT, github_repo_id INTEGER, secret_name TEXT, scanned_at DATETIME)';
+  preSeedByVersion[42] = preSeedByVersion[26];
 
   it('advances the version from every intermediate user_version (0..28)', async () => {
     const SQL = await initSqlJs();
@@ -632,6 +633,30 @@ describe('Migration v41 -> v42', () => {
     const row = oldDb.exec('SELECT secret_name, created_at, updated_at FROM repo_secrets')[0].values[0];
     expect(row).toEqual(['OLD_ROW', null, null]);
     oldDb.close();
+  });
+});
+
+describe('Migration v42 -> v43', () => {
+  it('adds a nullable cost_usd to agent_sessions and keeps old rows', async () => {
+    const SQL = await initSqlJs();
+    const oldDb = new SQL.Database();
+    oldDb.run('CREATE TABLE agent_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id INTEGER NOT NULL, scope_type TEXT NOT NULL, summary TEXT)');
+    oldDb.run(`INSERT INTO agent_sessions (agent_id, scope_type, summary) VALUES (1, 'repo', 'old row')`);
+    oldDb.run('PRAGMA user_version = 42');
+
+    initializeSchema(oldDb);
+
+    expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(43);
+    expect(oldDb.exec('SELECT summary, cost_usd FROM agent_sessions')[0].values).toEqual([['old row', null]]);
+    oldDb.close();
+  });
+
+  it('a fresh database has the cost_usd column', async () => {
+    const freshDb = new (await initSqlJs()).Database();
+    initializeSchema(freshDb);
+    const cols = freshDb.exec('PRAGMA table_info(agent_sessions)')[0].values.map((r: unknown[]) => r[1] as string);
+    expect(cols).toContain('cost_usd');
+    freshDb.close();
   });
 });
 

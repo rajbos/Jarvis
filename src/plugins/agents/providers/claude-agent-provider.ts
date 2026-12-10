@@ -4,7 +4,7 @@
 // provider, structured findings come back directly from --json-schema —
 // there's no two-phase "now emit only JSON" retry needed.
 import { runClaudeAgentQuery } from '../../../services/claude-agent';
-import type { AgentProvider, AgentRunCallbacks, AgentRunOptions, AgentRunOutcome } from './types';
+import { AgentRunError, type AgentProvider, type AgentRunCallbacks, type AgentRunOptions, type AgentRunOutcome } from './types';
 
 export const claudeAgentProvider: AgentProvider = {
   id: 'claude-agent-sdk',
@@ -30,13 +30,21 @@ export const claudeAgentProvider: AgentProvider = {
     callbacks.onAnalysisComplete();
 
     if (result.isError) {
-      throw new Error(result.errorMessage || 'The Claude Agent SDK session ended in an error state.');
+      throw new AgentRunError(
+        result.errorMessage || 'The Claude Agent SDK session ended in an error state.',
+        result.costUsd,
+      );
     }
 
     if (result.findings.length === 0) {
       callbacks.onFindingsError?.('Claude did not return structured findings for this session.');
     }
 
-    return { analysisText: result.analysisText, summary: result.summary, findings: result.findings };
+    return {
+      analysisText: result.analysisText,
+      summary: result.summary,
+      findings: result.findings,
+      costUsd: result.costUsd,
+    };
   },
 };

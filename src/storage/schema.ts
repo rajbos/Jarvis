@@ -219,7 +219,8 @@ export function getSchema(): string {
         raw_result    TEXT,
         provider          TEXT NOT NULL DEFAULT 'ollama',
         model             TEXT,
-        parent_session_id INTEGER REFERENCES agent_sessions(id)
+        parent_session_id INTEGER REFERENCES agent_sessions(id),
+        cost_usd          REAL
     );
     CREATE INDEX IF NOT EXISTS idx_agent_sessions_agent ON agent_sessions(agent_id);
     CREATE INDEX IF NOT EXISTS idx_agent_sessions_parent ON agent_sessions(parent_session_id);

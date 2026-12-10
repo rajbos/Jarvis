@@ -34,6 +34,7 @@ import {
   parseResultLine,
   runClaudeAgentQuery,
   DEFAULT_CLAUDE_AGENT_MODEL,
+  CLAUDE_AGENT_TIMEOUT_MS,
 } from '../../src/services/claude-agent';
 import { resolveExecutableOnPath } from '../../src/services/process-launch';
 
@@ -50,6 +51,8 @@ interface FakeChild extends EventEmitter {
   stderr: EventEmitter;
   stdin: { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
   kill: ReturnType<typeof vi.fn>;
+  unref: ReturnType<typeof vi.fn>;
+  pid?: number;
 }
 
 function makeFakeChild(): FakeChild {
@@ -58,6 +61,7 @@ function makeFakeChild(): FakeChild {
   child.stderr = new EventEmitter();
   child.stdin = { write: vi.fn(), end: vi.fn() };
   child.kill = vi.fn();
+  child.unref = vi.fn();
   return child;
 }
 
@@ -377,6 +381,94 @@ describe('runClaudeAgentQuery', () => {
     const result = await runClaudeAgentQuery('system', 'user', '/repo', () => {});
     expect(result.isError).toBe(true);
     expect(result.errorMessage).toBe('refused');
+  });
+});
+
+// ── Timeout vs user cancel ───────────────────────────────────────────────────
+
+describe('runClaudeAgentQuery — timeout and cancel', () => {
+  /** Spawn order: --version probe, a query that hangs, then any taskkill. */
+  function mockHangingQuery(pid?: number): { query: FakeChild; killer: FakeChild } {
+    const query = makeFakeChild();
+    query.pid = pid;
+    const killer = makeFakeChild();
+    let call = 0;
+    mockSpawn.mockImplementation(() => {
+      call++;
+      if (call === 1) {
+        const probe = makeFakeChild();
+        setTimeout(() => probe.emit('close', 0), 0);
+        return probe as never;
+      }
+      return (call === 2 ? query : killer) as never;
+    });
+    return { query, killer };
+  }
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('kills the process and rejects with a timeout error when the CLI never exits', async () => {
+    const { query } = mockHangingQuery();
+    const tokens: string[] = [];
+    const settled = vi.fn();
+    const run = runClaudeAgentQuery('system', 'user', '/repo', (t) => tokens.push(t)).catch((e: Error) => { settled(); return e; });
+
+    await vi.advanceTimersByTimeAsync(CLAUDE_AGENT_TIMEOUT_MS - 1000);
+    expect(settled).not.toHaveBeenCalled();
+    expect(query.kill).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(2000);
+    const err = await run as Error;
+    expect(err.message).toMatch(/timed out after 30 minutes/);
+    expect(err.name).not.toBe('AbortError');
+    expect(query.kill).toHaveBeenCalledTimes(1);
+
+    // Output that still trickles in afterwards is ignored.
+    query.stdout.emit('data', Buffer.from(
+      JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'late' } } }) + '\n',
+    ));
+    query.emit('close', null);
+    expect(tokens).toEqual([]);
+  });
+
+  it('kills the whole process tree on Windows', async () => {
+    const { query, killer } = mockHangingQuery(4321);
+    const run = runClaudeAgentQuery('system', 'user', '/repo', () => {}, { timeoutMs: 60_000 }).catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(61_000);
+    await run;
+
+    const [file, args] = mockSpawn.mock.calls[2];
+    expect(file).toMatch(/taskkill\.exe$/);
+    expect(args).toEqual(['/PID', '4321', '/T', '/F']);
+    expect(query.kill).not.toHaveBeenCalled();
+
+    killer.emit('error', new Error('ENOENT')); // taskkill unavailable: fall back
+    expect(query.kill).toHaveBeenCalledTimes(1);
+  });
+
+  it('a user cancel rejects with AbortError and leaves no timer behind', async () => {
+    const { query } = mockHangingQuery(4321);
+    const controller = new AbortController();
+    const run = runClaudeAgentQuery('system', 'user', '/repo', () => {}, { signal: controller.signal }).catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(10);
+
+    controller.abort();
+    expect(mockSpawn.mock.calls[2][1]).toEqual(['/PID', '4321', '/T', '/F']);
+    query.emit('close', null);
+
+    expect((await run as Error).name).toBe('AbortError');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a user cancel whose process never exits stays a cancel when the timeout hits', async () => {
+    mockHangingQuery();
+    const controller = new AbortController();
+    const run = runClaudeAgentQuery('system', 'user', '/repo', () => {}, { signal: controller.signal }).catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(10);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(CLAUDE_AGENT_TIMEOUT_MS);
+    expect((await run as Error).name).toBe('AbortError');
   });
 });
 

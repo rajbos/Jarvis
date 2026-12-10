@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { Page } from 'playwright';
-import type { CopilotUsage, GitHubAccountInfo, GitHubAccountUsage } from '../../src/plugins/types';
+import type { AgentSession, CopilotUsage, GitHubAccountInfo, GitHubAccountUsage } from '../../src/plugins/types';
 import { useViewHarness, type OpenedView } from './harness/view-harness';
 import {
   GROUP_ACME,
@@ -463,6 +463,46 @@ describe('main window — Browser tab pairing token', () => {
     await button.click();
     await expect.poll(() => button.innerText()).toContain('Copy failed');
     await expectCleanRender(view);
+  });
+});
+
+describe('main window — agent session cost', () => {
+  const SESSION: AgentSession = {
+    id: 43, agent_id: 1, agent_name: 'Workflow Failure Analyst', scope_type: 'repo', scope_value: 'acme/rocket-sled',
+    status: 'completed', started_at: '2026-01-01T10:00:00Z', completed_at: '2026-01-01T10:05:00Z', summary: 'ok',
+    findings: [{
+      id: 1, session_id: 43, finding_type: 'investigate', subject: 'ci.yml', reason: 'Flaky step', pattern: null,
+      action_type: 'none', action_data: null, approved: null, approved_at: null, executed_at: null, execution_error: null,
+    }],
+    provider: 'claude-agent-sdk', model: 'fixture-model', parent_session_id: 42, cost_usd: 0.4267,
+  };
+
+  async function openSession(session: AgentSession) {
+    const view = await harness.open('index', {
+      responses: { getSelectedOllamaModel: 'fixture-model:3b', agentsGetSession: session },
+    });
+    await view.emit('onOpenChat');
+    await expect.poll(async () => {
+      await view.emit('onAgentSessionComplete', { sessionId: 43 });
+      return view.page.locator('.agent-approval-panel').count();
+    }).toBe(1);
+    return view;
+  }
+
+  it('shows what a Claude session cost next to its findings', async () => {
+    const view = await openSession(SESSION);
+    expect(await view.page.locator('.agent-session-cost').innerText()).toBe('Cost: $0.43');
+    await expectCleanRender(view);
+  });
+
+  it('shows the cost when the session produced no findings, with sub-cent precision', async () => {
+    const view = await openSession({ ...SESSION, findings: [], cost_usd: 0.0034 });
+    expect(await view.page.locator('.agent-session-cost').innerText()).toBe('Cost: $0.0034');
+  });
+
+  it('shows no cost when none was reported', async () => {
+    const view = await openSession({ ...SESSION, cost_usd: null });
+    expect(await view.page.locator('.agent-session-cost').count()).toBe(0);
   });
 });
 

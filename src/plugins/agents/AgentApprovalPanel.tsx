@@ -220,6 +220,16 @@ function EscalateButton({ session }: EscalateButtonProps) {
   );
 }
 
+/** Sub-cent amounts keep four decimals so a cheap run doesn't read as free. */
+function SessionCost({ costUsd }: { costUsd: number | null }) {
+  if (costUsd === null) return null;
+  return (
+    <span class="agent-approval-meta agent-session-cost" title="Cost of this session as reported by the Claude CLI">
+      {`Cost: $${costUsd.toFixed(costUsd > 0 && costUsd < 0.01 ? 4 : 2)}`}
+    </span>
+  );
+}
+
 interface AgentApprovalPanelProps {
   session: AgentSession;
   onFindingUpdate: (sessionId: number) => void;
@@ -290,6 +300,7 @@ export function AgentApprovalPanel({ session, onFindingUpdate, onNotificationsDi
     return (
       <div class="agent-approval-panel">
         <p class="agent-no-findings">No structured findings were produced by the agent.</p>
+        <SessionCost costUsd={session.cost_usd} />
         {canEscalate && <EscalateButton session={session} />}
       </div>
     );
@@ -302,6 +313,7 @@ export function AgentApprovalPanel({ session, onFindingUpdate, onNotificationsDi
         <span class="agent-approval-meta">
           {session.agent_name} · {session.scope_value}
         </span>
+        <SessionCost costUsd={session.cost_usd} />
       </div>
 
       {canEscalate && <EscalateButton session={session} />}

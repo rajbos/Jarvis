@@ -7,10 +7,11 @@ import type { Database as SqlJsDatabase } from 'sql.js';
 import { getWorkflowSummaryForRepo } from '../../services/github-workflows';
 import { resolveLocalRepoPath, resolveEscalationRunInfo } from '../../services/claude-agent';
 import { ollamaProvider } from './providers/ollama-provider';
-import type { AgentProvider, AgentRunOptions } from './providers/types';
+import { AgentRunError, type AgentProvider, type AgentRunOptions } from './providers/types';
 import type { AgentDefinition, AgentFinding, AgentSession, WorkflowRun, WorkflowJob } from '../types';
 import type { RawFinding } from './json-extract';
 import { safeSend } from '../ipc-utils';
+import { logger } from '../../services/logger';
 
 export { extractJsonResult } from './json-extract';
 export type { RawFinding, AgentJsonResult } from './json-extract';
@@ -67,6 +68,7 @@ export function updateAgentSession(
   status: string,
   summary: string | null,
   rawResult: string | null,
+  costUsd?: number,
 ): void {
   db.run(
     `UPDATE agent_sessions
@@ -74,6 +76,14 @@ export function updateAgentSession(
      WHERE id = ?`,
     [status, summary, rawResult, sessionId],
   );
+  if (costUsd === undefined) return;
+  // Separate statement: a database that has not reached schema v43 yet has no
+  // cost_usd column, and that must not lose the session result above.
+  try {
+    db.run('UPDATE agent_sessions SET cost_usd = ? WHERE id = ?', [costUsd, sessionId]);
+  } catch (err) {
+    logger.warn('[Agents] Could not store the session cost:', err instanceof Error ? err.message : err);
+  }
 }
 
 export function storeAgentFinding(
@@ -103,10 +113,9 @@ export function storeAgentFinding(
 }
 
 export function getAgentSession(db: SqlJsDatabase, sessionId: number): AgentSession | null {
+  // s.* rather than naming cost_usd: databases below schema v43 lack that column.
   const sessionStmt = db.prepare(`
-    SELECT s.id, s.agent_id, d.name AS agent_name, s.scope_type, s.scope_value,
-           s.status, s.started_at, s.completed_at, s.summary,
-           s.provider, s.model, s.parent_session_id
+    SELECT s.*, d.name AS agent_name
     FROM agent_sessions s
     JOIN agent_definitions d ON d.id = s.agent_id
     WHERE s.id = ?
@@ -156,6 +165,7 @@ export function getAgentSession(db: SqlJsDatabase, sessionId: number): AgentSess
     provider: (sessionRow.provider as string | null) ?? 'ollama',
     model: sessionRow.model as string | null,
     parent_session_id: sessionRow.parent_session_id as number | null,
+    cost_usd: (sessionRow.cost_usd as number | null | undefined) ?? null,
   };
 }
 
@@ -353,7 +363,7 @@ export async function runAgentSession(
       storeAgentFinding(db, sessionId, finding);
     }
 
-    updateAgentSession(db, sessionId, 'completed', outcome.summary, outcome.analysisText);
+    updateAgentSession(db, sessionId, 'completed', outcome.summary, outcome.analysisText, outcome.costUsd);
 
     safeSend(getWindow(), 'agent:session-complete', { sessionId });
   } catch (err) {
@@ -363,7 +373,7 @@ export async function runAgentSession(
       return;
     }
     const message = err instanceof Error ? err.message : String(err);
-    updateAgentSession(db, sessionId, 'failed', null, message);
+    updateAgentSession(db, sessionId, 'failed', null, message, err instanceof AgentRunError ? err.costUsd : undefined);
     safeSend(win, 'agent:session-error', { sessionId, message });
   }
 }
