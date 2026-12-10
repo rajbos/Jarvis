@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseProbeRequest, probeEndpoint, summarizeProbeResponse } from '../../src/services/copilot-probe';
-import { fetchAiCreditUsage } from '../../src/services/copilot-usage';
+import { currentBillingMonth, fetchAiCreditUsage } from '../../src/services/copilot-usage';
 import { buildProbePresets, sumUsageItems } from '../../src/plugins/copilot-usage/probe-presets';
 
 describe('parseProbeRequest', () => {
@@ -49,7 +49,7 @@ describe('probeEndpoint', () => {
   it('requests billing reports with the same API version as the production usage fetch', async () => {
     const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ usageItems: [] }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
-    await fetchAiCreditUsage('tok', 'octocat', { year: 2026, month: 10 });
+    await fetchAiCreditUsage('tok', 'octocat', currentBillingMonth(new Date('2026-10-14T12:00:00Z')));
     await probeEndpoint('tok', '/users/octocat/settings/billing/ai_credit/usage?year=2026&month=10');
     const [production, probe] = (fetchMock.mock.calls as [string, { headers: Record<string, string> }][])
       .map(([url, init]) => ({ url, version: init.headers['X-GitHub-Api-Version'] }));
