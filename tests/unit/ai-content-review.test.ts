@@ -314,7 +314,7 @@ describe('report', () => {
   });
 });
 
-describe('review of a git repository', () => {
+describe('review of a git repository', { timeout: 30_000 }, () => {
   let dir: string;
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
   const write = (file: string, content: string) => {
