@@ -10,12 +10,16 @@ import {
   regenerateBridgeToken,
   sendCommand,
 } from './server';
+import { cleanUpRunHistory } from './run-retention';
 import { runSkill, MIN_SKILL_INTERVAL_MINUTES, MAX_SKILL_INTERVAL_MINUTES } from './skill-runner';
 
 export function registerHandlers(
   db: SqlJsDatabase,
   getWindow: () => BrowserWindow | null,
 ): void {
+  // Before the bridge starts, so no run can be in flight yet
+  cleanUpRunHistory(db);
+
   // Start the WebSocket bridge server so the browser extension can connect
   startBridgeServer(getWindow);
 

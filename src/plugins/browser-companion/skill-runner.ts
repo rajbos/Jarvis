@@ -5,6 +5,7 @@ import type { Database as SqlJsDatabase } from 'sql.js';
 import { saveDatabase } from '../../storage/database';
 import { logger } from '../../services/logger';
 import { getBridgeStatus, sendCommand } from './server';
+import { capStoredJson, pruneSkillRuns } from './run-retention';
 import {
   createTabSession,
   navigatePayload,
@@ -155,8 +156,9 @@ export async function runSkill(
           `UPDATE browser_skill_runs
            SET status = 'completed', completed_at = datetime('now'), extracted_data = ?
            WHERE id = ?`,
-          [extractedData !== null ? JSON.stringify(extractedData) : null, runId],
+          [extractedData != null ? capStoredJson(JSON.stringify(extractedData)) : null, runId],
         );
+        pruneSkillRuns(db, skillId);
         saveDatabase();
       }
 
@@ -170,6 +172,7 @@ export async function runSkill(
            WHERE id = ?`,
           [message, runId],
         );
+        pruneSkillRuns(db, skillId);
         saveDatabase();
       }
       return { ok: false, error: message, runId, testMode };
