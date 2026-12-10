@@ -279,16 +279,22 @@ export function briefToPrompt(brief: FireBrief): string {
   return `Summarize this status list in at most three plain sentences. Lead with the most urgent item. Do not invent anything.\n\n${lines.join('\n')}`;
 }
 
-export type SummarizeFn = (prompt: string) => Promise<string>;
+export type SummarizeFn = (prompt: string, signal: AbortSignal) => Promise<string>;
 
 /** Adds Ollama prose when it works; returns the brief unchanged on any failure. */
 export async function addProseSummary(brief: FireBrief, summarize: SummarizeFn | null, timeoutMs = 20000): Promise<FireBrief> {
   if (!summarize || brief.allClear) return brief;
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const text = await Promise.race([
-      summarize(briefToPrompt(brief)),
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+      summarize(briefToPrompt(brief), controller.signal),
+      new Promise<never>((_, reject) => { 
+        timer = setTimeout(() => {
+          reject(new Error('timeout'));
+          controller.abort(); // stop the model instead of leaving it generating unread text
+        }, timeoutMs);
+      }),
     ]);
     const trimmed = text.trim();
     return trimmed ? { ...brief, summary: trimmed } : brief;

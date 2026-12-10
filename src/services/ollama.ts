@@ -2,6 +2,62 @@ import { logger } from './logger';
 
 const OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
 
+/**
+ * How long Ollama may take to send its first bytes. Covers a cold model load
+ * plus prompt processing, and for the non-streaming `chatWithTools` the whole
+ * generation. Kept just under the 300s at which Node's fetch gives up by itself
+ * with an unhelpful "fetch failed".
+ */
+export const OLLAMA_FIRST_RESPONSE_TIMEOUT_MS = 280_000;
+
+/** How long a running stream may stay silent before it counts as stalled. */
+export const OLLAMA_STALL_TIMEOUT_MS = 60_000;
+
+/**
+ * Ollama stopped responding. Deliberately not named `AbortError`: callers treat
+ * that name as a user cancel and stay silent, while a timeout must be reported.
+ */
+export class OllamaTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`Ollama stopped responding (no data for ${Math.round(timeoutMs / 1000)}s)`);
+    this.name = 'OllamaTimeoutError';
+  }
+}
+
+/**
+ * Run an Ollama request under an inactivity timeout: an initial window for the
+ * first response, restarted by every `onActivity()` call. There is no limit on
+ * the total duration, because long local generations are legitimate.
+ * A caller abort rejects as usual; only a stall rejects with OllamaTimeoutError.
+ */
+async function withInactivityTimeout<T>(
+  callerSignal: AbortSignal | undefined,
+  run: (signal: AbortSignal, onActivity: () => void) => Promise<T>,
+): Promise<T> {
+  const stall = new AbortController();
+  let timeoutError: OllamaTimeoutError | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (ms: number): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (callerSignal?.aborted) return;
+      timeoutError = new OllamaTimeoutError(ms);
+      stall.abort(timeoutError);
+    }, ms);
+  };
+
+  arm(OLLAMA_FIRST_RESPONSE_TIMEOUT_MS);
+  try {
+    const signal = callerSignal ? AbortSignal.any([callerSignal, stall.signal]) : stall.signal;
+    return await run(signal, () => arm(OLLAMA_STALL_TIMEOUT_MS));
+  } catch (err) {
+    // fetch may surface an abort of the body as a plain AbortError or a clone of the reason.
+    throw timeoutError ?? err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -81,12 +137,24 @@ export async function checkOllama(): Promise<OllamaStatus> {
 
 /**
  * Stream a chat completion from Ollama. Calls onToken for each text chunk.
+ * Rejects with OllamaTimeoutError when Ollama stops sending data.
  */
 export async function streamChat(
   model: string,
   messages: ChatMessage[],
   onToken: (token: string) => void,
   signal?: AbortSignal,
+): Promise<void> {
+  return withInactivityTimeout(signal, (guardedSignal, onActivity) =>
+    streamChatRequest(model, messages, onToken, guardedSignal, onActivity));
+}
+
+async function streamChatRequest(
+  model: string,
+  messages: ChatMessage[],
+  onToken: (token: string) => void,
+  signal: AbortSignal,
+  onActivity: () => void,
 ): Promise<void> {
   const response = await fetch(`${OLLAMA_BASE_URL}/api/chat`, {
     method: 'POST',
@@ -111,6 +179,7 @@ export async function streamChat(
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      onActivity();
 
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
@@ -200,13 +269,24 @@ export class ToolsNotSupportedError extends Error {
  * Non-streaming chat request that supports tool calls.
  * Returns the assistant message. If the model wants to call a tool, the
  * `tool_calls` array will be populated and `content` will be empty/null.
- * Throws ToolsNotSupportedError on HTTP 400 (model doesn't support tools).
+ * Throws ToolsNotSupportedError on HTTP 400 (model doesn't support tools) and
+ * OllamaTimeoutError when Ollama does not answer.
  */
 export async function chatWithTools(
   model: string,
   messages: ChatMessage[],
   tools: OllamaTool[],
   signal?: AbortSignal,
+): Promise<{ content: string; tool_calls: OllamaToolCall[] }> {
+  return withInactivityTimeout(signal, (guardedSignal) =>
+    chatWithToolsRequest(model, messages, tools, guardedSignal));
+}
+
+async function chatWithToolsRequest(
+  model: string,
+  messages: ChatMessage[],
+  tools: OllamaTool[],
+  signal: AbortSignal,
 ): Promise<{ content: string; tool_calls: OllamaToolCall[] }> {
   const response = await fetch(`${OLLAMA_BASE_URL}/api/chat`, {
     method: 'POST',

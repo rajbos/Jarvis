@@ -4,6 +4,9 @@ import {
   streamChat,
   chatWithTools,
   ToolsNotSupportedError,
+  OllamaTimeoutError,
+  OLLAMA_FIRST_RESPONSE_TIMEOUT_MS,
+  OLLAMA_STALL_TIMEOUT_MS,
   type OllamaTool,
   type ChatMessage,
 } from '../../src/services/ollama';
@@ -202,6 +205,124 @@ describe('streamChat', () => {
     ).resolves.toBeUndefined();
 
     expect(tokens).toEqual(['OK']);
+  });
+});
+
+// ── Inactivity timeout ────────────────────────────────────────────────────────
+
+describe('inactivity timeout', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    expect(vi.getTimerCount()).toBe(0); // no timer outlives the request
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const abortError = () => new DOMException('The operation was aborted.', 'AbortError');
+
+  /** A fetch that never answers and, like the real one, rejects when its signal aborts. */
+  function hangingFetch() {
+    vi.mocked(fetch).mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener('abort', () => reject(abortError()));
+    }));
+  }
+
+  /** A fetch that streams a chunk after each delay, then goes silent (or ends when `end`). */
+  function streamingFetch(delays: number[], end: boolean) {
+    vi.mocked(fetch).mockImplementation(async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const signal = init!.signal!;
+          signal.addEventListener('abort', () => controller.error(abortError()));
+          void (async () => {
+            for (const [i, ms] of delays.entries()) {
+              await new Promise((r) => setTimeout(r, ms));
+              if (signal.aborted) return;
+              controller.enqueue(new TextEncoder().encode(`{"message":{"content":"t${i}"},"done":false}\n`));
+            }
+            if (end) controller.close();
+          })();
+        },
+      });
+      return { ok: true, body } as unknown as Response;
+    });
+  }
+
+  /** Attach handlers right away so a rejection during timer advances is never unhandled. */
+  function settle(promise: Promise<unknown>) {
+    const result: { done: boolean; error?: unknown } = { done: false };
+    promise.then(
+      () => { result.done = true; },
+      (error: unknown) => { result.done = true; result.error = error; },
+    );
+    return result;
+  }
+
+  it.each([
+    ['streamChat', (s?: AbortSignal) => streamChat('m', [], vi.fn(), s)],
+    ['chatWithTools', (s?: AbortSignal) => chatWithTools('m', [], [], s)],
+  ])('%s: rejects with OllamaTimeoutError when Ollama never answers', async (_name, call) => {
+    hangingFetch();
+    const result = settle(call(new AbortController().signal));
+
+    await vi.advanceTimersByTimeAsync(OLLAMA_FIRST_RESPONSE_TIMEOUT_MS - 1);
+    expect(result.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(result.error).toBeInstanceOf(OllamaTimeoutError);
+    expect((result.error as Error).name).not.toBe('AbortError');
+  });
+
+  it.each([
+    ['streamChat', (s?: AbortSignal) => streamChat('m', [], vi.fn(), s)],
+    ['chatWithTools', (s?: AbortSignal) => chatWithTools('m', [], [], s)],
+  ])('%s: a user cancel stays an AbortError', async (_name, call) => {
+    hangingFetch();
+    const controller = new AbortController();
+    const result = settle(call(controller.signal));
+
+    await vi.advanceTimersByTimeAsync(1000);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(result.error).toMatchObject({ name: 'AbortError' });
+  });
+
+  it('streamChat: times out without a caller signal too', async () => {
+    hangingFetch();
+    const result = settle(streamChat('m', [], vi.fn()));
+    await vi.advanceTimersByTimeAsync(OLLAMA_FIRST_RESPONSE_TIMEOUT_MS);
+    expect(result.error).toBeInstanceOf(OllamaTimeoutError);
+  });
+
+  it('streamChat: rejects when the stream goes silent after some tokens', async () => {
+    streamingFetch([1000, 1000], false);
+    const tokens: string[] = [];
+    const result = settle(streamChat('m', [], (t) => tokens.push(t)));
+
+    await vi.advanceTimersByTimeAsync(2000 + OLLAMA_STALL_TIMEOUT_MS - 1);
+    expect(tokens).toEqual(['t0', 't1']);
+    expect(result.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(result.error).toBeInstanceOf(OllamaTimeoutError);
+  });
+
+  it('streamChat: a slow cold load and slow tokens are fine however long they take in total', async () => {
+    const gap = OLLAMA_STALL_TIMEOUT_MS - 1000;
+    const delays = [OLLAMA_FIRST_RESPONSE_TIMEOUT_MS - 1000, ...Array<number>(20).fill(gap)];
+    streamingFetch(delays, true);
+    const tokens: string[] = [];
+    const result = settle(streamChat('m', [], (t) => tokens.push(t)));
+
+    await vi.advanceTimersByTimeAsync(delays.reduce((a, b) => a + b, 0));
+
+    expect(result).toEqual({ done: true });
+    expect(tokens).toHaveLength(delays.length);
   });
 });
 
