@@ -1,0 +1,83 @@
+name: AI content review
+
+# Shows what a PR's AI files bring in: the skills, agent instructions and
+# prompts it changes, and the upstream skill files behind a changed
+# apm.lock.yaml, which the PR diff itself does not contain. Checks them for
+# prompt injection, hidden text, new dependencies, commands and endpoints, and
+# checks the lockfile against upstream. See scripts/ai-content-review.mjs.
+#
+# This run only writes the step summary: Dependabot and fork PRs get a
+# read-only token. It also uses the PR's own copy of the scanner, so its result
+# is not trusted: ai-content-review-comment.yml scans again with the default
+# branch's copy and posts that as the PR comment.
+#
+# It is evidence for whoever decides on the `agent-config-approved` label
+# (guard-agent-config.yml). It never adds that label, and findings do not fail
+# the run.
+
+on:
+  pull_request:
+    branches:
+      - '**'
+    # Keep in step with GUARDED_PATHS and EXTRA_PATHS in scripts/ai-content-review.mjs
+    paths:
+      - '**/AGENTS.md'
+      - '**/CLAUDE.md'
+      - '**/GEMINI.md'
+      - '**/SKILL.md'
+      - 'apm.yml'
+      - 'apm.lock.yaml'
+      - '.mcp.json'
+      - '.vscode/mcp.json'
+      - '.claude/**'
+      - '.agents/**'
+      - '.cursor/**'
+      - '.cursorrules'
+      - '.windsurfrules'
+      - '.github/agents/**'
+      - '.github/skills/**'
+      - '.github/instructions/**'
+      - '.github/prompts/**'
+      - '.github/aw/**'
+      - '.github/hooks/**'
+      - '.github/extensions/**'
+      - '.github/copilot-instructions.md'
+      - '.github/workflows/*.md'
+      # The review itself
+      - '.github/workflows/ai-content-review*.yml'
+      - 'scripts/ai-content-*.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+
+      # Only for the YAML parser
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Review AI files
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ai-content-review.mjs scan --base "$BASE_SHA" --head "$HEAD_SHA" --summary "$GITHUB_STEP_SUMMARY"
