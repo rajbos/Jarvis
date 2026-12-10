@@ -493,6 +493,29 @@ describe('fetchAndStoreWorkflowData', () => {
     ]);
   });
 
+  it('keeps going when one job log times out', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const jobs = [makeJob(10, 1, { conclusion: 'failure' }), makeJob(11, 1, { conclusion: 'failure' })];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = input.toString();
+        if (url.includes('/jobs/10/logs')) return new Promise<Response>(() => undefined);
+        if (url.includes('/logs')) return new Response('log line 1');
+        if (url.includes('/jobs')) return new Response(JSON.stringify({ jobs }));
+        return new Response(JSON.stringify({ workflow_runs: [makeRun(1, { conclusion: 'failure' })], total_count: 1 }));
+      });
+
+      const done = fetchAndStoreWorkflowData(db, 'token', 'owner/repo');
+      await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(3));
+      await vi.advanceTimersByTimeAsync(120_000);
+      await done;
+      const stored = db.exec(`SELECT id, log_excerpt IS NULL FROM github_workflow_jobs ORDER BY id ASC`);
+      expect(stored[0].values).toEqual([['10', 1], ['11', 0]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('handles multiple failing runs from the same workflow', async () => {
     const failRun1 = makeRun(1, { conclusion: 'failure', workflowId: 77 });
     const failRun2 = makeRun(2, { conclusion: 'failure', workflowId: 77 });
