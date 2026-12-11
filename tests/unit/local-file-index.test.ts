@@ -218,4 +218,14 @@ describe('local file index', () => {
     expect(getIndexStatus(fresh).repoCount).toBe(0);
     fresh.close();
   });
+
+  it('never rebuilds an index written by a newer format version', async () => {
+    const file = path.join(tmp, INDEX_DB_FILENAME);
+    saveIndexDatabase(db, file);
+    const bytes = fs.readFileSync(file);
+    bytes[8] = 99; // the format version, after the 8-byte magic
+    fs.writeFileSync(file, bytes);
+    await expect(openIndexDatabase(file, { rebuildUndecryptable: true })).rejects.toThrow(/format version 99/);
+    expect(fs.readFileSync(file).equals(bytes)).toBe(true);
+  });
 });

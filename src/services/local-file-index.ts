@@ -17,7 +17,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { logger } from './logger';
-import { encryptDbFileBytes, readDbFileBytes } from '../storage/db-file';
+import { DbKeyError, encryptDbFileBytes, readDbFileBytes } from '../storage/db-file';
 import {
   EMBEDDINGS_SCHEMA,
   deleteEmbeddingsForFile,
@@ -123,8 +123,18 @@ async function getSql(): Promise<Awaited<ReturnType<typeof initSqlJs>>> {
   return SQL;
 }
 
-/** Load (or create) the index database at `filePath`. */
-export async function openIndexDatabase(filePath: string): Promise<SqlJsDatabase> {
+/**
+ * Load (or create) the index database at `filePath`.
+ *
+ * `rebuildUndecryptable` is for the indexer, which saves what it builds: a file
+ * no key decrypts (lost key, or damage) gives an empty index instead of an error,
+ * and the next save replaces it. Safe only because the index is derived from the
+ * repos on disk; never do this for jarvis.db.
+ */
+export async function openIndexDatabase(
+  filePath: string,
+  { rebuildUndecryptable = false }: { rebuildUndecryptable?: boolean } = {},
+): Promise<SqlJsDatabase> {
   const sql = await getSql();
   if (fs.existsSync(filePath)) {
     // Decrypts when the file carries the encryption magic header (throws a
@@ -132,13 +142,22 @@ export async function openIndexDatabase(filePath: string): Promise<SqlJsDatabase
     // a legacy plaintext file is read as-is.
     // sql.js only notices a corrupt file on the first statement, so the
     // schema init has to be inside the try as well.
-    const db = new sql.Database(readDbFileBytes(filePath));
+    let bytes: Buffer | null = null;
     try {
-      initializeIndexSchema(db);
-      return db;
+      bytes = readDbFileBytes(filePath);
     } catch (err) {
-      logger.warn('[FileIndex] Existing index unreadable, starting fresh:', (err as Error).message);
-      db.close();
+      if (!rebuildUndecryptable || !(err instanceof DbKeyError)) throw err;
+      logger.warn('[FileIndex] Existing index cannot be decrypted, rebuilding it');
+    }
+    if (bytes) {
+      const db = new sql.Database(bytes);
+      try {
+        initializeIndexSchema(db);
+        return db;
+      } catch (err) {
+        logger.warn('[FileIndex] Existing index unreadable, starting fresh:', (err as Error).message);
+        db.close();
+      }
     }
   }
   const db = new sql.Database();

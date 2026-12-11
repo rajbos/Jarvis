@@ -129,7 +129,7 @@ async function runFileIndex(
   repos: Array<{ localPath: string; name: string | null }>,
   getWindow: () => BrowserWindow | null,
 ): Promise<IndexProgress> {
-  const idx = await openIndexDatabase(indexPath);
+  const idx = await openIndexDatabase(indexPath, { rebuildUndecryptable: true });
   try {
     const embedder = await resolveEmbedder();
     if (embedder) {
