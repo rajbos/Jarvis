@@ -913,16 +913,17 @@ function App() {
   return (
     <>
       <h1>Settings</h1>
-      <StartupSection />
-      <OAuthSection />
-      <PatSection />
-      <GitHubAccountsSection />
-      <CopilotUsageSection />
-      <OneDriveSection />
-      <RuddrSection />
-      <McpServerSection api={window.jarvis as unknown as McpSectionApi} />
-      <DashboardSettingsSection />
-      <AgentPromptsSection />
+      {/* One ErrorBoundary per section, so a crashing section leaves the others usable. */}
+      <ErrorBoundary label="Windows Startup"><StartupSection /></ErrorBoundary>
+      <ErrorBoundary label="GitHub sign-in"><OAuthSection /></ErrorBoundary>
+      <ErrorBoundary label="Personal Access Token"><PatSection /></ErrorBoundary>
+      <ErrorBoundary label="GitHub Accounts"><GitHubAccountsSection /></ErrorBoundary>
+      <ErrorBoundary label="Copilot AI Credits"><CopilotUsageSection /></ErrorBoundary>
+      <ErrorBoundary label="OneDrive"><OneDriveSection /></ErrorBoundary>
+      <ErrorBoundary label="Ruddr"><RuddrSection /></ErrorBoundary>
+      <ErrorBoundary label="MCP Server"><McpServerSection api={window.jarvis as unknown as McpSectionApi} /></ErrorBoundary>
+      <ErrorBoundary label="Repo Dashboard"><DashboardSettingsSection /></ErrorBoundary>
+      <ErrorBoundary label="Agent Prompts"><AgentPromptsSection /></ErrorBoundary>
     </>
   );
 }

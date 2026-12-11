@@ -1899,6 +1899,15 @@ body.onboarding {
 }
 
 /* ── GitHub layout (multi-column, scrolls horizontally) ─────────────────── */
+/* Crashed Setup panel: panel-sized, so a long message does not stretch the row. */
+:is(.github-layout, .local-layout, .secrets-layout, .groups-layout, .ollama-layout) > .error-boundary {
+  flex: 0 0 400px;
+  width: 400px;
+  max-height: 560px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .github-layout {
   display: flex;
   gap: 1rem;

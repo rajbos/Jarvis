@@ -1103,6 +1103,8 @@ function App() {
       {/* ── Setup tab (original content) ─────────────────────────────────── */}
       {activeTab === 'setup' && (<ErrorBoundary key="setup" label="Setup">
 
+      {/* Every panel next to a step tile has its own ErrorBoundary too, so the tiles stay usable.
+          The keys keep panels in one row apart; resetKey drops a panel's error once it shows something else. */}
       <div class="github-layout">
         <GitHubStep
           oauthStatus={oauthStatus}
@@ -1126,92 +1128,102 @@ function App() {
         )}
 
         {showOrgPanel && orgData && (
-          <OrgPanel
-            orgs={orgData.orgs}
-            directRepoCount={orgData.directRepoCount}
-            starredRepoCount={orgData.starredRepoCount}
-            activeOrg={activeOrg}
-            notifCounts={notifCounts}
-            notifFetching={notifFetching}
-            sortByNotifs={sortByNotifs}
-            currentUserLogin={currentUserLogin}
-            onSelectOrg={handleSelectOrg}
-            onNotifDive={handleNotifDive}
-            onSortToggle={handleSortToggle}
-            onRefresh={doFetchNotifications}
-            onToggleOrgSecretScan={handleToggleOrgSecretScan}
-            onOrgsChanged={loadOrgs}
-          />
+          <ErrorBoundary key="orgs" label="Organizations" onClose={handleToggleOrgs}>
+            <OrgPanel
+              orgs={orgData.orgs}
+              directRepoCount={orgData.directRepoCount}
+              starredRepoCount={orgData.starredRepoCount}
+              activeOrg={activeOrg}
+              notifCounts={notifCounts}
+              notifFetching={notifFetching}
+              sortByNotifs={sortByNotifs}
+              currentUserLogin={currentUserLogin}
+              onSelectOrg={handleSelectOrg}
+              onNotifDive={handleNotifDive}
+              onSortToggle={handleSortToggle}
+              onRefresh={doFetchNotifications}
+              onToggleOrgSecretScan={handleToggleOrgSecretScan}
+              onOrgsChanged={loadOrgs}
+            />
+          </ErrorBoundary>
         )}
 
         {repoPanel && (
-          <RepoPanelView
-            title={repoPanel.displayName}
-            repos={repoPanel.repos}
-            loading={repoPanel.loading}
-            orgLogin={repoPanel.orgLogin}
-            currentUserLogin={currentUserLogin}
-            notifCounts={notifCounts}
-            sortByNotifs={sortByNotifsRepo}
-            error={repoPanel.error}
-            onRetry={() => void handleSelectOrg(repoPanel.orgLogin, repoPanel.displayName)}
-            onSortToggle={() => setSortByNotifsRepo((v) => !v)}
-            onClose={handleCloseRepos}
-            onOpenRepoNotif={async (repoFullName) => {
-              const notifications = await window.jarvis.listNotificationsForRepo(repoFullName);
-              if (isIpcError(notifications)) {
-                console.error('[Jarvis] Failed to load notifications for repo:', notifications.error);
-                setNotifRepoPanel({ repoFullName, notifications: [] });
-                return;
-              }
-              setNotifRepoPanel({ repoFullName, notifications });
-            }}
-            onRefreshAll={repoPanel.orgLogin !== '__starred__'
-              ? () => void handleRefreshOwner(repoPanel.orgLogin ?? (currentUserLogin ?? ''))
-              : undefined}
-            refreshingAll={repoPanel.orgLogin !== '__starred__' &&
-              refreshingOwners.has(repoPanel.orgLogin ?? (currentUserLogin ?? ''))}
-            favoritedRepos={favoritedRepos}
-            onToggleFavoriteRepo={handleToggleFavoriteRepo}
-          />
+          <ErrorBoundary key="repos" label="Repositories" resetKey={`${repoPanel.orgLogin}`} onClose={handleCloseRepos}>
+            <RepoPanelView
+              title={repoPanel.displayName}
+              repos={repoPanel.repos}
+              loading={repoPanel.loading}
+              orgLogin={repoPanel.orgLogin}
+              currentUserLogin={currentUserLogin}
+              notifCounts={notifCounts}
+              sortByNotifs={sortByNotifsRepo}
+              error={repoPanel.error}
+              onRetry={() => void handleSelectOrg(repoPanel.orgLogin, repoPanel.displayName)}
+              onSortToggle={() => setSortByNotifsRepo((v) => !v)}
+              onClose={handleCloseRepos}
+              onOpenRepoNotif={async (repoFullName) => {
+                const notifications = await window.jarvis.listNotificationsForRepo(repoFullName);
+                if (isIpcError(notifications)) {
+                  console.error('[Jarvis] Failed to load notifications for repo:', notifications.error);
+                  setNotifRepoPanel({ repoFullName, notifications: [] });
+                  return;
+                }
+                setNotifRepoPanel({ repoFullName, notifications });
+              }}
+              onRefreshAll={repoPanel.orgLogin !== '__starred__'
+                ? () => void handleRefreshOwner(repoPanel.orgLogin ?? (currentUserLogin ?? ''))
+                : undefined}
+              refreshingAll={repoPanel.orgLogin !== '__starred__' &&
+                refreshingOwners.has(repoPanel.orgLogin ?? (currentUserLogin ?? ''))}
+              favoritedRepos={favoritedRepos}
+              onToggleFavoriteRepo={handleToggleFavoriteRepo}
+            />
+          </ErrorBoundary>
         )}
 
         {notifRepoPanel && (
-          <NotifRepoPanel
-            repoFullName={notifRepoPanel.repoFullName}
-            notifications={notifRepoPanel.notifications}
-            onClose={() => setNotifRepoPanel(null)}
-            onRefresh={() => void handleRefreshRepo(notifRepoPanel.repoFullName)}
-            refreshing={refreshingRepos.has(notifRepoPanel.repoFullName)}
-            onOpenDigest={() => setShowDigest(true)}
-            onDismiss={(id) => {
-              setNotifRepoPanel((prev) => prev ? { ...prev, notifications: prev.notifications.filter((n) => n.id !== id) } : null);
-              setNotifCounts((prev) => prev ? { ...prev, total: Math.max(0, prev.total - 1), perRepo: { ...prev.perRepo, [notifRepoPanel.repoFullName]: Math.max(0, (prev.perRepo[notifRepoPanel.repoFullName] ?? 1) - 1) } } : prev);
-            }}
-          />
+          <ErrorBoundary key="repo-notifs" label="Notifications" resetKey={notifRepoPanel.repoFullName} onClose={() => setNotifRepoPanel(null)}>
+            <NotifRepoPanel
+              repoFullName={notifRepoPanel.repoFullName}
+              notifications={notifRepoPanel.notifications}
+              onClose={() => setNotifRepoPanel(null)}
+              onRefresh={() => void handleRefreshRepo(notifRepoPanel.repoFullName)}
+              refreshing={refreshingRepos.has(notifRepoPanel.repoFullName)}
+              onOpenDigest={() => setShowDigest(true)}
+              onDismiss={(id) => {
+                setNotifRepoPanel((prev) => prev ? { ...prev, notifications: prev.notifications.filter((n) => n.id !== id) } : null);
+                setNotifCounts((prev) => prev ? { ...prev, total: Math.max(0, prev.total - 1), perRepo: { ...prev.perRepo, [notifRepoPanel.repoFullName]: Math.max(0, (prev.perRepo[notifRepoPanel.repoFullName] ?? 1) - 1) } } : prev);
+              }}
+            />
+          </ErrorBoundary>
         )}
 
         {notifDive && (
-          <OrgNotifPanel
-            title={notifDive.title}
-            notifications={notifDive.notifications}
-            loading={notifDive.loading}
-            onClose={() => setNotifDive(null)}
-            onRefresh={() => void handleNotifDive(notifDive.owner, notifDive.title, notifDive.kind)}
-            refreshing={notifDive.loading}
-            onOpenDigest={() => setShowDigest(true)}
-            onDismiss={(id) => {
-              setNotifDive((prev) => prev ? { ...prev, notifications: prev.notifications.filter((n) => n.id !== id) } : null);
-              setNotifCounts((prev) => prev ? { ...prev, total: Math.max(0, prev.total - 1) } : prev);
-            }}
-          />
+          <ErrorBoundary key="org-notifs" label="Notifications" resetKey={`${notifDive.kind}:${notifDive.owner}`} onClose={() => setNotifDive(null)}>
+            <OrgNotifPanel
+              title={notifDive.title}
+              notifications={notifDive.notifications}
+              loading={notifDive.loading}
+              onClose={() => setNotifDive(null)}
+              onRefresh={() => void handleNotifDive(notifDive.owner, notifDive.title, notifDive.kind)}
+              refreshing={notifDive.loading}
+              onOpenDigest={() => setShowDigest(true)}
+              onDismiss={(id) => {
+                setNotifDive((prev) => prev ? { ...prev, notifications: prev.notifications.filter((n) => n.id !== id) } : null);
+                setNotifCounts((prev) => prev ? { ...prev, total: Math.max(0, prev.total - 1) } : prev);
+              }}
+            />
+          </ErrorBoundary>
         )}
 
         {showDigest && (
-          <DigestPanel
-            onClose={() => setShowDigest(false)}
-            onOpenRepo={(repoFullName, host) => { void window.jarvis.openUrl(repoWebUrl(repoFullName, host)); }}
-          />
+          <ErrorBoundary key="digest" label="Digest" onClose={() => setShowDigest(false)}>
+            <DigestPanel
+              onClose={() => setShowDigest(false)}
+              onOpenRepo={(repoFullName, host) => { void window.jarvis.openUrl(repoWebUrl(repoFullName, host)); }}
+            />
+          </ErrorBoundary>
         )}
       </div>
 
@@ -1241,67 +1253,77 @@ function App() {
         )}
 
         {showLocalConfig && localFolders !== null && (
-          <LocalFolderConfigPanel
-            folders={localFolders}
-            onAdd={handleLocalAddFolder}
-            onRemove={handleLocalRemoveFolder}
-            onStartScan={handleLocalStartScan}
-            onClose={handleCloseLocalConfig}
-            scanning={localScanning}
-          />
+          <ErrorBoundary key="local-config" label="Local Folders" onClose={handleCloseLocalConfig}>
+            <LocalFolderConfigPanel
+              folders={localFolders}
+              onAdd={handleLocalAddFolder}
+              onRemove={handleLocalRemoveFolder}
+              onStartScan={handleLocalStartScan}
+              onClose={handleCloseLocalConfig}
+              scanning={localScanning}
+            />
+          </ErrorBoundary>
         )}
 
         {/* Folder list — only shown when multiple folders and not yet drilled in */}
         {showLocalPanel && localFolders !== null && !showLocalConfig && localNavStack.length === 0 && localFolders.length > 1 && (
-          <LocalFolderPanel
-            folders={localFolders}
-            activeFolder={null}
-            onSelectFolder={handleLocalSelectFolder}
-            onConfigure={handleOpenLocalConfig}
-          />
+          <ErrorBoundary key="local-folders" label="Local Repositories" onClose={handleLocalStepClick}>
+            <LocalFolderPanel
+              folders={localFolders}
+              activeFolder={null}
+              onSelectFolder={handleLocalSelectFolder}
+              onConfigure={handleOpenLocalConfig}
+            />
+          </ErrorBoundary>
         )}
 
         {/* Subfolder drill-down panel */}
         {showLocalPanel && !showLocalConfig && localNavStack.length > 0 && (
-          <LocalSubfolderPanel
-            path={localNavStack[localNavStack.length - 1].path}
-            repos={localNavStack[localNavStack.length - 1].repos}
-            notifCounts={notifCounts}
-            canGoBack={(localFolders?.length ?? 0) > 1 || localNavStack.length > 1}
-            initialSortByNotifs={localSortByNotifs}
-            onSelectChild={handleLocalSubfolderClick}
-            onBack={handleLocalNavBack}
-            onConfigure={handleOpenLocalConfig}
-            onClearNotif={() => setLocalNotifRepoPanel(null)}
-            onSortChange={(v) => { setLocalSortByNotifs(v); void window.jarvis.setPreferences({ localSortByNotifs: v }); }}
-          />
+          <ErrorBoundary key="local-subfolder" label="Local Repositories" resetKey={localNavStack[localNavStack.length - 1].path} onClose={handleLocalStepClick}>
+            <LocalSubfolderPanel
+              path={localNavStack[localNavStack.length - 1].path}
+              repos={localNavStack[localNavStack.length - 1].repos}
+              notifCounts={notifCounts}
+              canGoBack={(localFolders?.length ?? 0) > 1 || localNavStack.length > 1}
+              initialSortByNotifs={localSortByNotifs}
+              onSelectChild={handleLocalSubfolderClick}
+              onBack={handleLocalNavBack}
+              onConfigure={handleOpenLocalConfig}
+              onClearNotif={() => setLocalNotifRepoPanel(null)}
+              onSortChange={(v) => { setLocalSortByNotifs(v); void window.jarvis.setPreferences({ localSortByNotifs: v }); }}
+            />
+          </ErrorBoundary>
         )}
 
         {localLeafFolder && (
-          <LocalRepoPanelView
-            title={localLeafFolder.path.split(/[\\/]/).filter(Boolean).pop() ?? localLeafFolder.path}
-            repos={localLeafFolder.repos}
-            notifCounts={notifCounts}
-            initialSortKey={localRepoSortKey}
-            onOpenRepoNotif={handleOpenLocalRepoNotif}
-            onClearNotif={() => setLocalNotifRepoPanel(null)}
-            onSortChange={(k) => { setLocalRepoSortKey(k); void window.jarvis.setPreferences({ localRepoSortKey: k }); }}
-            onClose={handleCloseLocalRepos}
-          />
+          <ErrorBoundary key="local-repos" label="Local Repositories" resetKey={localLeafFolder.path} onClose={handleCloseLocalRepos}>
+            <LocalRepoPanelView
+              title={localLeafFolder.path.split(/[\\/]/).filter(Boolean).pop() ?? localLeafFolder.path}
+              repos={localLeafFolder.repos}
+              notifCounts={notifCounts}
+              initialSortKey={localRepoSortKey}
+              onOpenRepoNotif={handleOpenLocalRepoNotif}
+              onClearNotif={() => setLocalNotifRepoPanel(null)}
+              onSortChange={(k) => { setLocalRepoSortKey(k); void window.jarvis.setPreferences({ localRepoSortKey: k }); }}
+              onClose={handleCloseLocalRepos}
+            />
+          </ErrorBoundary>
         )}
 
         {localNotifRepoPanel && (
-          <NotifRepoPanel
-            repoFullName={localNotifRepoPanel.repoFullName}
-            notifications={localNotifRepoPanel.notifications}
-            onClose={() => setLocalNotifRepoPanel(null)}
-            onRefresh={() => void handleRefreshRepo(localNotifRepoPanel.repoFullName)}
-            refreshing={refreshingRepos.has(localNotifRepoPanel.repoFullName)}
-            onDismiss={(id) => {
-              setLocalNotifRepoPanel((prev) => prev ? { ...prev, notifications: prev.notifications.filter((n) => n.id !== id) } : null);
-              setNotifCounts((prev) => prev ? { ...prev, total: Math.max(0, prev.total - 1), perRepo: { ...prev.perRepo, [localNotifRepoPanel.repoFullName]: Math.max(0, (prev.perRepo[localNotifRepoPanel.repoFullName] ?? 1) - 1) } } : prev);
-            }}
-          />
+          <ErrorBoundary key="local-notifs" label="Notifications" resetKey={localNotifRepoPanel.repoFullName} onClose={() => setLocalNotifRepoPanel(null)}>
+            <NotifRepoPanel
+              repoFullName={localNotifRepoPanel.repoFullName}
+              notifications={localNotifRepoPanel.notifications}
+              onClose={() => setLocalNotifRepoPanel(null)}
+              onRefresh={() => void handleRefreshRepo(localNotifRepoPanel.repoFullName)}
+              refreshing={refreshingRepos.has(localNotifRepoPanel.repoFullName)}
+              onDismiss={(id) => {
+                setLocalNotifRepoPanel((prev) => prev ? { ...prev, notifications: prev.notifications.filter((n) => n.id !== id) } : null);
+                setNotifCounts((prev) => prev ? { ...prev, total: Math.max(0, prev.total - 1), perRepo: { ...prev.perRepo, [localNotifRepoPanel.repoFullName]: Math.max(0, (prev.perRepo[localNotifRepoPanel.repoFullName] ?? 1) - 1) } } : prev);
+              }}
+            />
+          </ErrorBoundary>
         )}
       </div>
 
@@ -1317,18 +1339,24 @@ function App() {
         </div>
 
         {showSecretsPanel && (
-          <SecretsScanPanel
-            scanning={secretsScanning}
-            scanProgress={secretsScanProgress}
-            lastResult={secretsLastResult}
-            secrets={secretsList}
-            listError={secretsListError}
-            onRetryList={() => void loadSecretsData()}
-            onScan={handleSecretsStartScan}
-            onClose={() => setShowSecretsPanel(false)}
-          />
+          <ErrorBoundary key="secrets" label="Repository Secrets" onClose={() => setShowSecretsPanel(false)}>
+            <SecretsScanPanel
+              scanning={secretsScanning}
+              scanProgress={secretsScanProgress}
+              lastResult={secretsLastResult}
+              secrets={secretsList}
+              listError={secretsListError}
+              onRetryList={() => void loadSecretsData()}
+              onScan={handleSecretsStartScan}
+              onClose={() => setShowSecretsPanel(false)}
+            />
+          </ErrorBoundary>
         )}
-        {showSecretsPanel && <SecretsHygienePanel secrets={secretsList} />}
+        {showSecretsPanel && (
+          <ErrorBoundary key="secrets-hygiene" label="Secrets Hygiene" onClose={() => setShowSecretsPanel(false)}>
+            <SecretsHygienePanel secrets={secretsList} />
+          </ErrorBoundary>
+        )}
       </div>
 
       <div class="groups-layout">
@@ -1337,26 +1365,32 @@ function App() {
         </div>
 
         {showGroupsPanel && (
-          <GroupsPanel
-            onClose={() => void handleGroupsClose()}
-            onOpenOneNote={(path) => { setOneNoteCacheGroup(null); setOneNoteFilePath(path); }}
-            onOpenOneNoteCache={(groupId, groupName) => { setOneNoteFilePath(null); setOneNoteCacheGroup({ groupId, groupName }); }}
-          />
+          <ErrorBoundary key="groups" label="Groups" onClose={() => void handleGroupsClose()}>
+            <GroupsPanel
+              onClose={() => void handleGroupsClose()}
+              onOpenOneNote={(path) => { setOneNoteCacheGroup(null); setOneNoteFilePath(path); }}
+              onOpenOneNoteCache={(groupId, groupName) => { setOneNoteFilePath(null); setOneNoteCacheGroup({ groupId, groupName }); }}
+            />
+          </ErrorBoundary>
         )}
 
         {oneNoteFilePath && (
-          <OneNoteSectionPanel
-            filePath={oneNoteFilePath}
-            onClose={() => setOneNoteFilePath(null)}
-          />
+          <ErrorBoundary key="onenote-section" label="OneNote" resetKey={oneNoteFilePath} onClose={() => setOneNoteFilePath(null)}>
+            <OneNoteSectionPanel
+              filePath={oneNoteFilePath}
+              onClose={() => setOneNoteFilePath(null)}
+            />
+          </ErrorBoundary>
         )}
 
         {oneNoteCacheGroup && (
-          <OneNoteCachePanel
-            groupId={oneNoteCacheGroup.groupId}
-            groupName={oneNoteCacheGroup.groupName}
-            onClose={() => setOneNoteCacheGroup(null)}
-          />
+          <ErrorBoundary key="onenote-cache" label="OneNote Cache" resetKey={oneNoteCacheGroup.groupId} onClose={() => setOneNoteCacheGroup(null)}>
+            <OneNoteCachePanel
+              groupId={oneNoteCacheGroup.groupId}
+              groupName={oneNoteCacheGroup.groupName}
+              onClose={() => setOneNoteCacheGroup(null)}
+            />
+          </ErrorBoundary>
         )}
       </div>
 
@@ -1365,12 +1399,14 @@ function App() {
           <OllamaStep ollama={ollamaStatus} selectedModel={selectedOllamaModel} onToggle={handleOllamaToggle} onOpenChat={handleOpenChat} />
         </div>
         {showOllamaPanel && ollamaStatus?.available && (
-          <OllamaPanel
-            ollama={ollamaStatus}
-            selectedModel={selectedOllamaModel}
-            onSelectModel={handleSelectOllamaModel}
-            onClose={() => setShowOllamaPanel(false)}
-          />
+          <ErrorBoundary key="ollama" label="Ollama" onClose={() => setShowOllamaPanel(false)}>
+            <OllamaPanel
+              ollama={ollamaStatus}
+              selectedModel={selectedOllamaModel}
+              onSelectModel={handleSelectOllamaModel}
+              onClose={() => setShowOllamaPanel(false)}
+            />
+          </ErrorBoundary>
         )}
       </div>
 
@@ -1379,14 +1415,16 @@ function App() {
           <ClaudeStep status={claudeStatus} rateLimit={claudeRateLimit} onToggle={handleClaudeToggle} />
         </div>
         {showClaudePanel && claudeStatus && (
-          <ClaudePanel
-            status={claudeStatus}
-            rateLimit={claudeRateLimit}
-            refreshing={claudeRefreshing}
-            onRefresh={() => void handleClaudeRefresh()}
-            onDisconnect={() => void handleClaudeDisconnect()}
-            onClose={() => setShowClaudePanel(false)}
-          />
+          <ErrorBoundary key="claude" label="Claude" onClose={() => setShowClaudePanel(false)}>
+            <ClaudePanel
+              status={claudeStatus}
+              rateLimit={claudeRateLimit}
+              refreshing={claudeRefreshing}
+              onRefresh={() => void handleClaudeRefresh()}
+              onDisconnect={() => void handleClaudeDisconnect()}
+              onClose={() => setShowClaudePanel(false)}
+            />
+          </ErrorBoundary>
         )}
       </div>
 
