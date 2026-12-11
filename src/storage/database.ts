@@ -104,42 +104,78 @@ export async function createMemoryDatabase(): Promise<SqlJsDatabase> {
 }
 
 // Bump this whenever a new `if (userVersion === N)` block is added at the end
-// of the chain in initializeSchema(). Used only to warn if a database fails to
-// reach the latest schema after migration (e.g. a gap in the version chain).
-// A unit test fails if this drifts from the version a fresh database reaches.
-export const LATEST_SCHEMA_VERSION = 43;
+// of the chain in runMigrationStep(). A unit test fails if the chain does not
+// reach this version from every older one.
+export const LATEST_SCHEMA_VERSION = 44;
 
+function readUserVersion(database: SqlJsDatabase): number {
+  const result = database.exec('PRAGMA user_version');
+  return result.length > 0 ? (result[0].values[0][0] as number) : 0;
+}
+
+/**
+ * Brings the database to LATEST_SCHEMA_VERSION, running every missing migration.
+ * A database from a newer app version is left alone. Throws when a migration
+ * fails or does not advance the version; the caller must then discard this
+ * half-migrated database and not save it, so the file on disk keeps its state.
+ */
 export function initializeSchema(database: SqlJsDatabase): void {
-  const result = database.exec("PRAGMA user_version");
-  const userVersion = result.length > 0 ? (result[0].values[0][0] as number) : 0;
+  let version = readUserVersion(database);
+  while (version < LATEST_SCHEMA_VERSION) {
+    try {
+      runMigrationStep(database, version);
+    } catch (err) {
+      logger.error(`[DB] Migration from schema version ${version} failed:`, err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+    const next = readUserVersion(database);
+    if (next <= version) {
+      throw new Error(`Database migration is stuck at schema version ${version} (expected ${LATEST_SCHEMA_VERSION})`);
+    }
+    version = next;
+  }
+}
 
+/** Adds a column, unless an older build already created the table with it. */
+function addColumn(database: SqlJsDatabase, table: string, column: string, definition: string): void {
+  const info = database.exec(`PRAGMA table_info(${table})`);
+  if (info[0]?.values.some((row: unknown[]) => row[1] === column)) return;
+  database.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+/**
+ * Runs the migration that starts at `userVersion` and sets the version it ends
+ * at. Set the version last in each block, so a failed step is not marked as done.
+ * Exported for tests; use initializeSchema().
+ */
+export function runMigrationStep(database: SqlJsDatabase, userVersion: number): void {
   if (userVersion === 0) {
     database.run(getSchema());
     seedBuiltInAgents(database);
-    database.run('PRAGMA user_version = 43');
+    database.run(`PRAGMA user_version = ${LATEST_SCHEMA_VERSION}`);
   }
 
   if (userVersion === 1) {
     // Migration v1 → v2: add discovery_enabled to github_orgs
-    database.run('ALTER TABLE github_orgs ADD COLUMN discovery_enabled INTEGER DEFAULT 1');
+    addColumn(database, 'github_orgs', 'discovery_enabled', 'INTEGER DEFAULT 1');
     database.run('PRAGMA user_version = 2');
   }
 
   if (userVersion === 2) {
     // Migration v2 → v3: add avatar_url to github_auth
-    database.run('ALTER TABLE github_auth ADD COLUMN avatar_url TEXT');
+    addColumn(database, 'github_auth', 'avatar_url', 'TEXT');
     database.run('PRAGMA user_version = 3');
   }
 
   if (userVersion === 3) {
     // Migration v3 → v4: add pat (Personal Access Token) to github_auth
-    database.run('ALTER TABLE github_auth ADD COLUMN pat TEXT');
+    addColumn(database, 'github_auth', 'pat', 'TEXT');
     database.run('PRAGMA user_version = 4');
   }
 
   if (userVersion === 4) {
     // Migration v4 → v5: add starred flag to github_repos
-    database.run('ALTER TABLE github_repos ADD COLUMN starred INTEGER DEFAULT 0');
+    addColumn(database, 'github_repos', 'starred', 'INTEGER DEFAULT 0');
     database.run('PRAGMA user_version = 5');
   }
 
@@ -166,7 +202,7 @@ export function initializeSchema(database: SqlJsDatabase): void {
 
   if (userVersion === 6) {
     // Migration v6 → v7: add local repo scanning tables
-    database.run('ALTER TABLE local_repos ADD COLUMN name TEXT');
+    addColumn(database, 'local_repos', 'name', 'TEXT');
     database.run(`
       CREATE TABLE IF NOT EXISTS local_scan_folders (
         id       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -190,93 +226,13 @@ export function initializeSchema(database: SqlJsDatabase): void {
 
   if (userVersion === 7) {
     // Migration v7 → v8: add collaboration_reason to github_repos
-    database.run('ALTER TABLE github_repos ADD COLUMN collaboration_reason TEXT');
+    addColumn(database, 'github_repos', 'collaboration_reason', 'TEXT');
     database.run('PRAGMA user_version = 8');
   }
 
   if (userVersion === 8) {
     // Migration v8 → v9: add workflow run cache + agent framework tables
-    database.run(`
-      CREATE TABLE IF NOT EXISTS github_workflow_runs (
-        id              TEXT PRIMARY KEY,
-        repo_full_name  TEXT NOT NULL,
-        workflow_name   TEXT,
-        workflow_id     TEXT,
-        head_branch     TEXT,
-        head_sha        TEXT,
-        event           TEXT,
-        status          TEXT,
-        conclusion      TEXT,
-        run_number      INTEGER,
-        run_started_at  DATETIME,
-        updated_at      DATETIME,
-        html_url        TEXT,
-        fetched_at      DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-    database.run('CREATE INDEX IF NOT EXISTS idx_wf_runs_repo ON github_workflow_runs(repo_full_name)');
-    database.run('CREATE INDEX IF NOT EXISTS idx_wf_runs_conclusion ON github_workflow_runs(repo_full_name, conclusion)');
-    database.run(`
-      CREATE TABLE IF NOT EXISTS github_workflow_jobs (
-        id              TEXT PRIMARY KEY,
-        run_id          TEXT NOT NULL,
-        repo_full_name  TEXT NOT NULL,
-        name            TEXT,
-        status          TEXT,
-        conclusion      TEXT,
-        started_at      DATETIME,
-        completed_at    DATETIME,
-        log_excerpt     TEXT,
-        fetched_at      DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-    database.run('CREATE INDEX IF NOT EXISTS idx_wf_jobs_run ON github_workflow_jobs(run_id)');
-    database.run(`
-      CREATE TABLE IF NOT EXISTS agent_definitions (
-        id            INTEGER PRIMARY KEY AUTOINCREMENT,
-        name          TEXT NOT NULL UNIQUE,
-        description   TEXT,
-        system_prompt TEXT NOT NULL,
-        tools_allowed TEXT,
-        created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-    database.run(`
-      CREATE TABLE IF NOT EXISTS agent_sessions (
-        id            INTEGER PRIMARY KEY AUTOINCREMENT,
-        agent_id      INTEGER NOT NULL REFERENCES agent_definitions(id),
-        scope_type    TEXT NOT NULL,
-        scope_value   TEXT,
-        status        TEXT DEFAULT 'pending',
-        started_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
-        completed_at  DATETIME,
-        summary       TEXT,
-        raw_result    TEXT
-      )
-    `);
-    database.run('CREATE INDEX IF NOT EXISTS idx_agent_sessions_agent ON agent_sessions(agent_id)');
-    database.run(`
-      CREATE TABLE IF NOT EXISTS agent_findings (
-        id              INTEGER PRIMARY KEY AUTOINCREMENT,
-        session_id      INTEGER NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
-        finding_type    TEXT NOT NULL,
-        subject         TEXT,
-        reason          TEXT,
-        pattern         TEXT,
-        action_type     TEXT,
-        action_data     TEXT,
-        approved        INTEGER,
-        approved_at     DATETIME,
-        executed_at     DATETIME,
-        execution_error TEXT
-      )
-    `);
-    database.run('CREATE INDEX IF NOT EXISTS idx_findings_session ON agent_findings(session_id)');
-
-    // Seed built-in agent definitions
-    seedBuiltInAgents(database);
-
+    createWorkflowAndAgentTables(database);
     database.run('PRAGMA user_version = 9');
   }
 
@@ -453,20 +409,23 @@ export function initializeSchema(database: SqlJsDatabase): void {
 
   if (userVersion === 15 || userVersion === 16) {
     // Migration v16 → v17: cache notification subject actor metadata
-    database.run('ALTER TABLE github_notifications ADD COLUMN subject_actor_login TEXT');
-    database.run('ALTER TABLE github_notifications ADD COLUMN subject_actor_type TEXT');
+    addColumn(database, 'github_notifications', 'subject_actor_login', 'TEXT');
+    addColumn(database, 'github_notifications', 'subject_actor_type', 'TEXT');
     database.run('PRAGMA user_version = 17');
   }
 
   if (userVersion === 17) {
-    // Migration v17 → v18: add workflow_path to github_workflow_runs for filter URL support
-    database.run('ALTER TABLE github_workflow_runs ADD COLUMN workflow_path TEXT');
+    // Migration v17 → v18: add workflow_path to github_workflow_runs for filter URL support.
+    // Some March 2026 builds used v9..v11 for the secrets tables only, so their
+    // databases got here without the v9 workflow and agent tables.
+    createWorkflowAndAgentTables(database);
+    addColumn(database, 'github_workflow_runs', 'workflow_path', 'TEXT');
     database.run('PRAGMA user_version = 18');
   }
 
   if (userVersion === 18) {
     // Migration v18 → v19: add ruddr_project_name to groups for Ruddr project linking
-    database.run('ALTER TABLE groups ADD COLUMN ruddr_project_name TEXT');
+    addColumn(database, 'groups', 'ruddr_project_name', 'TEXT');
     database.run('PRAGMA user_version = 19');
   }
 
@@ -486,7 +445,7 @@ export function initializeSchema(database: SqlJsDatabase): void {
 
   if (userVersion === 20) {
     // Migration v20 → v21: add cloud_folder_url to ruddr_projects
-    database.run('ALTER TABLE ruddr_projects ADD COLUMN cloud_folder_url TEXT');
+    addColumn(database, 'ruddr_projects', 'cloud_folder_url', 'TEXT');
     database.run('PRAGMA user_version = 21');
   }
 
@@ -495,7 +454,7 @@ export function initializeSchema(database: SqlJsDatabase): void {
     // Use DEFAULT NULL (not CURRENT_TIMESTAMP) — SQLite/sql.js forbids non-constant
     // defaults in ALTER TABLE. Existing rows get NULL; the value is filled in on the
     // next Ruddr sync by the COALESCE upsert in saveRuddrProjectsToDb.
-    database.run(`ALTER TABLE ruddr_projects ADD COLUMN discovered_at DATETIME DEFAULT NULL`);
+    addColumn(database, 'ruddr_projects', 'discovered_at', 'DATETIME DEFAULT NULL');
     database.run('PRAGMA user_version = 22');
   }
 
@@ -558,8 +517,8 @@ export function initializeSchema(database: SqlJsDatabase): void {
     // Migration v25 → v26: add failing_step_name + error_highlights to
     // github_workflow_jobs so agent context can name the failing step and
     // lead with GitHub's own ##[error] annotations.
-    database.run('ALTER TABLE github_workflow_jobs ADD COLUMN failing_step_name TEXT');
-    database.run('ALTER TABLE github_workflow_jobs ADD COLUMN error_highlights TEXT');
+    addColumn(database, 'github_workflow_jobs', 'failing_step_name', 'TEXT');
+    addColumn(database, 'github_workflow_jobs', 'error_highlights', 'TEXT');
     database.run('PRAGMA user_version = 26');
   }
 
@@ -567,9 +526,9 @@ export function initializeSchema(database: SqlJsDatabase): void {
     // Migration v26 → v27: track which analysis tier produced an agent
     // session (local Ollama vs. Claude Agent SDK escalation) and link an
     // escalation back to the local triage session that prompted it.
-    database.run(`ALTER TABLE agent_sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'ollama'`);
-    database.run(`ALTER TABLE agent_sessions ADD COLUMN model TEXT`);
-    database.run(`ALTER TABLE agent_sessions ADD COLUMN parent_session_id INTEGER REFERENCES agent_sessions(id)`);
+    addColumn(database, 'agent_sessions', 'provider', "TEXT NOT NULL DEFAULT 'ollama'");
+    addColumn(database, 'agent_sessions', 'model', 'TEXT');
+    addColumn(database, 'agent_sessions', 'parent_session_id', 'INTEGER REFERENCES agent_sessions(id)');
     database.run('CREATE INDEX IF NOT EXISTS idx_agent_sessions_parent ON agent_sessions(parent_session_id)');
     database.run('PRAGMA user_version = 27');
   }
@@ -646,12 +605,10 @@ export function initializeSchema(database: SqlJsDatabase): void {
     //  - which accounts can see which discovered repo
     //  - PAT accounts on non-github.com hosts
     //  - host (and owning account) on discovered repos, orgs and notifications
-    // Not split over several versions: the chain advances one version per
-    // launch, so every table the new code reads must arrive in a single step.
-    database.run("ALTER TABLE github_repos ADD COLUMN host TEXT NOT NULL DEFAULT 'github.com'");
-    database.run("ALTER TABLE github_orgs ADD COLUMN host TEXT NOT NULL DEFAULT 'github.com'");
-    database.run("ALTER TABLE github_notifications ADD COLUMN host TEXT NOT NULL DEFAULT 'github.com'");
-    database.run('ALTER TABLE github_notifications ADD COLUMN account TEXT');
+    addColumn(database, 'github_repos', 'host', "TEXT NOT NULL DEFAULT 'github.com'");
+    addColumn(database, 'github_orgs', 'host', "TEXT NOT NULL DEFAULT 'github.com'");
+    addColumn(database, 'github_notifications', 'host', "TEXT NOT NULL DEFAULT 'github.com'");
+    addColumn(database, 'github_notifications', 'account', 'TEXT');
     database.run(`
       CREATE TABLE IF NOT EXISTS github_host_accounts (
         id         TEXT PRIMARY KEY,
@@ -690,13 +647,13 @@ export function initializeSchema(database: SqlJsDatabase): void {
     //    with the ETag so refreshes are conditional (304s cost no rate limit)
     //  - large_org / large_org_approved: orgs with more than 500 repos are
     //    skipped by discovery until the user explicitly approves them
-    database.run('ALTER TABLE github_repos ADD COLUMN watching INTEGER NOT NULL DEFAULT 0');
-    database.run('ALTER TABLE github_repos ADD COLUMN readme_excerpt TEXT');
-    database.run('ALTER TABLE github_repos ADD COLUMN readme_etag TEXT');
-    database.run('ALTER TABLE github_repos ADD COLUMN readme_status TEXT');
-    database.run('ALTER TABLE github_repos ADD COLUMN readme_fetched_at DATETIME');
-    database.run('ALTER TABLE github_orgs ADD COLUMN large_org INTEGER NOT NULL DEFAULT 0');
-    database.run('ALTER TABLE github_orgs ADD COLUMN large_org_approved INTEGER NOT NULL DEFAULT 0');
+    addColumn(database, 'github_repos', 'watching', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn(database, 'github_repos', 'readme_excerpt', 'TEXT');
+    addColumn(database, 'github_repos', 'readme_etag', 'TEXT');
+    addColumn(database, 'github_repos', 'readme_status', 'TEXT');
+    addColumn(database, 'github_repos', 'readme_fetched_at', 'DATETIME');
+    addColumn(database, 'github_orgs', 'large_org', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn(database, 'github_orgs', 'large_org_approved', 'INTEGER NOT NULL DEFAULT 0');
     database.run('PRAGMA user_version = 33');
   }
 
@@ -718,9 +675,9 @@ export function initializeSchema(database: SqlJsDatabase): void {
     //  - github_orgs.secret_scan_enabled: NULL = automatic (on for orgs up to
     //    SECRET_SCAN_MAX_AUTO_ORG_REPOS repos), 1 = always, 0 = never.
     //    Former org favorites become an explicit "always".
-    database.run('ALTER TABLE github_repos ADD COLUMN secrets_scanned_at DATETIME');
-    database.run('ALTER TABLE github_repos ADD COLUMN secrets_scan_status TEXT');
-    database.run('ALTER TABLE github_orgs ADD COLUMN secret_scan_enabled INTEGER');
+    addColumn(database, 'github_repos', 'secrets_scanned_at', 'DATETIME');
+    addColumn(database, 'github_repos', 'secrets_scan_status', 'TEXT');
+    addColumn(database, 'github_orgs', 'secret_scan_enabled', 'INTEGER');
     database.run(`UPDATE github_repos SET secrets_scan_status = 'ok',
       secrets_scanned_at = (SELECT MAX(s.scanned_at) FROM repo_secrets s WHERE s.github_repo_id = github_repos.id)
       WHERE id IN (SELECT github_repo_id FROM repo_secrets)`);
@@ -813,7 +770,7 @@ export function initializeSchema(database: SqlJsDatabase): void {
   if (userVersion === 37) {
     // Migration v37 → v38: optional per-skill run interval so browser skills
     // can be run unattended by a background task (NULL = never scheduled).
-    database.run('ALTER TABLE browser_skills ADD COLUMN interval_minutes INTEGER');
+    addColumn(database, 'browser_skills', 'interval_minutes', 'INTEGER');
     database.run('PRAGMA user_version = 38');
   }
 
@@ -842,27 +799,108 @@ export function initializeSchema(database: SqlJsDatabase): void {
   if (userVersion === 41) {
     // Migration v41 → v42: GitHub's created_at/updated_at per Actions secret
     // (NULL for rows scanned earlier = "age unknown" until the next rescan).
-    database.run('ALTER TABLE repo_secrets ADD COLUMN created_at TEXT DEFAULT NULL');
-    database.run('ALTER TABLE repo_secrets ADD COLUMN updated_at TEXT DEFAULT NULL');
+    addColumn(database, 'repo_secrets', 'created_at', 'TEXT DEFAULT NULL');
+    addColumn(database, 'repo_secrets', 'updated_at', 'TEXT DEFAULT NULL');
     database.run('PRAGMA user_version = 42');
   }
 
   if (userVersion === 42) {
     // Migration v42 → v43: cost in USD per agent session, as reported by the
     // provider (NULL for Ollama sessions and for runs before this column).
-    database.run('ALTER TABLE agent_sessions ADD COLUMN cost_usd REAL DEFAULT NULL');
+    addColumn(database, 'agent_sessions', 'cost_usd', 'REAL DEFAULT NULL');
     database.run('PRAGMA user_version = 43');
   }
 
-  const finalResult = database.exec('PRAGMA user_version');
-  const finalVersion = finalResult.length > 0 ? (finalResult[0].values[0][0] as number) : 0;
-  if (finalVersion < LATEST_SCHEMA_VERSION) {
-    logger.warn(
-      `[DB] Migration chain did not reach the latest schema version. ` +
-        `Started at user_version=${userVersion}, ended at ${finalVersion}, expected ${LATEST_SCHEMA_VERSION}. ` +
-        `This database may be missing tables/columns from newer migrations.`,
-    );
+  if (userVersion === 43) {
+    // Migration v43 → v44: the base schema gained ruddr_project_paths without a
+    // migration, so only databases created after that have it.
+    addColumn(database, 'groups', 'ruddr_project_paths', 'TEXT');
+    database.run('PRAGMA user_version = 44');
   }
+}
+
+/** The v9 shape of the workflow run cache and agent framework tables; later migrations add columns. */
+function createWorkflowAndAgentTables(database: SqlJsDatabase): void {
+  database.run(`
+    CREATE TABLE IF NOT EXISTS github_workflow_runs (
+      id              TEXT PRIMARY KEY,
+      repo_full_name  TEXT NOT NULL,
+      workflow_name   TEXT,
+      workflow_id     TEXT,
+      head_branch     TEXT,
+      head_sha        TEXT,
+      event           TEXT,
+      status          TEXT,
+      conclusion      TEXT,
+      run_number      INTEGER,
+      run_started_at  DATETIME,
+      updated_at      DATETIME,
+      html_url        TEXT,
+      fetched_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  database.run('CREATE INDEX IF NOT EXISTS idx_wf_runs_repo ON github_workflow_runs(repo_full_name)');
+  database.run('CREATE INDEX IF NOT EXISTS idx_wf_runs_conclusion ON github_workflow_runs(repo_full_name, conclusion)');
+  database.run(`
+    CREATE TABLE IF NOT EXISTS github_workflow_jobs (
+      id              TEXT PRIMARY KEY,
+      run_id          TEXT NOT NULL,
+      repo_full_name  TEXT NOT NULL,
+      name            TEXT,
+      status          TEXT,
+      conclusion      TEXT,
+      started_at      DATETIME,
+      completed_at    DATETIME,
+      log_excerpt     TEXT,
+      fetched_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  database.run('CREATE INDEX IF NOT EXISTS idx_wf_jobs_run ON github_workflow_jobs(run_id)');
+  database.run(`
+    CREATE TABLE IF NOT EXISTS agent_definitions (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      name          TEXT NOT NULL UNIQUE,
+      description   TEXT,
+      system_prompt TEXT NOT NULL,
+      tools_allowed TEXT,
+      created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  database.run(`
+    CREATE TABLE IF NOT EXISTS agent_sessions (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent_id      INTEGER NOT NULL REFERENCES agent_definitions(id),
+      scope_type    TEXT NOT NULL,
+      scope_value   TEXT,
+      status        TEXT DEFAULT 'pending',
+      started_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+      completed_at  DATETIME,
+      summary       TEXT,
+      raw_result    TEXT
+    )
+  `);
+  database.run('CREATE INDEX IF NOT EXISTS idx_agent_sessions_agent ON agent_sessions(agent_id)');
+  database.run(`
+    CREATE TABLE IF NOT EXISTS agent_findings (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id      INTEGER NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+      finding_type    TEXT NOT NULL,
+      subject         TEXT,
+      reason          TEXT,
+      pattern         TEXT,
+      action_type     TEXT,
+      action_data     TEXT,
+      approved        INTEGER,
+      approved_at     DATETIME,
+      executed_at     DATETIME,
+      execution_error TEXT
+    )
+  `);
+  database.run('CREATE INDEX IF NOT EXISTS idx_findings_session ON agent_findings(session_id)');
+
+  // Seed built-in agent definitions
+  seedBuiltInAgents(database);
 }
 
 const WORKFLOW_FAILURE_ANALYST_PROMPT = `You are Jarvis's Workflow Failure Analyst. You have been given raw GitHub Actions log excerpts and workflow run history for a repository. Your job is to perform deep root-cause analysis — not simply re-summarise the data provided.

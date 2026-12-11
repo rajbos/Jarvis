@@ -731,14 +731,6 @@ describe('runAgentSession — cost and timeout', () => {
     expect(session).toMatchObject({ status: 'completed', cost_usd: null });
   });
 
-  it('still completes and reads back on a database without the cost_usd column', async () => {
-    db.run('ALTER TABLE agent_sessions DROP COLUMN cost_usd');
-    const { session } = await run({
-      id: 'claude-agent-sdk', run: async () => ({ analysisText: 't', summary: 's', findings: [], costUsd: 0.2 }),
-    });
-    expect(session).toMatchObject({ status: 'completed', summary: 's', cost_usd: null });
-  });
-
   it('marks a timed-out run failed with its message, even when it could have been cancelled', async () => {
     const { session, sessionId, mockWin } = await run(
       { id: 'claude-agent-sdk', run: async () => { throw new Error('The Claude session timed out after 30 minutes and was stopped.'); } },

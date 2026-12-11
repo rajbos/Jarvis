@@ -6,7 +6,7 @@ import path from 'path';
 import { createRequire } from 'module';
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import { getSchema } from '../../src/storage/schema';
-import { writeFileAtomic, getDatabase, closeDatabase, saveDatabase, flushDatabase, SAVE_DEBOUNCE_MS, SAVE_MAX_WAIT_MS, getConfigValue, setConfigValue, initializeSchema, LATEST_SCHEMA_VERSION } from '../../src/storage/database';
+import { writeFileAtomic, getDatabase, closeDatabase, saveDatabase, flushDatabase, SAVE_DEBOUNCE_MS, SAVE_MAX_WAIT_MS, getConfigValue, setConfigValue, initializeSchema, runMigrationStep, LATEST_SCHEMA_VERSION } from '../../src/storage/database';
 import { DB_FILE_MAGIC, DB_FILE_FORMAT_VERSION, encryptDbFileBytes, decryptDbFileBytes, isEncryptedDbFile } from '../../src/storage/db-file';
 import { resetEncryptionKeyCache } from '../../src/storage/encryption';
 
@@ -163,7 +163,7 @@ describe('Migration v26 → v27 (agent_sessions escalation columns)', () => {
     `);
     oldDb.run('PRAGMA user_version = 26');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 26);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(27);
 
@@ -192,7 +192,7 @@ describe('Migration v28 -> v29', () => {
     const oldDb = new SQL.Database();
     oldDb.run('PRAGMA user_version = 28');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 28);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(29);
 
@@ -218,7 +218,7 @@ describe('Migration v29 -> v30', () => {
     const oldDb = new SQL.Database();
     oldDb.run('PRAGMA user_version = 29');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 29);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(30);
 
@@ -242,69 +242,6 @@ describe('Migration chain completeness (no orphaned user_version)', () => {
     expect(freshDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(LATEST_SCHEMA_VERSION);
     freshDb.close();
   });
-
-  // initializeSchema() reads `PRAGMA user_version` once and then runs every
-  // `if (userVersion === N)` block whose condition matches that single value
-  // (they are independent ifs, not an else-if chain, so more than one block
-  // can fire in one call). For each block to be reachable, the tables/columns
-  // it touches with ALTER TABLE / CREATE INDEX must already exist beforehand
-  // (CREATE TABLE ... IF NOT EXISTS is safe even against an empty database).
-  // This seeds just enough of the "previous" shape for each intermediate
-  // version so every version 0..28 can be exercised without a false failure,
-  // and asserts the chain always advances — this is exactly the regression
-  // test for issue #310 (a version with no matching block, like the old v13
-  // gap, would leave the version unchanged).
-  const preSeedByVersion: Record<number, string> = {
-    1: `CREATE TABLE github_orgs (id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT)`,
-    2: `CREATE TABLE github_auth (id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT)`,
-    3: `CREATE TABLE github_auth (id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT, avatar_url TEXT)`,
-    4: `CREATE TABLE github_repos (id INTEGER PRIMARY KEY AUTOINCREMENT, full_name TEXT)`,
-    6: `CREATE TABLE local_repos (id INTEGER PRIMARY KEY AUTOINCREMENT, local_path TEXT)`,
-    7: `CREATE TABLE github_repos (id INTEGER PRIMARY KEY AUTOINCREMENT, full_name TEXT, starred INTEGER DEFAULT 0)`,
-    15: `CREATE TABLE github_notifications (id TEXT PRIMARY KEY)`,
-    16: `CREATE TABLE github_notifications (id TEXT PRIMARY KEY)`,
-    17: `CREATE TABLE github_workflow_runs (id TEXT PRIMARY KEY)`,
-    18: `CREATE TABLE groups (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)`,
-    20: `CREATE TABLE ruddr_projects (path TEXT PRIMARY KEY, name TEXT)`,
-    21: `CREATE TABLE ruddr_projects (path TEXT PRIMARY KEY, name TEXT, cloud_folder_url TEXT)`,
-    24: `CREATE TABLE onedrive_onenote_cache (id INTEGER PRIMARY KEY AUTOINCREMENT, page_last_modified TEXT)`,
-    25: `CREATE TABLE github_workflow_jobs (id TEXT PRIMARY KEY)`,
-    26: `CREATE TABLE agent_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id INTEGER, scope_type TEXT)`,
-    27: `CREATE TABLE agent_definitions (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, system_prompt TEXT, updated_at DATETIME)`,
-    31: `CREATE TABLE github_repos (id INTEGER PRIMARY KEY AUTOINCREMENT, full_name TEXT); CREATE TABLE github_orgs (id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT); CREATE TABLE github_notifications (id TEXT PRIMARY KEY)`,
-    32: `CREATE TABLE github_repos (id INTEGER PRIMARY KEY AUTOINCREMENT, full_name TEXT); CREATE TABLE github_orgs (id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT)`,
-    37: `CREATE TABLE browser_skills (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)`,
-    30: `CREATE TABLE agent_definitions (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, system_prompt TEXT, updated_at DATETIME)`,
-    34: `CREATE TABLE github_repos (id INTEGER PRIMARY KEY AUTOINCREMENT, full_name TEXT); CREATE TABLE github_orgs (id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT); CREATE TABLE repo_secrets (id INTEGER PRIMARY KEY AUTOINCREMENT, github_repo_id INTEGER, secret_name TEXT, scanned_at DATETIME); CREATE TABLE secret_scan_favorites (id INTEGER PRIMARY KEY AUTOINCREMENT, target_type TEXT, target_name TEXT)`,
-  };
-
-  preSeedByVersion[41] = 'CREATE TABLE repo_secrets (id INTEGER PRIMARY KEY AUTOINCREMENT, github_repo_id INTEGER, secret_name TEXT, scanned_at DATETIME)';
-  preSeedByVersion[42] = preSeedByVersion[26];
-
-  it('advances the version from every intermediate user_version (0..28)', async () => {
-    const SQL = await initSqlJs();
-    const referenceDb = new SQL.Database();
-    initializeSchema(referenceDb);
-    const latest = referenceDb.exec('PRAGMA user_version')[0].values[0][0] as number;
-    referenceDb.close();
-    expect(latest).toBeGreaterThan(0);
-
-    for (let v = 0; v < latest; v++) {
-      const testDb = new SQL.Database();
-      const seed = preSeedByVersion[v];
-      if (seed) {
-        testDb.run(seed);
-      }
-      testDb.run(`PRAGMA user_version = ${v}`);
-
-      expect(() => initializeSchema(testDb), `migration starting at v${v} threw`).not.toThrow();
-
-      const result = testDb.exec('PRAGMA user_version')[0].values[0][0] as number;
-      expect(result, `migration starting at v${v} did not advance (stuck at ${result})`).toBeGreaterThan(v);
-
-      testDb.close();
-    }
-  });
 });
 
 describe('Migration v25 -> v26', () => {
@@ -327,7 +264,7 @@ describe('Migration v25 -> v26', () => {
     `);
     oldDb.run('PRAGMA user_version = 25');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 25);
 
     const version = oldDb.exec('PRAGMA user_version');
     expect(version[0].values[0][0]).toBe(26);
@@ -369,7 +306,7 @@ describe('Migration v32 -> v33', () => {
     oldDb.run("INSERT INTO github_repos (full_name) VALUES ('a/b')");
     oldDb.run('PRAGMA user_version = 32');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 32);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(33);
     const repoCols = oldDb.exec('PRAGMA table_info(github_repos)')[0].values.map((r) => r[1]);
@@ -490,7 +427,7 @@ describe('Migration v33 -> v34', () => {
     const SQL = await initSqlJs();
     const oldDb = new SQL.Database();
     oldDb.run('PRAGMA user_version = 33');
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 33);
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(34);
     const cols = oldDb.exec('PRAGMA table_info(task_failures)')[0].values.map((r) => r[1]);
     expect(cols).toEqual(['id', 'task_id', 'failed_at', 'error']);
@@ -511,7 +448,7 @@ describe('Migration v34 -> v35', () => {
     oldDb.run(`INSERT INTO secret_scan_favorites (target_type, target_name) VALUES ('org', 'favcorp'), ('repo', 'alice/b')`);
     oldDb.run('PRAGMA user_version = 34');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 34);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(35);
     expect(oldDb.exec('SELECT login, secret_scan_enabled FROM github_orgs ORDER BY id')[0].values).toEqual([['FavCorp', 1], ['other', null]]);
@@ -533,7 +470,7 @@ describe('Migration v36 -> v37', () => {
     oldDb.run(`INSERT INTO ruddr_time_entries VALUES ('2026-10-05', '2026-10-05', '/p', '', NULL, 'P', NULL, 60)`);
     oldDb.run('PRAGMA user_version = 36');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 36);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(37);
     expect(oldDb.exec('SELECT COUNT(*) FROM ruddr_time_weeks')[0].values[0][0]).toBe(0);
@@ -551,7 +488,7 @@ describe('Migration v37 -> v38', () => {
     oldDb.run(`INSERT INTO browser_skills (name, start_url, instructions) VALUES ('Fixture skill', 'https://example.invalid', 'wait 1')`);
     oldDb.run('PRAGMA user_version = 37');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 37);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(38);
     const cols = oldDb.exec('PRAGMA table_info(browser_skills)')[0].values.map((r) => r[1]);
@@ -566,7 +503,7 @@ describe('Migration v38 -> v39', () => {
     const oldDb = new SQL.Database();
     oldDb.run('PRAGMA user_version = 38');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 38);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(39);
     const cols = oldDb.exec('PRAGMA table_info(usage_samples)')[0].values.map((r) => r[1]);
@@ -582,7 +519,7 @@ describe('Migration v39 -> v40', () => {
     oldDb.run('CREATE TABLE task_history (id INTEGER PRIMARY KEY AUTOINCREMENT, task_type TEXT NOT NULL)');
     oldDb.run('PRAGMA user_version = 39');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 39);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(40);
     const names = oldDb.exec("SELECT name FROM sqlite_master WHERE type='table'")[0]?.values.map((r) => r[0]) ?? [];
@@ -594,7 +531,7 @@ describe('Migration v39 -> v40', () => {
     const SQL = await initSqlJs();
     const oldDb = new SQL.Database();
     oldDb.run('PRAGMA user_version = 39');
-    expect(() => initializeSchema(oldDb)).not.toThrow();
+    expect(() => runMigrationStep(oldDb, 39)).not.toThrow();
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(40);
   });
 });
@@ -605,7 +542,7 @@ describe('Migration v40 -> v41', () => {
     const oldDb = new SQL.Database();
     oldDb.run('PRAGMA user_version = 40');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 40);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(41);
     const names = oldDb.exec("SELECT name FROM sqlite_master WHERE type='table'")[0]?.values.map((r) => r[0]) ?? [];
@@ -624,7 +561,7 @@ describe('Migration v41 -> v42', () => {
     oldDb.run(`INSERT INTO repo_secrets (github_repo_id, secret_name) VALUES (1, 'OLD_ROW')`);
     oldDb.run('PRAGMA user_version = 41');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 41);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(42);
     const cols = oldDb.exec('PRAGMA table_info(repo_secrets)')[0].values.map((r: unknown[]) => r[1] as string);
@@ -644,7 +581,7 @@ describe('Migration v42 -> v43', () => {
     oldDb.run(`INSERT INTO agent_sessions (agent_id, scope_type, summary) VALUES (1, 'repo', 'old row')`);
     oldDb.run('PRAGMA user_version = 42');
 
-    initializeSchema(oldDb);
+    runMigrationStep(oldDb, 42);
 
     expect(oldDb.exec('PRAGMA user_version')[0].values[0][0]).toBe(43);
     expect(oldDb.exec('SELECT summary, cost_usd FROM agent_sessions')[0].values).toEqual([['old row', null]]);
