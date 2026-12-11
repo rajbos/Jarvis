@@ -2,11 +2,13 @@ import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import path from 'path';
 import fs from 'fs';
 import { getSchema, USAGE_SAMPLES_TABLE_SQL, CHAT_MESSAGES_TABLE_SQL } from './schema';
-import { encryptDbFileBytes, readDbFileBytes } from './db-file';
+import { encryptDbFileBytes } from './db-file';
+import { backupPath, openDatabaseFile, type DatabaseRecovery } from './db-recovery';
 import { logger } from '../services/logger';
 
 let db: SqlJsDatabase | null = null;
 let dbPath: string | null = null;
+let recovery: DatabaseRecovery | null = null;
 
 function getDefaultDbPath(): string {
   const appData = process.env.APPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Roaming');
@@ -27,15 +29,15 @@ function rotateDatabaseBackup(filePath: string): void {
     if (size < 100_000) return;
 
     // Skip if we already backed up today.
-    const bak1 = filePath + '.bak.1';
+    const bak1 = backupPath(filePath, 1);
     if (fs.existsSync(bak1)) {
       const mtime = fs.statSync(bak1).mtime;
       if (mtime.toDateString() === new Date().toDateString()) return;
     }
 
     // Rotate: .bak.2 → .bak.3, .bak.1 → .bak.2, current → .bak.1
-    const bak2 = filePath + '.bak.2';
-    const bak3 = filePath + '.bak.3';
+    const bak2 = backupPath(filePath, 2);
+    const bak3 = backupPath(filePath, 3);
     if (fs.existsSync(bak2)) fs.copyFileSync(bak2, bak3);
     if (fs.existsSync(bak1)) fs.copyFileSync(bak1, bak2);
     fs.copyFileSync(filePath, bak1);
@@ -58,26 +60,33 @@ export async function getDatabase(customDbPath?: string): Promise<SqlJsDatabase>
   const t0 = Date.now();
   const lap = (step: string): void => logger.info(`[DB] ${step} (${Date.now() - t0}ms)`);
 
-  // Rotate a backup before loading — once per day, only if there's data to keep.
-  rotateDatabaseBackup(resolvedPath);
-  lap('backup rotation done');
-
   const SQL = await initSqlJs();
   lap('sql.js initialised');
 
+  let opened: SqlJsDatabase;
+  recovery = null;
   if (fs.existsSync(resolvedPath)) {
     // Decrypts when the file carries the encryption magic header; a legacy
     // plaintext file is loaded as-is and migrated to encrypted on the next
     // save. A decrypt failure throws and leaves the file untouched.
-    const fileBuffer = readDbFileBytes(resolvedPath);
-    lap(`read ${(fileBuffer.length / 1048576).toFixed(1)} MB from disk`);
-    db = new SQL.Database(fileBuffer);
+    // A corrupt file is replaced by its newest usable backup.
+    ({ database: opened, recovery } = openDatabaseFile(SQL, resolvedPath));
     lap('database opened in memory');
+    // Rotate a backup once per day, only if there's data to keep. This comes
+    // after opening so a corrupt file never pushes out a good backup, and
+    // before the first save so the backup predates any migration.
+    if (!recovery) {
+      rotateDatabaseBackup(resolvedPath);
+      lap('backup rotation done');
+    }
   } else {
-    db = new SQL.Database();
+    opened = new SQL.Database();
   }
 
-  initializeSchema(db);
+  initializeSchema(opened);
+  // Only now: closeDatabase() saves `db` on quit, so a database that failed to
+  // initialise must not be reachable through it.
+  db = opened;
   lap('schema checked/migrated');
   saveDatabaseNow(); // persist after schema init
   lap('initial save done');
@@ -953,6 +962,11 @@ function seedBuiltInAgents(database: SqlJsDatabase): void {
 /** Absolute path of the database file currently open (null before getDatabase). */
 export function getDatabasePath(): string | null {
   return dbPath;
+}
+
+/** Details of the backup restore done by getDatabase(), or null when the file opened normally. */
+export function getDatabaseRecovery(): DatabaseRecovery | null {
+  return recovery;
 }
 
 /** Quiet period after the last save request before the file is actually written. */

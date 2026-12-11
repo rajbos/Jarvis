@@ -1,7 +1,7 @@
 
-import { app, BrowserWindow, Tray, Menu, session, crashReporter, shell, powerMonitor } from 'electron';
+import { app, BrowserWindow, Tray, Menu, session, crashReporter, dialog, shell, powerMonitor } from 'electron';
 import path from 'path';
-import { getDatabase, closeDatabase } from '../storage/database';
+import { getDatabase, getDatabaseRecovery, closeDatabase } from '../storage/database';
 import { loadConfig } from '../agent/config';
 import pkg from '../../package.json';
 import { createTray } from './tray';
@@ -118,6 +118,18 @@ async function initialize(): Promise<void> {
   currentDb = db;
   logger.info('Database initialized at:', config.storage.database);
   startupStep('database ready');
+  const recovery = getDatabaseRecovery();
+  if (recovery) {
+    void dialog.showMessageBox({
+      type: 'warning',
+      title: 'Jarvis — database restored from backup',
+      message: 'The Jarvis database was corrupt and has been restored from a backup.',
+      detail:
+        `Backup used: ${recovery.backupPath} (${recovery.backupDate.toLocaleString()})\n` +
+        'Changes made after that time are missing.\n\n' +
+        `The unreadable file was kept as ${recovery.preservedPath}`,
+    });
+  }
 
   // Register IPC handlers for renderer ↔ main communication
   registerIpcHandlers(db, () => mainWindow);
@@ -343,6 +355,7 @@ app.whenReady().then(() => {
   });
   initialize().catch((err) => {
     logger.error('[Main] Fatal initialization error:', err);
+    dialog.showErrorBox('Jarvis could not start', err instanceof Error ? err.message : String(err));
     app.quit();
   });
 });
