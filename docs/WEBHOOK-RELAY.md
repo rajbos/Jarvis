@@ -86,6 +86,18 @@ GitHub ──webhook──▶ Azure Function (relay) ◀──poll /events──
 }
 ```
 
+The token does not stay in `config.json`: on its next poll Jarvis encrypts it
+into `webhook-relay-token.bin` in the same folder and removes `token` from
+`config.json` once the encrypted copy reads back correctly.
+
+- **Change the token**: add `token` to `webhookRelay` again; it replaces the
+  stored one.
+- **Turn the relay off**: remove `url`. Delete `webhook-relay-token.bin` to
+  forget the token too.
+- **"Could not read webhook-relay-token.bin" in `main.log`**: the encryption key
+  changed and the stored token cannot be decrypted. The relay counts as not
+  configured until you add `token` again.
+
 No UI yet; the task shows up in the background tasks list once configured and
 is skipped (not failed) while it is not.
 

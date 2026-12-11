@@ -1,8 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { getConfigDir, loadConfig, saveConfig } from '../../src/agent/config';
+import { getConfigDir, getWebhookRelayConfig, loadConfig, saveConfig } from '../../src/agent/config';
+import { logger } from '../../src/services/logger';
+import { decrypt, deriveKey, encrypt } from '../../src/storage/encryption';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -137,5 +139,97 @@ describe('saveConfig', () => {
     const config = loadConfig();
     saveConfig(config);
     expect(fs.existsSync(path.join(nestedDir, 'config.json'))).toBe(true);
+  });
+});
+
+// ── getWebhookRelayConfig ─────────────────────────────────────────────────────
+
+describe('getWebhookRelayConfig', () => {
+  const url = 'https://relay.example.org/api';
+  const configFile = (): string => path.join(tmpDir, 'config.json');
+  const tokenFile = (): string => path.join(tmpDir, 'webhook-relay-token.bin');
+  const readConfig = (): unknown => JSON.parse(fs.readFileSync(configFile(), 'utf-8'));
+  const storedToken = (): string => decrypt(fs.readFileSync(tokenFile(), 'utf-8'), deriveKey('relay-test-key'));
+  const writeConfig = (webhookRelay: Record<string, string>): void => {
+    fs.writeFileSync(configFile(), JSON.stringify({ webhookRelay, custom: 'kept' }), 'utf-8');
+  };
+
+  beforeEach(() => {
+    tmpDir = makeTempDir();
+    vi.stubEnv('JARVIS_CONFIG_DIR', tmpDir);
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'relay-test-key');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    removeDir(tmpDir);
+  });
+
+  it('returns null and writes nothing when the relay has no token', () => {
+    writeConfig({ url });
+    expect(getWebhookRelayConfig()).toBeNull();
+    expect(fs.readdirSync(tmpDir)).toEqual(['config.json']);
+  });
+
+  it('migrates a plaintext token to the encrypted file and strips it from config.json', () => {
+    writeConfig({ url, token: 'plain-token' });
+
+    expect(getWebhookRelayConfig()).toEqual({ url, token: 'plain-token' });
+    expect(readConfig()).toEqual({ webhookRelay: { url }, custom: 'kept' });
+    expect(fs.readFileSync(tokenFile(), 'utf-8')).not.toContain('plain-token');
+    expect(storedToken()).toBe('plain-token');
+    expect(fs.readdirSync(tmpDir).sort()).toEqual(['config.json', 'webhook-relay-token.bin']);
+
+    // Next read comes from the encrypted file
+    expect(getWebhookRelayConfig()).toEqual({ url, token: 'plain-token' });
+  });
+
+  it('lets a newly pasted token replace the stored one', () => {
+    writeConfig({ url, token: 'old-token' });
+    getWebhookRelayConfig();
+    writeConfig({ url, token: ' new-token ' });
+
+    expect(getWebhookRelayConfig()).toEqual({ url, token: 'new-token' });
+    expect(readConfig()).toEqual({ webhookRelay: { url }, custom: 'kept' });
+    expect(getWebhookRelayConfig()).toEqual({ url, token: 'new-token' });
+  });
+
+  it('keeps the plaintext token when the encrypted copy cannot be written', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    fs.mkdirSync(tokenFile()); // a directory in the way makes the write fail
+    writeConfig({ url, token: 'plain-token' });
+
+    expect(getWebhookRelayConfig()).toEqual({ url, token: 'plain-token' });
+    expect(readConfig()).toEqual({ webhookRelay: { url, token: 'plain-token' }, custom: 'kept' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('plain-token');
+  });
+
+  it('treats an undecryptable token as not configured, logs once and deletes nothing', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const blob = encrypt('lost-token', deriveKey('another-key'));
+    fs.writeFileSync(tokenFile(), blob, 'utf-8');
+    writeConfig({ url });
+
+    expect(getWebhookRelayConfig()).toBeNull();
+    expect(getWebhookRelayConfig()).toBeNull();
+    expect(fs.readFileSync(tokenFile(), 'utf-8')).toBe(blob);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('webhook-relay-token.bin');
+
+    // Pasting the token again recovers
+    writeConfig({ url, token: 'new-token' });
+    expect(getWebhookRelayConfig()).toEqual({ url, token: 'new-token' });
+    expect(storedToken()).toBe('new-token');
+  });
+
+  it('logs again when the token breaks after having worked', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    writeConfig({ url, token: 'plain-token' });
+    getWebhookRelayConfig();
+    fs.writeFileSync(tokenFile(), 'garbage', 'utf-8');
+    expect(getWebhookRelayConfig()).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
