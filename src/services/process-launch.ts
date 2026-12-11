@@ -165,7 +165,7 @@ export function isSafeTerminalArg(arg: string): boolean {
 
 /** Keep `;` literal for wt.exe, which otherwise starts a new command at it. */
 function escapeWtArg(arg: string): string {
-  return arg.replace(/\\/g, '\\\\').replace(/;/g, '\\;');
+  return arg.replace(/;/g, '\\;');
 }
 
 /**
