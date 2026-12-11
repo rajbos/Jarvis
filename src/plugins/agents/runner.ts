@@ -76,14 +76,7 @@ export function updateAgentSession(
      WHERE id = ?`,
     [status, summary, rawResult, sessionId],
   );
-  if (costUsd === undefined) return;
-  // Separate statement: a database that has not reached schema v43 yet has no
-  // cost_usd column, and that must not lose the session result above.
-  try {
-    db.run('UPDATE agent_sessions SET cost_usd = ? WHERE id = ?', [costUsd, sessionId]);
-  } catch (err) {
-    logger.warn('[Agents] Could not store the session cost:', err instanceof Error ? err.message : err);
-  }
+  if (costUsd !== undefined) db.run('UPDATE agent_sessions SET cost_usd = ? WHERE id = ?', [costUsd, sessionId]);
 }
 
 export function storeAgentFinding(
@@ -113,7 +106,6 @@ export function storeAgentFinding(
 }
 
 export function getAgentSession(db: SqlJsDatabase, sessionId: number): AgentSession | null {
-  // s.* rather than naming cost_usd: databases below schema v43 lack that column.
   const sessionStmt = db.prepare(`
     SELECT s.*, d.name AS agent_name
     FROM agent_sessions s
@@ -165,7 +157,7 @@ export function getAgentSession(db: SqlJsDatabase, sessionId: number): AgentSess
     provider: (sessionRow.provider as string | null) ?? 'ollama',
     model: sessionRow.model as string | null,
     parent_session_id: sessionRow.parent_session_id as number | null,
-    cost_usd: (sessionRow.cost_usd as number | null | undefined) ?? null,
+    cost_usd: sessionRow.cost_usd as number | null,
   };
 }
 

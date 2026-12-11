@@ -24,8 +24,7 @@ export function attachUsageHistoryStore(db: SqlJsDatabase): void {
   store = db;
   lastPruneAt = 0;
   try {
-    // The migration chain only advances one version per launch, so make sure
-    // the table exists even when this database has not reached v39 yet.
+    // Normally a no-op: migrating the database already created the table.
     db.run(USAGE_SAMPLES_TABLE_SQL);
   } catch (err) {
     logger.warn('[usage-history] Could not create the samples table:', err instanceof Error ? err.message : String(err));
