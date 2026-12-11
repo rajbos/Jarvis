@@ -1724,6 +1724,14 @@ body.onboarding {
   min-height: 0; /* allow flex children to shrink below content size */
 }
 
+/* Crash fallback of the chat panel: a fixed column, so a long error message cannot
+   squeeze the main area (and its tab bar) out of view. */
+.app-main-area > .error-boundary {
+  flex: 0 0 260px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 
 .main-scroll {
   flex: 1;

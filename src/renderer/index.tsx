@@ -1061,33 +1061,47 @@ function App() {
         >🚫 Dismissed</button>
       </div>
 
+      {/* Each tab has its own ErrorBoundary so a crashing panel leaves the tab bar and the
+          other tabs usable; the one around <App /> is the last resort. The explicit
+          keys make sure one tab's boundary, and its error, is never reused for another tab. */}
+
       {/* ── Dashboard tab ────────────────────────────────────────────────── */}
       {activeTab === 'dashboard' && (
-        <DashboardPanel dismissedNotifIds={dismissedNotifIds} onOpenHistory={() => setActiveTab('dismiss-history')} onOpenTab={setActiveTab} />
+        <ErrorBoundary key="dashboard" label="Repo Dashboard">
+          <DashboardPanel dismissedNotifIds={dismissedNotifIds} onOpenHistory={() => setActiveTab('dismiss-history')} onOpenTab={setActiveTab} />
+        </ErrorBoundary>
       )}
 
       {/* ── Dismissed notifications history tab ──────────────────────────── */}
       {activeTab === 'dismiss-history' && (
-        <AutoDismissHistoryPanel onClose={() => setActiveTab('dashboard')} />
+        <ErrorBoundary key="dismiss-history" label="Dismissed">
+          <AutoDismissHistoryPanel onClose={() => setActiveTab('dashboard')} />
+        </ErrorBoundary>
       )}
 
       {/* ── Groups Dashboard tab ─────────────────────────────────────────── */}
       {activeTab === 'groups-dashboard' && (
-        <GroupsDashboardPanel />
+        <ErrorBoundary key="groups-dashboard" label="Groups Dashboard">
+          <GroupsDashboardPanel />
+        </ErrorBoundary>
       )}
 
       {/* ── Agent sessions tab ───────────────────────────────────────────── */}
       {activeTab === 'agent-sessions' && (
-        <ActiveSessionsPanel />
+        <ErrorBoundary key="agent-sessions" label="Agent Sessions">
+          <ActiveSessionsPanel />
+        </ErrorBoundary>
       )}
 
       {/* ── Browser Companion tab ─────────────────────────────────────────── */}
       {activeTab === 'browser' && (
-        <BrowserCompanionPanel onBack={() => setActiveTab('dashboard')} />
+        <ErrorBoundary key="browser" label="Browser">
+          <BrowserCompanionPanel onBack={() => setActiveTab('dashboard')} />
+        </ErrorBoundary>
       )}
 
       {/* ── Setup tab (original content) ─────────────────────────────────── */}
-      {activeTab === 'setup' && (<>
+      {activeTab === 'setup' && (<ErrorBoundary key="setup" label="Setup">
 
       <div class="github-layout">
         <GitHubStep
@@ -1375,9 +1389,10 @@ function App() {
         )}
       </div>
 
-      </>)}
+      </ErrorBoundary>)}
         </div>
       </div>
+      <ErrorBoundary key="chat" label="Chat">
       <EmbeddedChatPanel
         visible={showChatPanel}
         selectedModel={selectedOllamaModel}
@@ -1413,6 +1428,7 @@ function App() {
           });
         }}
       />
+      </ErrorBoundary>
       </div>{/* end app-main-area */}
       <BackgroundStatusBar
         notifFetching={notifFetching}
