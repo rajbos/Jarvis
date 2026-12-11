@@ -12,6 +12,7 @@ interface GitHubStepProps {
   deviceCode: { userCode: string; verificationUri: string } | null;
   discoveryProgress: DiscoveryProgress | null;
   discoveryFinished: boolean;
+  orgsOpen: boolean;
   onLogin: () => void;
   onToggleOrgs: () => void;
   onOpenSettings: () => void;
@@ -26,6 +27,7 @@ export function GitHubStep({
   deviceCode,
   discoveryProgress,
   discoveryFinished,
+  orgsOpen,
   onLogin,
   onToggleOrgs,
   onOpenSettings,
@@ -143,6 +145,7 @@ export function GitHubStep({
         <DiscoverySection
           progress={discoveryProgress}
           finished={discoveryFinished}
+          orgsOpen={orgsOpen}
           onToggleOrgs={onToggleOrgs}
         />
       )}

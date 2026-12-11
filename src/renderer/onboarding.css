@@ -2013,6 +2013,31 @@ body.onboarding {
   word-break: break-word;
 }
 
+/* Title of a clickable card: a real button for keyboard users that looks like plain text. */
+.card-title-btn,
+.card-title-btn:hover {
+  background: none;
+}
+
+.card-title-btn {
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0;
+  border-radius: 2px;
+  word-break: inherit;
+  transition: none;
+}
+
+.card-title-btn:active:not(:disabled) {
+  transform: none;
+}
+
+.card-title-btn:focus-visible {
+  outline: 2px solid #4fc3f7;
+  outline-offset: 2px;
+}
+
 .repo-card-desc {
   color: #c8c8c8;
   font-size: 0.875rem;
