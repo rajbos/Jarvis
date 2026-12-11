@@ -10,7 +10,7 @@ import { runRuddrHoursDiscovery } from '../plugins/groups/ruddr-hours-discovery'
 import { checkCopilotUsage } from '../plugins/copilot-usage/handler';
 import { getLatestActiveSessionsSnapshot, runActiveSessionsSweep } from '../plugins/active-sessions/handler';
 import { getWebhookRelayConfig } from '../agent/config';
-import { pollWebhookRelay, prChangeKey, takeChangedPrs } from '../services/webhook-relay';
+import { listedPrsChanged, pollWebhookRelay, takeChangedPrs } from '../services/webhook-relay';
 import { runReadmeBatch } from '../services/github-repo-catalog';
 import { runSecretsBatch } from '../services/github-secrets';
 import { loadGitHubPat } from '../services/github-oauth';
@@ -231,11 +231,8 @@ export function createBackgroundTaskScheduler(
       const poll = await pollWebhookRelay(db, relay);
       if (poll.error) throw new Error(poll.error);
       const changed = takeChangedPrs();
-      const listed = new Set(
-        (getLatestActiveSessionsSnapshot()?.entries ?? [])
-          .flatMap((e) => (e.pr ? [prChangeKey(e.pr.repoFullName, e.pr.prNumber)] : [])),
-      );
-      const relevant = [...changed.keys()].filter((k) => listed.has(k));
+      const listed = (getLatestActiveSessionsSnapshot()?.entries ?? []).flatMap((e) => (e.pr ? [e.pr] : []));
+      const relevant = listedPrsChanged(changed, listed);
       if (relevant.length > 0) {
         logger.info(`[WebhookRelay] ${relevant.length} listed PR(s) changed (${relevant.slice(0, 5).join(', ')}) — refreshing agent sessions`);
         void taskScheduler.runNow('active-sessions-readiness');

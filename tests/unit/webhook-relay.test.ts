@@ -11,6 +11,8 @@ import { getConfigValue, saveDatabase, setConfigValue } from '../../src/storage/
 import { getSchema } from '../../src/storage/schema';
 import {
   fetchRelayEvents,
+  listedPrsChanged,
+  markPrChanged,
   pollWebhookRelay,
   RELAY_CURSOR_KEY,
   resetWebhookRelayState,
@@ -96,6 +98,41 @@ describe('fetchRelayEvents / pollWebhookRelay', () => {
 
     await pollWebhookRelay(db, { url: 'https://relay.example', token: 't' }, fetchMock as unknown as typeof fetch);
     expect((fetchMock.mock.calls[1] as unknown as [string])[0]).toContain('after=3');
+  });
+});
+
+describe('listedPrsChanged', () => {
+  const pr7 = { repoFullName: 'Acme/Rocket', prNumber: 7, headSha: 'abc' };
+  const pr9 = { repoFullName: 'Acme/Rocket', prNumber: 9, headSha: 'def' };
+  const listed = [pr7, pr9];
+
+  function changedBy(...events: RelayEnvelope[]): ReturnType<typeof takeChangedPrs> {
+    for (const e of events) markPrChanged(summarizeWebhookEvent(e)!);
+    return takeChangedPrs();
+  }
+  const status = (sha: string) => envelope('status', { sha, context: 'ci', state: 'success' });
+
+  it('matches events that carry only a head sha, ignoring case', () => {
+    expect(listedPrsChanged(changedBy(status('ABC')), listed)).toEqual(['acme/rocket#7']);
+    const run = envelope('check_run', { check_run: { name: 'build', head_sha: 'def', pull_requests: [] } });
+    expect(listedPrsChanged(changedBy(run), listed)).toEqual(['acme/rocket#9']);
+    const wf = envelope('workflow_run', { workflow_run: { name: 'CI', head_sha: 'abc', pull_requests: [] } });
+    expect(listedPrsChanged(changedBy(wf), listed)).toEqual(['acme/rocket#7']);
+  });
+
+  it('still matches by PR number when the listed sha is behind a push', () => {
+    const push = envelope('pull_request', { action: 'synchronize', pull_request: { number: 7, head: { sha: 'new' } } });
+    expect(listedPrsChanged(changedBy(push, status('new')), listed)).toEqual(['acme/rocket#7']);
+  });
+
+  it('reports a PR once when several events or entries are about it', () => {
+    const comment = envelope('issue_comment', { action: 'created', issue: { number: 7, pull_request: {} } });
+    expect(listedPrsChanged(changedBy(comment, status('abc')), [pr7, pr7])).toEqual(['acme/rocket#7']);
+  });
+
+  it('ignores commits that are not a listed PR head, and the same sha in another repo', () => {
+    const otherRepo = envelope('status', { sha: 'abc', repository: { full_name: 'acme/lander' } });
+    expect(listedPrsChanged(changedBy(status('unlisted'), otherRepo), listed)).toEqual([]);
   });
 });
 
