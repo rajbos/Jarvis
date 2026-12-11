@@ -486,6 +486,8 @@ Jarvis uses [`sql.js`](https://github.com/sql-js/sql.js) (SQLite compiled to Web
 
 The database file is **encrypted as a whole**: `saveDatabaseNow()` (`src/storage/database.ts`) encrypts the exported sql.js bytes with AES-256-GCM under `getEncryptionKey()` and prefixes a self-describing header (`'JARVISDB'` magic + 1 format-version byte), so chat history, notification bodies and caches are not readable from `jarvis.db` on disk. On open, the magic header is sniffed: encrypted files are decrypted in memory (with the archived-retired-key fallback), legacy plaintext files load as-is and are migrated to the encrypted format on the next save. If no available key can decrypt the file, startup throws a clear error and leaves the file untouched — the data is never deleted or regenerated. There is no sqleet or SQLCipher; the encryption lives in `src/storage/db-file.ts`.
 
+Encrypting `jarvis.db` leaves plaintext copies from before: backups (`jarvis.db.bak.N`) and temp files of interrupted saves (`jarvis.db.tmp-*`). From the first start at which the database on disk was already encrypted and opens with the current key, `src/storage/plaintext-cleanup.ts` replaces plaintext backups by encrypted copies (read back and compared first) and deletes plaintext temp files that are over a day old and whose process is gone.
+
 ### Schema
 
 The schema in `src/storage/schema.ts` is the source of truth; do not copy table definitions into this document. The main table groups are:

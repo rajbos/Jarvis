@@ -4,6 +4,7 @@ import fs from 'fs';
 import { getSchema, USAGE_SAMPLES_TABLE_SQL, CHAT_MESSAGES_TABLE_SQL } from './schema';
 import { encryptDbFileBytes } from './db-file';
 import { backupPath, openDatabaseFile, type DatabaseRecovery } from './db-recovery';
+import { canCleanUpPlaintext, cleanUpPlaintextCopies } from './plaintext-cleanup';
 import { logger } from '../services/logger';
 
 let db: SqlJsDatabase | null = null;
@@ -64,6 +65,7 @@ export async function getDatabase(customDbPath?: string): Promise<SqlJsDatabase>
   lap('sql.js initialised');
 
   let opened: SqlJsDatabase;
+  let cleanUpPlaintext = false;
   recovery = null;
   if (fs.existsSync(resolvedPath)) {
     // Decrypts when the file carries the encryption magic header; a legacy
@@ -78,6 +80,7 @@ export async function getDatabase(customDbPath?: string): Promise<SqlJsDatabase>
     if (!recovery) {
       rotateDatabaseBackup(resolvedPath);
       lap('backup rotation done');
+      cleanUpPlaintext = canCleanUpPlaintext(resolvedPath);
     }
   } else {
     opened = new SQL.Database();
@@ -90,6 +93,8 @@ export async function getDatabase(customDbPath?: string): Promise<SqlJsDatabase>
   lap('schema checked/migrated');
   saveDatabaseNow(); // persist after schema init
   lap('initial save done');
+  // Not awaited: re-encrypting old backups can take seconds and startup need not wait.
+  if (cleanUpPlaintext) void cleanUpPlaintextCopies(resolvedPath);
   return db;
 }
 
