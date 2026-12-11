@@ -1,8 +1,12 @@
 import { useState, useEffect, useCallback } from 'preact/hooks';
 import { isIpcError } from '../types';
+import { startPolling } from '../shared/polling';
+import { mergeFireBrief } from './fire-brief-state';
 import type { FireBrief, BriefItem } from '../../services/fire-brief';
 
 type BriefTab = NonNullable<BriefItem['tab']>;
+
+const REFRESH_MS = 2 * 60 * 1000;
 
 /**
  * Dashboard card for the "what's on fire" brief. The structured list comes
@@ -14,16 +18,20 @@ export function FireBriefCard({ onOpenTab }: { onOpenTab?: (tab: BriefTab) => vo
 
   useEffect(() => {
     let cancelled = false;
-    window.jarvis.getFireBrief().then((b) => { if (!cancelled && !isIpcError(b)) setBrief(b); }).catch(() => { /* card stays hidden */ });
-    const off = window.jarvis.onFireBrief(({ brief: b }) => setBrief(b));
-    return () => { cancelled = true; off(); };
+    const load = () => window.jarvis.getFireBrief()
+      .then((b) => { if (!cancelled && !isIpcError(b)) setBrief((cur) => mergeFireBrief(cur, b)); })
+      .catch(() => { /* keep showing what we have; hidden until the first success */ });
+    void load();
+    const stopPolling = startPolling(load, REFRESH_MS);
+    const off = window.jarvis.onFireBrief(({ brief: b }) => setBrief((cur) => mergeFireBrief(cur, b)));
+    return () => { cancelled = true; stopPolling(); off(); };
   }, []);
 
   const acknowledge = useCallback(async () => {
     setBusy(true);
     try {
       const b = await window.jarvis.acknowledgeFireBrief();
-      if (!isIpcError(b)) setBrief(b);
+      if (!isIpcError(b)) setBrief((cur) => mergeFireBrief(cur, b));
     } finally {
       setBusy(false);
     }
