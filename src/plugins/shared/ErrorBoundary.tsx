@@ -4,11 +4,16 @@ import { Component, type ComponentChildren } from 'preact';
 interface ErrorBoundaryProps {
   /** Short label shown in the fallback, e.g. the panel name. */
   label?: string;
+  /** Identifies what the children show; a change drops the caught error and renders them again. */
+  resetKey?: string | number;
+  /** Adds a Close button to the fallback, for panels whose own close button crashed with them. */
+  onClose?: () => void;
   children?: ComponentChildren;
 }
 
 interface ErrorBoundaryState {
   error: Error | null;
+  resetKey?: string | number;
 }
 
 const MAX_STACK_LINES = 8;
@@ -28,6 +33,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
 
+  static getDerivedStateFromProps(props: ErrorBoundaryProps, state: ErrorBoundaryState): ErrorBoundaryState | null {
+    return props.resetKey === state.resetKey ? null : { error: null, resetKey: props.resetKey };
+  }
+
   componentDidCatch(error: unknown): void {
     console.error(`[ErrorBoundary${this.props.label ? `:${this.props.label}` : ''}]`, describeError(error));
   }
@@ -41,6 +50,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         <p style={{ opacity: 0.8, fontSize: '0.9em' }}>{error.message}</p>
         <button onClick={() => this.setState({ error: null })}>Try again</button>{' '}
         <button onClick={() => window.location.reload()}>Reload window</button>
+        {this.props.onClose && <>{' '}<button onClick={() => this.props.onClose?.()}>Close</button></>}
       </div>
     );
   }
