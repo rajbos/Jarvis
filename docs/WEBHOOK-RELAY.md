@@ -71,7 +71,9 @@ GitHub ──webhook──▶ Azure Function (relay) ◀──poll /events──
    the relay is configured, reduces each envelope to "PR X in repo Y changed"
    and keeps a changed-PR set. When an event touches a PR that is in the
    latest agent-sessions snapshot, the sweep runs immediately instead of
-   waiting for its two-minute tick.
+   waiting for its two-minute tick. The last cursor is stored in the local
+   database (per relay URL, for up to 24h), so a restart resumes where it left
+   off.
 
 ## Configuration
 

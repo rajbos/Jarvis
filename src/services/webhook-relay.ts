@@ -9,6 +9,8 @@
 // webhook payloads to the few facts the agent-session sweep cares about, and
 // remember which PRs changed since the last sweep.
 
+import type { Database as SqlJsDatabase } from 'sql.js';
+import { getConfigValue, saveDatabase, setConfigValue } from '../storage/database';
 import { logger } from './logger';
 
 export interface WebhookRelayConfig {
@@ -154,6 +156,8 @@ export async function fetchRelayEvents(config: WebhookRelayConfig, cursor: strin
 
 const changed = new Map<string, PrChangeEvent>();
 let cursor: string | null = null;
+/** Relay URL {@link cursor} belongs to; null until the first poll of this run. */
+let cursorUrl: string | null = null;
 
 export function prChangeKey(repoFullName: string, prNumber: number): string {
   return `${repoFullName.toLowerCase()}#${prNumber}`;
@@ -187,6 +191,38 @@ export function getRelayCursor(): string | null {
 export function resetWebhookRelayState(): void {
   changed.clear();
   cursor = null;
+  cursorUrl = null;
+}
+
+// ── Cursor persistence ────────────────────────────────────────────────────────
+// Without it every restart would replay the relay's whole log, oldest first.
+
+export const RELAY_CURSOR_KEY = 'webhook_relay_cursor';
+
+/**
+ * The relay keeps about a day of events, so an older cursor saves nothing.
+ * Dropping it also recovers from a relay that was redeployed on the same URL
+ * and restarted its ids: that relay would never return anything past it.
+ */
+const RELAY_CURSOR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function loadRelayCursor(db: SqlJsDatabase, url: string): string | null {
+  const raw = getConfigValue(db, RELAY_CURSOR_KEY);
+  if (!raw) return null;
+  try {
+    const saved = JSON.parse(raw) as { url?: unknown; cursor?: unknown; savedAt?: unknown } | null;
+    if (saved?.url !== url) return null;
+    const savedAt = num(saved.savedAt);
+    if (savedAt === null || Date.now() - savedAt > RELAY_CURSOR_MAX_AGE_MS) return null;
+    return str(saved.cursor);
+  } catch {
+    return null;
+  }
+}
+
+function storeRelayCursor(db: SqlJsDatabase, url: string, value: string): void {
+  setConfigValue(db, RELAY_CURSOR_KEY, JSON.stringify({ url, cursor: value, savedAt: Date.now() }));
+  saveDatabase();
 }
 
 export interface RelayPollResult {
@@ -198,9 +234,14 @@ export interface RelayPollResult {
 
 /**
  * One poll: pull new events from the relay, reduce them and mark the PRs
- * they touch as changed. Returns what happened for the task log.
+ * they touch as changed. The cursor survives restarts, per relay URL. Returns
+ * what happened for the task log.
  */
-export async function pollWebhookRelay(config: WebhookRelayConfig, fetchImpl: typeof fetch = fetch): Promise<RelayPollResult> {
+export async function pollWebhookRelay(db: SqlJsDatabase, config: WebhookRelayConfig, fetchImpl: typeof fetch = fetch): Promise<RelayPollResult> {
+  if (cursorUrl !== config.url) {
+    cursor = loadRelayCursor(db, config.url);
+    cursorUrl = config.url;
+  }
   const result = await fetchRelayEvents(config, cursor, fetchImpl);
   if (!result.ok) {
     logger.warn(`[WebhookRelay] Poll failed: ${result.error}`);
@@ -214,6 +255,8 @@ export async function pollWebhookRelay(config: WebhookRelayConfig, fetchImpl: ty
     markPrChanged(change);
     logger.debug(`[WebhookRelay] ${change.repoFullName}${change.prNumbers.map((n) => `#${n}`).join(',')} ${change.summary}`);
   }
+  // Only on change: every save re-encrypts the whole database file.
+  if (result.cursor !== null && result.cursor !== cursor) storeRelayCursor(db, config.url, result.cursor);
   cursor = result.cursor;
   if (result.events.length > 0) logger.info(`[WebhookRelay] ${result.events.length} event(s), ${relevant} about PRs; cursor ${cursor}`);
   return { fetched: result.events.length, relevant, cursor };

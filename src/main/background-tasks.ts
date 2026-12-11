@@ -228,7 +228,7 @@ export function createBackgroundTaskScheduler(
     run: async () => {
       const relay = getWebhookRelayConfig();
       if (!relay) return { skipped: true, reason: 'No webhook relay configured (config.json → webhookRelay)' };
-      const poll = await pollWebhookRelay(relay);
+      const poll = await pollWebhookRelay(db, relay);
       if (poll.error) throw new Error(poll.error);
       const changed = takeChangedPrs();
       const listed = new Set(

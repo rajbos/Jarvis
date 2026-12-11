@@ -1,12 +1,38 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import initSqlJs from 'sql.js';
+import type { Database as SqlJsDatabase } from 'sql.js';
+
+vi.mock('../../src/storage/database', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/storage/database')>();
+  return { ...actual, saveDatabase: vi.fn() };
+});
+
+import { getConfigValue, saveDatabase, setConfigValue } from '../../src/storage/database';
+import { getSchema } from '../../src/storage/schema';
 import {
   fetchRelayEvents,
   pollWebhookRelay,
+  RELAY_CURSOR_KEY,
   resetWebhookRelayState,
   summarizeWebhookEvent,
   takeChangedPrs,
   type RelayEnvelope,
 } from '../../src/services/webhook-relay';
+
+let db: SqlJsDatabase;
+
+beforeEach(async () => {
+  resetWebhookRelayState();
+  vi.mocked(saveDatabase).mockClear();
+  const SQL = await initSqlJs();
+  db = new SQL.Database();
+  db.run(getSchema());
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  db.close();
+});
 
 const repository = { full_name: 'acme/rocket' };
 
@@ -38,8 +64,6 @@ describe('summarizeWebhookEvent', () => {
 });
 
 describe('fetchRelayEvents / pollWebhookRelay', () => {
-  beforeEach(() => resetWebhookRelayState());
-
   it('asks the relay for events after the cursor with the bearer token', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ events: [], cursor: null }), { status: 200 }));
     const result = await fetchRelayEvents({ url: 'https://relay.example/api', token: 'secret' }, '41', fetchMock as unknown as typeof fetch);
@@ -63,14 +87,98 @@ describe('fetchRelayEvents / pollWebhookRelay', () => {
       envelope('check_suite', { check_suite: { head_sha: 'a', conclusion: 'success', pull_requests: [{ number: 7 }] } }, '3'),
     ];
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ events }), { status: 200 }));
-    const result = await pollWebhookRelay({ url: 'https://relay.example', token: 't' }, fetchMock as unknown as typeof fetch);
+    const result = await pollWebhookRelay(db, { url: 'https://relay.example', token: 't' }, fetchMock as unknown as typeof fetch);
     expect(result).toEqual({ fetched: 3, relevant: 2, cursor: '3' });
     const changed = takeChangedPrs();
     expect([...changed.keys()]).toEqual(['acme/rocket#7']);
     expect(changed.get('acme/rocket#7')?.summary).toBe('check_suite success');
     expect(takeChangedPrs().size).toBe(0);
 
-    await pollWebhookRelay({ url: 'https://relay.example', token: 't' }, fetchMock as unknown as typeof fetch);
+    await pollWebhookRelay(db, { url: 'https://relay.example', token: 't' }, fetchMock as unknown as typeof fetch);
     expect((fetchMock.mock.calls[1] as unknown as [string])[0]).toContain('after=3');
+  });
+});
+
+describe('relay cursor persistence', () => {
+  const relay = { url: 'https://relay.example', token: 't' };
+
+  function respond(ids: string[], cursor?: string): typeof fetch & { urls: string[] } {
+    const urls: string[] = [];
+    const fn = async (url: string): Promise<Response> => {
+      urls.push(url);
+      return new Response(JSON.stringify({ events: ids.map((id) => envelope('push', {}, id)), cursor }), { status: 200 });
+    };
+    return Object.assign(fn as unknown as typeof fetch, { urls });
+  }
+
+  it('resumes from the stored cursor after a restart', async () => {
+    await pollWebhookRelay(db, relay, respond(['41', '42']));
+    resetWebhookRelayState();
+    const next = respond([]);
+    const result = await pollWebhookRelay(db, relay, next);
+    expect(next.urls[0]).toContain('after=42');
+    expect(result.cursor).toBe('42');
+  });
+
+  it('does not reuse a cursor for another relay URL, with or without a restart', async () => {
+    await pollWebhookRelay(db, relay, respond(['42']));
+    const other = respond(['7']);
+    await pollWebhookRelay(db, { ...relay, url: 'https://other.example' }, other);
+    expect(other.urls[0]).not.toContain('after=');
+
+    resetWebhookRelayState();
+    const back = respond([]);
+    await pollWebhookRelay(db, relay, back);
+    expect(back.urls[0]).not.toContain('after=');
+  });
+
+  it('keeps the stored cursor when a poll fails', async () => {
+    await pollWebhookRelay(db, relay, respond(['42']));
+    resetWebhookRelayState();
+    const down = (async () => new Response('nope', { status: 500 })) as unknown as typeof fetch;
+    expect(await pollWebhookRelay(db, relay, down)).toMatchObject({ error: expect.any(String), cursor: '42' });
+    expect(saveDatabase).toHaveBeenCalledTimes(1);
+
+    resetWebhookRelayState();
+    const next = respond([]);
+    await pollWebhookRelay(db, relay, next);
+    expect(next.urls[0]).toContain('after=42');
+  });
+
+  it('stores nothing when the first poll fails or the relay is empty', async () => {
+    const down = (async () => { throw new Error('offline'); }) as unknown as typeof fetch;
+    await pollWebhookRelay(db, relay, down);
+    await pollWebhookRelay(db, relay, respond([]));
+    expect(getConfigValue(db, RELAY_CURSOR_KEY)).toBeNull();
+    expect(saveDatabase).not.toHaveBeenCalled();
+  });
+
+  it('saves only when the cursor changes', async () => {
+    await pollWebhookRelay(db, relay, respond(['42']));
+    await pollWebhookRelay(db, relay, respond([], '42'));
+    await pollWebhookRelay(db, relay, respond([]));
+    expect(saveDatabase).toHaveBeenCalledTimes(1);
+    await pollWebhookRelay(db, relay, respond(['43']));
+    expect(saveDatabase).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a stored cursor older than the relay keeps events', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await pollWebhookRelay(db, relay, respond(['42']));
+    vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+    resetWebhookRelayState();
+    const next = respond([]);
+    await pollWebhookRelay(db, relay, next);
+    expect(next.urls[0]).not.toContain('after=');
+  });
+
+  it('ignores a corrupt stored cursor', async () => {
+    for (const raw of ['not json', 'null', '{}', '42']) {
+      setConfigValue(db, RELAY_CURSOR_KEY, raw);
+      resetWebhookRelayState();
+      const next = respond([]);
+      await pollWebhookRelay(db, relay, next);
+      expect(next.urls[0]).not.toContain('after=');
+    }
   });
 });
