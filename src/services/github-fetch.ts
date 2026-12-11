@@ -10,7 +10,9 @@
  *    message) waits until the reset and retries,
  *  - when the wait would be too long, `GitHubRateLimitError` is thrown so
  *    callers can distinguish "rate limited" from "not found" and stop
- *    fanning out further requests.
+ *    fanning out further requests,
+ *  - every attempt is time-boxed (headers and body), throwing
+ *    `GitHubTimeoutError` so a hung connection cannot wedge its caller.
  * Genuine 401/403 (not exhausted)/404 responses are returned untouched.
  */
 import { logger } from './logger';
@@ -29,6 +31,9 @@ export const SECONDARY_RATE_LIMIT_WAIT_MS = 60_000;
 /** Default upper bound for how long a single call is willing to wait for a reset. */
 export const DEFAULT_MAX_WAIT_MS = 60_000;
 
+/** Default upper bound for one attempt: connecting, headers and the whole body. */
+export const DEFAULT_TIMEOUT_MS = 30_000;
+
 export class GitHubRateLimitError extends Error {
   constructor(
     public readonly url: string,
@@ -37,6 +42,17 @@ export class GitHubRateLimitError extends Error {
   ) {
     super(`GitHub API rate limit exceeded for ${url} (resets in ${Math.ceil(waitMs / 1000)}s)`);
     this.name = 'GitHubRateLimitError';
+  }
+}
+
+/** GitHub did not deliver the complete response in time; says nothing about whether the resource exists. */
+export class GitHubTimeoutError extends Error {
+  constructor(
+    public readonly url: string,
+    public readonly timeoutMs: number,
+  ) {
+    super(`GitHub API request timed out after ${timeoutMs}ms for ${url}`);
+    this.name = 'GitHubTimeoutError';
   }
 }
 
@@ -132,6 +148,11 @@ export interface GithubFetchOptions {
   maxWaitMs?: number;
   /** Max retries after a rate-limit rejection. Default 1. */
   maxRetries?: number;
+  /**
+   * Max time for one attempt, headers and body included; rate-limit waits don't
+   * count and every retry starts afresh. Default 30s; raise it for large downloads.
+   */
+  timeoutMs?: number;
   /** Called with the parsed rate-limit info of every response. */
   onRateLimit?: (info: RateLimitInfo) => void;
   /**
@@ -144,18 +165,54 @@ export interface GithubFetchOptions {
 }
 
 /**
- * `fetch` with rate-limit awareness. Returns the (non-rate-limited) response;
- * the caller still checks `response.ok`. Throws `GitHubRateLimitError` if the
- * limit is exhausted and cannot be waited out.
+ * One `fetch` attempt that settles within `timeoutMs`. The body is read here
+ * (through a clone, which buffers it for the caller), so a stalled body rejects
+ * too and the caller's `.json()` / `.text()` never touches the network.
+ */
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  init.signal?.throwIfAborted();
+  const timeout = new AbortController();
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout.signal]) : timeout.signal;
+  const timer = setTimeout(() => timeout.abort(new GitHubTimeoutError(url, timeoutMs)), timeoutMs);
+  let onAbort: () => void = () => undefined;
+  try {
+    // Also race the signal itself: fetch may drop the link to a body being read,
+    // or reject with a structured clone that lost the error's class.
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    const load = async (): Promise<Response> => {
+      const response = await fetch(url, { ...init, signal });
+      // Test doubles may not be real responses.
+      if (response instanceof Response && response.body && !response.bodyUsed) await response.clone().arrayBuffer();
+      return response;
+    };
+    return await Promise.race([load(), aborted]);
+  } catch (err) {
+    const reason: unknown = signal.aborted ? signal.reason : err;
+    if (reason instanceof GitHubTimeoutError) logger.warn(`[GitHub] ${reason.message}`);
+    throw reason;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/**
+ * `fetch` with rate-limit awareness and a timeout per attempt. Returns the
+ * (non-rate-limited) response with its body already received; the caller still
+ * checks `response.ok`. Throws `GitHubRateLimitError` if the limit is exhausted
+ * and cannot be waited out, `GitHubTimeoutError` if an attempt takes too long.
  */
 export async function githubFetch(
   url: string,
   init: RequestInit,
   options: GithubFetchOptions = {},
 ): Promise<Response> {
-  const { maxWaitMs = DEFAULT_MAX_WAIT_MS, maxRetries = 1, onRateLimit, rateLimited = 'wait' } = options;
+  const { maxWaitMs = DEFAULT_MAX_WAIT_MS, maxRetries = 1, onRateLimit, rateLimited = 'wait', timeoutMs = DEFAULT_TIMEOUT_MS } = options;
   for (let attempt = 0; ; attempt++) {
-    const response = await fetch(url, init);
+    const response = await fetchWithTimeout(url, init, timeoutMs);
     const info = parseRateLimit(response.headers);
     if (info) onRateLimit?.(info);
     if (rateLimited === 'passthrough' || !(await isRateLimited(response, info))) return response;

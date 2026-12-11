@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import { getSchema } from '../../src/storage/schema';
+import { DEFAULT_TIMEOUT_MS } from '../../src/services/github-fetch';
 import {
   upsertOrg,
   upsertRepo,
@@ -992,7 +993,8 @@ describe('GitHub Discovery — rate-limit buckets', () => {
     // The core call must not sleep until the search bucket's reset an hour away.
     const timeoutSpy = vi.spyOn(globalThis, 'setTimeout');
     await fetchStarredRepos(db, 'token', state, newProgress());
-    expect(timeoutSpy).not.toHaveBeenCalled();
+    // Only the request timeout itself, no rate-limit pause.
+    expect(timeoutSpy.mock.calls.filter(([, ms]) => ms !== DEFAULT_TIMEOUT_MS)).toEqual([]);
 
     expect(state.lastRateLimit).toMatchObject({ remaining: 4990, limit: 5000 });
     expect(state.rateLimits?.core).toMatchObject({ remaining: 4990 });

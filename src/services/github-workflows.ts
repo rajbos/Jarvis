@@ -4,6 +4,7 @@ import type { WorkflowRun, WorkflowJob, WorkflowRunSummary } from '../plugins/ty
 
 import { currentApiBase } from './github-host';
 import { githubRequest } from './github-api';
+import { GitHubTimeoutError } from './github-fetch';
 
 // Max log bytes to store per job — keeps the DB size manageable
 const MAX_LOG_BYTES = 10000;
@@ -150,6 +151,9 @@ export function extractLogExcerpt(text: string, steps: GitHubWorkflowJobStep[]):
   return { excerpt, failingStepName: null, errorHighlights };
 }
 
+/** Job logs can run to tens of MB, so they get longer than a normal API call. */
+const JOB_LOG_TIMEOUT_MS = 2 * 60_000;
+
 /**
  * Fetch a job's log file and extract the region that contains the failure.
  * GitHub redirects to a pre-signed URL; we follow it and read the stream.
@@ -167,7 +171,7 @@ async function fetchJobLogExcerpt(
       'X-GitHub-Api-Version': '2022-11-28',
     },
     redirect: 'follow',
-  }, { purpose: 'workflows:job-log' });
+  }, { purpose: 'workflows:job-log', timeoutMs: JOB_LOG_TIMEOUT_MS });
   if (!response.ok) return null;
   const text = await response.text();
   if (!text) return null;
@@ -328,8 +332,13 @@ export async function fetchAndStoreWorkflowData(
 
       for (const job of jobs) {
         if (job.conclusion === 'failure') {
-          const result = await fetchJobLogExcerpt(accessToken, repoFullName, job);
-          if (result) logExcerpts.set(String(job.id), result);
+          try {
+            const result = await fetchJobLogExcerpt(accessToken, repoFullName, job);
+            if (result) logExcerpts.set(String(job.id), result);
+          } catch (err) {
+            // One slow log must not cost the other runs and jobs.
+            if (!(err instanceof GitHubTimeoutError)) throw err;
+          }
         }
       }
 
