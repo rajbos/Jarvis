@@ -24,7 +24,7 @@ export interface DatabaseRecovery {
   preservedPath: string;
 }
 
-const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'latin1');
+export const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'latin1');
 
 /** Decrypts (when needed), opens and probes raw file bytes. Throws when they are not a usable database. */
 function openBytes(SQL: SqlJsStatic, raw: Buffer): SqlJsDatabase {
