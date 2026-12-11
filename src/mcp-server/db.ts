@@ -5,10 +5,10 @@
 // database is reused while the file is unchanged (it can hold large cached
 // OneNote pages and workflow log excerpts).
 
-import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
+import type { Database as SqlJsDatabase } from 'sql.js';
 import path from 'path';
 import fs from 'fs';
-import { readDbFileBytes } from '../storage/db-file.js';
+import { createSnapshotLoader } from './snapshot-loader.js';
 
 function getDefaultDbPath(): string {
   const appData =
@@ -20,32 +20,25 @@ function getDefaultDbPath(): string {
 /** DB path resolved once at startup; can be overridden via JARVIS_DB env var. */
 export const DB_PATH = process.env['JARVIS_DB'] ?? getDefaultDbPath();
 
-let SQL: Awaited<ReturnType<typeof initSqlJs>> | null = null;
-let cached: { db: SqlJsDatabase; mtimeMs: number; size: number } | null = null;
-
-async function getSql(): Promise<Awaited<ReturnType<typeof initSqlJs>>> {
-  if (!SQL) SQL = await initSqlJs();
-  return SQL;
-}
+const loader = createSnapshotLoader(
+  DB_PATH,
+  'Jarvis database',
+  'No data is returned rather than stale data. Restart the Jarvis desktop app so it can repair or rewrite the ' +
+    `file; if that does not help, quit Jarvis and restore the newest working backup (${path.basename(DB_PATH)}.bak.1 to .bak.3 in ` +
+    'the same folder), then try again.',
+);
 
 /**
  * Return a read-only snapshot of the Jarvis database, re-reading and re-parsing
  * the file only when its mtime or size changed since the last load.
  * Call this at the start of every tool handler to get up-to-date data.
+ * Throws an actionable error when the file cannot be read, decrypted or parsed.
  * The returned handle is shared; callers must NOT close it.
  */
 export async function openSnapshot(): Promise<SqlJsDatabase> {
-  const sql = await getSql();
   if (!fs.existsSync(DB_PATH)) {
     throw new Error(`Jarvis database not found at: ${DB_PATH}
 Is Jarvis installed and has it been started at least once?`);
   }
-  const stat = fs.statSync(DB_PATH);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.db;
-  // Decrypts in memory when the file is encrypted (magic header); legacy
-  // plaintext files load as-is. Read-only: nothing is written back.
-  const db = new sql.Database(readDbFileBytes(DB_PATH));
-  cached?.db.close();
-  cached = { db, mtimeMs: stat.mtimeMs, size: stat.size };
-  return db;
+  return loader.load();
 }
