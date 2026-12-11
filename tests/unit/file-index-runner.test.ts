@@ -52,6 +52,7 @@ describe('file index runner', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
@@ -80,6 +81,31 @@ describe('file index runner', () => {
     // A new forced run is allowed once the previous one finished.
     expect(startFileIndexIfNeeded({} as never, getWindow, true)).toBe(true);
     await waitFor(async () => !(await getFileIndexState()).running);
+  });
+
+  it('rebuilds an index whose key is lost, and reports the problem until then', async () => {
+    const indexPath = path.join(tmp, INDEX_DB_FILENAME);
+    const run = async () => {
+      expect(startFileIndexIfNeeded({} as never, getWindow)).toBe(true);
+      await waitFor(async () => !(await getFileIndexState()).running);
+    };
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'lost-key');
+    await run();
+    const lost = fs.readFileSync(indexPath);
+
+    // Only looking at the index never replaces it.
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'new-key');
+    expect((await getFileIndexState()).error).toMatch(/Cannot decrypt/);
+    await expect(openIndexDatabase(indexPath)).rejects.toThrow(/Cannot decrypt/);
+    expect(fs.readFileSync(indexPath).equals(lost)).toBe(true);
+
+    await run();
+    const rebuilt = await getFileIndexState();
+    expect(rebuilt.error).toBeNull();
+    expect(rebuilt.status).toMatchObject({ repoCount: 1, fileCount: 1 });
+    const idx = await openIndexDatabase(indexPath);
+    expect(searchLocalFiles(idx, 'pipeline minutes').hits).toHaveLength(1);
+    idx.close();
   });
 
   it('builds the index file, emits progress, and refuses to run twice concurrently', async () => {
