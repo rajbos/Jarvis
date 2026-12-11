@@ -56,6 +56,7 @@ import {
 import { openIndexSnapshot, INDEX_DB_PATH } from './index-db.js';
 import { describeIndex, searchLocalFiles, semanticSearchFiles } from './tools/files.js';
 import { checkOllama, embedTexts, pickEmbedModel } from '../services/ollama.js';
+import { setLogLevel } from '../services/logger.js';
 import { errorResult, indexStatusReply, okOrError, searchFilesReply, semanticSearchReply } from './results.js';
 import { activeSessionQuerySchema, triageActiveSessions, type ActiveSessionQuery } from './tools/active-sessions.js';
 
@@ -729,6 +730,8 @@ server.registerTool(
 // ── Start ─────────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
+  // debug/info lines go to stdout, which carries the MCP protocol.
+  setLogLevel('warn');
   const transport = new StdioServerTransport();
   await server.connect(transport);
   // Log to stderr so stdout remains clean for MCP protocol messages

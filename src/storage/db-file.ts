@@ -47,8 +47,12 @@ export function encryptDbFileBytes(plaintext: Buffer): Buffer {
  * Decrypts a file produced by {@link encryptDbFileBytes}.
  * Uses the current key plus the archived-retired-key fallback. Throws a clear
  * error when no available key can decrypt — callers must leave the file intact.
+ * `decryptPayload` lets the MCP server supply keys it read without touching the key files.
  */
-export function decryptDbFileBytes(fileBytes: Buffer): Buffer {
+export function decryptDbFileBytes(
+  fileBytes: Buffer,
+  decryptPayload: (payload: Buffer) => Buffer = (payload) => decryptSecretBytes(payload).value,
+): Buffer {
   const version = fileBytes[DB_FILE_MAGIC.length];
   if (version !== DB_FILE_FORMAT_VERSION) {
     throw new DbFormatVersionError(
@@ -60,7 +64,7 @@ export function decryptDbFileBytes(fileBytes: Buffer): Buffer {
     throw new Error('The Jarvis database file is truncated. The file was left intact on disk.');
   }
   try {
-    return decryptSecretBytes(fileBytes.subarray(HEADER_LENGTH)).value;
+    return decryptPayload(fileBytes.subarray(HEADER_LENGTH));
   } catch (err) {
     throw new DbKeyError(
       `Cannot decrypt the Jarvis database file: the encryption key is unavailable or wrong (${(err as Error).message}). ` +

@@ -78,7 +78,7 @@ export function generateKey(): Buffer {
  * Resolves the Jarvis config directory, mirroring the same fallback chain
  * as getDefaultDbPath() in storage/database.ts.
  */
-function getConfigDirPath(): string {
+export function getConfigDirPath(): string {
   if (process.env.JARVIS_CONFIG_DIR) {
     return process.env.JARVIS_CONFIG_DIR;
   }

@@ -26,6 +26,7 @@ describe('mcp-config snippets', () => {
       JARVIS_INDEX_DB: INDEX_PATH,
     });
     expect(buildServerEnv({ dbPath: 'a', indexPath: 'b', packaged: true }).ELECTRON_RUN_AS_NODE).toBe('1');
+    expect(buildServerEnv({ dbPath: 'a', indexPath: 'b', packaged: false, configDir: 'c' }).JARVIS_CONFIG_DIR).toBe('c');
   });
 
   it('quotes for Windows shells without touching backslashes, and rejects embedded double quotes', () => {
@@ -80,9 +81,11 @@ describe('mcp-server handler', () => {
   });
 
   it('uses node and the checkout path in development', () => {
+    vi.stubEnv('JARVIS_CONFIG_DIR', '');
     const launch = describeLaunch();
     expect(launch.command).toBe('node');
     expect(launch.serverScriptPath).toBe(EXPECTED_DEV_SCRIPT);
+    vi.unstubAllEnvs();
     expect(launch.env).toEqual({
       JARVIS_DB: DB_PATH,
       JARVIS_INDEX_DB: INDEX_PATH,
