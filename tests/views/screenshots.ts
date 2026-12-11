@@ -174,6 +174,31 @@ const SHOTS: Shot[] = [
     },
   },
   {
+    // Finished Claude escalation: findings panel with the reported session cost.
+    name: 'agent-session-result', view: 'index', waitFor: ['Agent Findings', 'Cost: $0.43'],
+    open: {
+      responses: {
+        getSelectedOllamaModel: 'fixture-model:3b',
+        agentsGetSession: {
+          id: 43, agent_id: 1, agent_name: 'Workflow Failure Analyst', scope_type: 'repo', scope_value: 'acme/rocket-sled',
+          status: 'completed', started_at: '2026-01-01T10:00:00Z', completed_at: '2026-01-01T10:05:00Z', summary: 'ok',
+          findings: [{
+            id: 1, session_id: 43, finding_type: 'investigate', subject: 'ci.yml', reason: 'Flaky step', pattern: null,
+            action_type: 'none', action_data: null, approved: null, approved_at: null, executed_at: null, execution_error: null,
+          }],
+          provider: 'claude-agent-sdk', model: 'fixture-model', parent_session_id: 42, cost_usd: 0.4267,
+        },
+      },
+    },
+    prepare: async (page) => {
+      await page.evaluate(() => window.__jarvisTest.emit('onOpenChat'));
+      await expect.poll(async () => {
+        await page.evaluate(() => window.__jarvisTest.emit('onAgentSessionComplete', { sessionId: 43 }));
+        return page.locator('.agent-approval-panel').count();
+      }, { message: 'waiting for the chat panel to show the session result' }).toBe(1);
+    },
+  },
+  {
     // Failed update check handed to the chat: the badge opens a diagnostic card.
     name: 'update-diagnostic', view: 'index',
     waitFor: ['Update could not be verified', 'Explain this', 'Open log', 'Rejecting downloaded update'],

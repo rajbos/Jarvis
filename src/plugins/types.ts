@@ -564,6 +564,8 @@ export interface AgentSession {
   provider: string;
   model: string | null;
   parent_session_id: number | null;
+  /** Cost in USD reported by the provider; null when it reports none (Ollama) or the run predates cost tracking. */
+  cost_usd: number | null;
 }
 // Raw finding shape as emitted by an analysis provider (Ollama JSON block or
 // the Claude Agent SDK's structured output) before it is persisted.

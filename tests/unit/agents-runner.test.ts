@@ -12,7 +12,9 @@ import {
   extractJsonResult,
   runAgentSession,
 } from '../../src/plugins/agents/runner';
-import type { AgentProvider } from '../../src/plugins/agents/providers/types';
+import { AgentRunError, type AgentProvider } from '../../src/plugins/agents/providers/types';
+import { claudeAgentProvider } from '../../src/plugins/agents/providers/claude-agent-provider';
+import * as claudeAgent from '../../src/services/claude-agent';
 import { streamChat } from '../../src/services/ollama';
 import { getWorkflowSummaryForRepo } from '../../src/services/github-workflows';
 
@@ -689,6 +691,64 @@ describe('runAgentSession — provider seam', () => {
     expect(mockStreamChat).toHaveBeenCalledTimes(2);
     const session = getAgentSession(db, sessionId);
     expect(session!.status).toBe('completed');
+  });
+});
+
+describe('runAgentSession — cost and timeout', () => {
+  async function run(provider: AgentProvider, signal?: AbortSignal) {
+    const sessionId = createAgentSession(db, agentId, 'repo', 'org/repo', { provider: provider.id });
+    const mockWin = makeMockWindow();
+    await runAgentSession(
+      db, sessionId, agentDef(), 'repo', 'org/repo', 'test-model', () => mockWin as never, undefined,
+      provider, { cwd: '/repo', signal },
+    );
+    return { sessionId, mockWin, session: getAgentSession(db, sessionId)! };
+  }
+
+  it('persists the cost the Claude CLI reports', async () => {
+    const spy = vi.spyOn(claudeAgent, 'runClaudeAgentQuery').mockResolvedValue({
+      analysisText: 'text', summary: 'sum', findings: [], costUsd: 0.1234, isError: false,
+    });
+    const { session } = await run(claudeAgentProvider);
+    spy.mockRestore();
+    expect(session).toMatchObject({ status: 'completed', summary: 'sum', cost_usd: 0.1234 });
+  });
+
+  it('keeps the cost of a session that ended in an error', async () => {
+    const spy = vi.spyOn(claudeAgent, 'runClaudeAgentQuery').mockResolvedValue({
+      analysisText: '', summary: null, findings: [], costUsd: 0.5, isError: true, errorMessage: 'refused',
+    });
+    await expect(
+      claudeAgentProvider.run('m', 's', 'u', { onToken: () => {}, onAnalysisComplete: () => {} }, { cwd: '/repo' }),
+    ).rejects.toBeInstanceOf(AgentRunError);
+    const { session } = await run(claudeAgentProvider);
+    spy.mockRestore();
+    expect(session).toMatchObject({ status: 'failed', cost_usd: 0.5 });
+  });
+
+  it('leaves the cost null for a provider that reports none', async () => {
+    const { session } = await run({ id: 'ollama', run: async () => ({ analysisText: 't', summary: 's', findings: [] }) });
+    expect(session).toMatchObject({ status: 'completed', cost_usd: null });
+  });
+
+  it('still completes and reads back on a database without the cost_usd column', async () => {
+    db.run('ALTER TABLE agent_sessions DROP COLUMN cost_usd');
+    const { session } = await run({
+      id: 'claude-agent-sdk', run: async () => ({ analysisText: 't', summary: 's', findings: [], costUsd: 0.2 }),
+    });
+    expect(session).toMatchObject({ status: 'completed', summary: 's', cost_usd: null });
+  });
+
+  it('marks a timed-out run failed with its message, even when it could have been cancelled', async () => {
+    const { session, sessionId, mockWin } = await run(
+      { id: 'claude-agent-sdk', run: async () => { throw new Error('The Claude session timed out after 30 minutes and was stopped.'); } },
+      new AbortController().signal,
+    );
+    expect(session.status).toBe('failed');
+    expect(mockWin.webContents.send).toHaveBeenCalledWith('agent:session-error', {
+      sessionId, message: 'The Claude session timed out after 30 minutes and was stopped.',
+    });
+    expect(mockWin.webContents.send).not.toHaveBeenCalledWith('agent:session-cancelled', expect.anything());
   });
 });
 

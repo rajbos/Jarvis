@@ -13,6 +13,16 @@ export interface AgentRunOutcome {
   analysisText: string;
   summary: string | null;
   findings: RawFinding[];
+  /** Cost in USD as reported by the provider; omitted by providers that have none (Ollama). */
+  costUsd?: number;
+}
+
+/** A run that failed after the provider already reported what it cost. */
+export class AgentRunError extends Error {
+  constructor(message: string, readonly costUsd?: number) {
+    super(message);
+    this.name = 'AgentRunError';
+  }
 }
 
 export interface AgentRunCallbacks {

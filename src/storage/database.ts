@@ -107,7 +107,7 @@ export async function createMemoryDatabase(): Promise<SqlJsDatabase> {
 // of the chain in initializeSchema(). Used only to warn if a database fails to
 // reach the latest schema after migration (e.g. a gap in the version chain).
 // A unit test fails if this drifts from the version a fresh database reaches.
-export const LATEST_SCHEMA_VERSION = 42;
+export const LATEST_SCHEMA_VERSION = 43;
 
 export function initializeSchema(database: SqlJsDatabase): void {
   const result = database.exec("PRAGMA user_version");
@@ -116,7 +116,7 @@ export function initializeSchema(database: SqlJsDatabase): void {
   if (userVersion === 0) {
     database.run(getSchema());
     seedBuiltInAgents(database);
-    database.run('PRAGMA user_version = 42');
+    database.run('PRAGMA user_version = 43');
   }
 
   if (userVersion === 1) {
@@ -845,6 +845,13 @@ export function initializeSchema(database: SqlJsDatabase): void {
     database.run('ALTER TABLE repo_secrets ADD COLUMN created_at TEXT DEFAULT NULL');
     database.run('ALTER TABLE repo_secrets ADD COLUMN updated_at TEXT DEFAULT NULL');
     database.run('PRAGMA user_version = 42');
+  }
+
+  if (userVersion === 42) {
+    // Migration v42 → v43: cost in USD per agent session, as reported by the
+    // provider (NULL for Ollama sessions and for runs before this column).
+    database.run('ALTER TABLE agent_sessions ADD COLUMN cost_usd REAL DEFAULT NULL');
+    database.run('PRAGMA user_version = 43');
   }
 
   const finalResult = database.exec('PRAGMA user_version');

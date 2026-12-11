@@ -66,6 +66,31 @@ function spawnClaude(claudeBin: string, args: string[], options: ClaudeSpawnOpti
   });
 }
 
+/**
+ * Kill the CLI and everything it started. On Windows child.kill() ends only
+ * the direct child: with the .cmd shim that is cmd.exe, and the real CLI plus
+ * the tools it launched would keep running (and keep our pipes open).
+ */
+function killProcessTree(child: ReturnType<typeof spawn>): void {
+  if (process.platform !== 'win32' || child.pid === undefined) {
+    child.kill();
+    return;
+  }
+  const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+  try {
+    // Detached so it still finishes when the app is quitting (abortAllAgentSessions).
+    const killer = spawn(taskkill, ['/PID', String(child.pid), '/T', '/F'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    killer.on('error', () => { child.kill(); });
+    killer.unref();
+  } catch {
+    child.kill();
+  }
+}
+
 /** Write the system prompt to a temp file (for --system-prompt-file) and return its path. */
 function writeSystemPromptFile(systemPrompt: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-claude-prompt-'));
@@ -232,6 +257,9 @@ export function resolveEscalationRunInfo(
 
 export const DEFAULT_CLAUDE_AGENT_MODEL = 'claude-opus-5';
 
+/** Wall-clock ceiling for one session; generous, because real repo exploration takes a while. */
+export const CLAUDE_AGENT_TIMEOUT_MS = 30 * 60_000;
+
 // Tool set loaded at all — nothing outside this list is even available to
 // the model, regardless of what it asks for.
 const READ_ONLY_TOOLS = 'Read,Grep,Glob,Bash';
@@ -329,6 +357,8 @@ export interface RunClaudeAgentQueryOptions {
   signal?: AbortSignal;
   /** Override for tests — defaults to the real `claude` binary on PATH. */
   claudeBin?: string;
+  /** Override for tests — defaults to CLAUDE_AGENT_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
 /**
@@ -410,18 +440,36 @@ export async function runClaudeAgentQuery(
     let lastResult: ClaudeStreamLine | null = null;
     let settled = false;
 
-    const onAbort = () => { child.kill(); };
+    const onAbort = () => { killProcessTree(child); };
     options.signal?.addEventListener('abort', onAbort);
+
+    const cleanUp = () => {
+      clearTimeout(timeout);
+      options.signal?.removeEventListener('abort', onAbort);
+      if (systemPromptFile) removeSystemPromptFile(systemPromptFile);
+    };
 
     const settleReject = (err: Error) => {
       if (settled) return;
       settled = true;
-      options.signal?.removeEventListener('abort', onAbort);
-      if (systemPromptFile) removeSystemPromptFile(systemPromptFile);
+      cleanUp();
       reject(err);
     };
 
+    // Reject right away rather than waiting for 'close': a hung process may
+    // never emit it. A user cancel that is still waiting stays a cancel.
+    const timeoutMs = options.timeoutMs ?? CLAUDE_AGENT_TIMEOUT_MS;
+    const timeout = setTimeout(() => {
+      killProcessTree(child);
+      settleReject(
+        options.signal?.aborted
+          ? new DOMException('The operation was aborted.', 'AbortError')
+          : new Error(`The Claude session timed out after ${Math.round(timeoutMs / 60_000)} minutes and was stopped.`),
+      );
+    }, timeoutMs);
+
     child.stdout?.on('data', (chunk: Buffer) => {
+      if (settled) return;
       stdoutBuffer += chunk.toString('utf8');
       const lines = stdoutBuffer.split('\n');
       stdoutBuffer = lines.pop() ?? '';
@@ -447,8 +495,7 @@ export async function runClaudeAgentQuery(
     child.on('close', (code) => {
       if (settled) return;
       settled = true;
-      options.signal?.removeEventListener('abort', onAbort);
-      if (systemPromptFile) removeSystemPromptFile(systemPromptFile);
+      cleanUp();
 
       if (options.signal?.aborted) {
         reject(new DOMException('The operation was aborted.', 'AbortError'));
