@@ -163,10 +163,15 @@ export function prChangeKey(repoFullName: string, prNumber: number): string {
   return `${repoFullName.toLowerCase()}#${prNumber}`;
 }
 
+/** Key for an event that names only a commit, e.g. `status`. */
+function shaChangeKey(repoFullName: string, headSha: string): string {
+  return `${repoFullName}@${headSha}`.toLowerCase();
+}
+
 /** Record that a PR (or a head sha, when the webhook had no PR) changed. */
 export function markPrChanged(change: PrChangeEvent): void {
   if (change.prNumbers.length === 0) {
-    changed.set(`${change.repoFullName.toLowerCase()}@${change.headSha}`, change);
+    if (change.headSha) changed.set(shaChangeKey(change.repoFullName, change.headSha), change);
     return;
   }
   for (const n of change.prNumbers) changed.set(prChangeKey(change.repoFullName, n), change);
@@ -177,6 +182,23 @@ export function takeChangedPrs(): Map<string, PrChangeEvent> {
   const out = new Map(changed);
   changed.clear();
   return out;
+}
+
+/**
+ * The listed PRs that `changed` (from {@link takeChangedPrs}) is about, by
+ * number or by head sha, as {@link prChangeKey}s. A sha pushed after the
+ * listing was taken doesn't match; the push's own `pull_request` event does.
+ */
+export function listedPrsChanged(
+  changed: ReadonlyMap<string, PrChangeEvent>,
+  listed: Iterable<{ repoFullName: string; prNumber: number; headSha: string }>,
+): string[] {
+  const out = new Set<string>();
+  for (const pr of listed) {
+    const key = prChangeKey(pr.repoFullName, pr.prNumber);
+    if (changed.has(key) || changed.has(shaChangeKey(pr.repoFullName, pr.headSha))) out.add(key);
+  }
+  return [...out];
 }
 
 export function peekChangedPrCount(): number {
