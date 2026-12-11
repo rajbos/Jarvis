@@ -117,9 +117,9 @@ function SectionBlock({ section }: { section: SectionGroup }) {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
           <span style={{ fontSize: '0.78rem' }}>📓</span>
-          <span style={{ fontSize: '0.82rem', color: '#ccd', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <button type="button" class="card-title-btn" aria-expanded={!collapsed} style={{ fontSize: '0.82rem', color: '#ccd', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {section.sectionName}
-          </span>
+          </button>
           <span style={{ fontSize: '0.7rem', color: '#556', flexShrink: 0 }}>
             {section.pages.length}p
           </span>

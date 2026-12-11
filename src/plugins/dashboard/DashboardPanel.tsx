@@ -708,14 +708,17 @@ function SummaryCards({
 }) {
   const toggle = (f: CardFilter) => onSelect(active === f ? 'all' : f);
 
+  // The button in each card is the keyboard target: its click bubbles to the card's onClick.
   return (
     <div class="dashboard-summary-cards">
       <div
         class={`dash-card dash-card-primary dash-card-clickable ${summary.reposWithWarnings > 0 ? 'dash-card-warn' : ''} ${active === 'warnings' ? 'dash-card-selected' : ''}`}
         onClick={() => toggle('warnings')}
       >
-        <div class="dash-card-value">{summary.reposWithWarnings}</div>
-        <div class="dash-card-label">Need Attention</div>
+        <button type="button" class="card-title-btn" aria-pressed={active === 'warnings'}>
+          <span class="dash-card-value">{summary.reposWithWarnings}</span>
+          <span class="dash-card-label">Need Attention</span>
+        </button>
         {active === 'warnings' && <span class="dash-card-selected-icon">▾</span>}
       </div>
       <div class="dashboard-summary-metrics">
@@ -723,40 +726,50 @@ function SummaryCards({
           class={`dash-card dash-card-clickable ${summary.totalNotifications > 0 ? 'dash-card-info' : ''} ${active === 'notifications' ? 'dash-card-selected' : ''}`}
           onClick={() => toggle('notifications')}
         >
-          <div class="dash-card-value">{summary.totalNotifications}</div>
-          <div class="dash-card-label">Notifications</div>
+          <button type="button" class="card-title-btn" aria-pressed={active === 'notifications'}>
+            <span class="dash-card-value">{summary.totalNotifications}</span>
+            <span class="dash-card-label">Notifications</span>
+          </button>
           {active === 'notifications' && <span class="dash-card-selected-icon">▾</span>}
         </div>
         <div
           class={`dash-card dash-card-clickable ${(humanNotificationCount ?? 0) > 0 ? 'dash-card-people' : ''} ${active === 'human-notifications' ? 'dash-card-selected' : ''}`}
           onClick={() => toggle('human-notifications')}
         >
-          <div class="dash-card-value">{humanNotificationLoading && humanNotificationCount === null ? '...' : humanNotificationCount ?? 0}</div>
-          <div class="dash-card-label">People First</div>
+          <button type="button" class="card-title-btn" aria-pressed={active === 'human-notifications'}>
+            <span class="dash-card-value">{humanNotificationLoading && humanNotificationCount === null ? '...' : humanNotificationCount ?? 0}</span>
+            <span class="dash-card-label">People First</span>
+          </button>
           {active === 'human-notifications' && <span class="dash-card-selected-icon">▾</span>}
         </div>
         <div
           class={`dash-card dash-card-clickable ${summary.totalFailedRuns > 0 ? 'dash-card-danger' : ''} ${active === 'failed-runs' ? 'dash-card-selected' : ''}`}
           onClick={() => toggle('failed-runs')}
         >
-          <div class="dash-card-value">{summary.totalFailedRuns}</div>
-          <div class="dash-card-label">Failed Runs</div>
+          <button type="button" class="card-title-btn" aria-pressed={active === 'failed-runs'}>
+            <span class="dash-card-value">{summary.totalFailedRuns}</span>
+            <span class="dash-card-label">Failed Runs</span>
+          </button>
           {active === 'failed-runs' && <span class="dash-card-selected-icon">▾</span>}
         </div>
         <div
           class={`dash-card dash-card-clickable ${healthyCount > 0 ? 'dash-card-ok' : ''} ${active === 'healthy' ? 'dash-card-selected' : ''}`}
           onClick={() => toggle('healthy')}
         >
-          <div class="dash-card-value">{healthyCount}</div>
-          <div class="dash-card-label">All Good</div>
+          <button type="button" class="card-title-btn" aria-pressed={active === 'healthy'}>
+            <span class="dash-card-value">{healthyCount}</span>
+            <span class="dash-card-label">All Good</span>
+          </button>
           {active === 'healthy' && <span class="dash-card-selected-icon">▾</span>}
         </div>
         <div
           class={`dash-card dash-card-clickable ${active === 'all' ? 'dash-card-selected' : ''}`}
           onClick={() => onSelect('all')}
         >
-          <div class="dash-card-value">{summary.totalRepos}</div>
-          <div class="dash-card-label">Local Repos</div>
+          <button type="button" class="card-title-btn" aria-pressed={active === 'all'}>
+            <span class="dash-card-value">{summary.totalRepos}</span>
+            <span class="dash-card-label">Local Repos</span>
+          </button>
           {active === 'all' && <span class="dash-card-selected-icon">▾</span>}
         </div>
       </div>
@@ -791,8 +804,11 @@ function RepoHealthRow({
     <div id={`dash-repo-${status.localRepoId}`} class={`dash-repo-row ${warnings.length > 0 ? 'dash-repo-warn' : ''} ${expanded ? 'dash-repo-expanded' : ''}`}>
       <div class="dash-repo-summary" onClick={onToggle} title="Click to expand">
         <div class="dash-repo-main">
-          <span class="dash-repo-chevron">{expanded ? '▾' : '▸'}</span>
-          <span class="dash-repo-name">{status.repoName}</span>
+          <span class="dash-repo-chevron" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+          {/* Keyboard target: its click bubbles to the row's onClick, so it needs no handler of its own. */}
+          <button type="button" class="card-title-btn" aria-expanded={expanded}>
+            <span class="dash-repo-name">{status.repoName}</span>
+          </button>
           {status.currentBranch && (
             <span class="dash-repo-branch" title={status.upstreamRef ? `→ ${status.upstreamRef}` : 'no upstream'}>
               🌿 {status.currentBranch}

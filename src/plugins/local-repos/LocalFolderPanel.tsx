@@ -30,7 +30,7 @@ export function LocalFolderPanel({
               class={`org-item${activeFolder === folder.path ? ' active' : ''}`}
               onClick={() => onSelectFolder(folder.path)}
             >
-              <span class="org-label" title={folder.path}>{label}</span>
+              <button type="button" class="org-label card-title-btn" title={folder.path}>{label}</button>
               <span class="org-meta">
                 {formatNumber(folder.repoCount ?? 0)} repo{(folder.repoCount ?? 0) !== 1 ? 's' : ''}
               </span>

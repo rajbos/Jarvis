@@ -31,9 +31,9 @@ function PrRow({ row, host }: { row: DigestPrRow; host: string | null | undefine
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%' }}>
         <span class={`digest-light digest-light--${light}`} title={`${LIGHT_TITLE[light]}: ${row.checks.label}`} />
-        <span class="org-label" style={{ flex: 1, fontWeight: 500, whiteSpace: 'normal', lineHeight: 1.35 }}>
+        <button type="button" class="org-label card-title-btn" style={{ flex: 1, fontWeight: 500, whiteSpace: 'normal', lineHeight: 1.35 }}>
           #{row.prNumber} {row.title}
-        </span>
+        </button>
         <span class="repo-card-badge">{row.checks.label}</span>
       </div>
       <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap', paddingLeft: '1.1rem' }}>
@@ -55,7 +55,7 @@ function RepoGroup({ group, onOpenRepo }: { group: DigestRepoGroup; onOpenRepo: 
         style={{ borderRadius: '6px 6px 0 0', marginBottom: 0, cursor: 'pointer' }}
         onClick={() => onOpenRepo(group.repoFullName, group.host)}
       >
-        <span class="org-label">{group.repoFullName}</span>
+        <button type="button" class="org-label card-title-btn">{group.repoFullName}</button>
         <span class="notif-badge">{group.total}</span>
       </div>
       {reasonChips.length > 0 && (
@@ -79,7 +79,7 @@ function RepoGroup({ group, onOpenRepo }: { group: DigestRepoGroup; onOpenRepo: 
           onClick={() => { if (o.subjectUrl) window.jarvis.openUrl(apiUrlToWebUrl(o.subjectUrl)); }}
         >
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', width: '100%' }}>
-            <span class="org-label" style={{ flex: 1, fontWeight: 400, whiteSpace: 'normal', lineHeight: 1.35 }}>{o.title}</span>
+            <button type="button" class="org-label card-title-btn" style={{ flex: 1, fontWeight: 400, whiteSpace: 'normal', lineHeight: 1.35 }}>{o.title}</button>
           </div>
           <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap', paddingLeft: '1.1rem' }}>
             <span class="repo-card-badge">{notifDescription(o.subjectType, o.reason)}</span>
@@ -138,11 +138,14 @@ export function DigestPanel({ onClose, onOpenRepo }: DigestPanelProps) {
             <span class="notif-badge notif-badge-large" style={{ marginLeft: '0.4rem' }}>{digest.total}</span>
           )}
         </span>
-        <span
+        <button
+          type="button"
           class={`notif-refresh-btn${refreshing ? ' notif-refresh-btn-spinning' : ''}`}
           title={refreshing ? 'Refreshing…' : 'Recompute the digest now'}
+          aria-label={refreshing ? 'Refreshing…' : 'Recompute the digest now'}
+          aria-disabled={refreshing}
           onClick={refreshing ? undefined : () => void load(true)}
-        >{'\u21BB'}</span>
+        >{'\u21BB'}</button>
         <button class="repo-panel-close" title="Close" aria-label="Close" onClick={onClose}>&times;</button>
       </div>
 

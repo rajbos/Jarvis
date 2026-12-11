@@ -5,6 +5,8 @@ interface SecretsStepProps {
   scanning: boolean;
   secretCount: number;
   repoCount: number;
+  /** Whether the panel this tile toggles is open. */
+  open: boolean;
   onToggle: () => void;
 }
 
@@ -13,6 +15,7 @@ export function SecretsStep({
   scanning,
   secretCount,
   repoCount,
+  open,
   onToggle,
 }: SecretsStepProps) {
   let badgeStatus: 'pending' | 'in-progress' | 'completed' = 'pending';
@@ -39,7 +42,8 @@ export function SecretsStep({
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
         <h2 style={{ marginBottom: 0 }}>
-          Secrets <StatusBadge status={badgeStatus} label={badgeLabel} />
+          {/* Keyboard target: its click bubbles to the tile's onClick, so it needs no handler of its own. */}
+          <button type="button" class="card-title-btn" aria-expanded={open}>Secrets</button> <StatusBadge status={badgeStatus} label={badgeLabel} />
         </h2>
         <span style={{ color: '#99a', fontSize: '0.8rem' }}>{'›'}</span>
       </div>

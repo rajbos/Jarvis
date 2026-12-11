@@ -3,10 +3,12 @@ import type { Group } from '../types';
 
 interface GroupsStepProps {
   groups: Group[];
+  /** Whether the panel this tile toggles is open. */
+  open: boolean;
   onToggle: () => void;
 }
 
-export function GroupsStep({ groups, onToggle }: GroupsStepProps) {
+export function GroupsStep({ groups, open, onToggle }: GroupsStepProps) {
   const totalRepos = groups.reduce((s, g) => s + g.localRepoCount + g.githubRepoCount, 0);
 
   let badgeStatus: 'pending' | 'in-progress' | 'completed' = 'pending';
@@ -27,7 +29,8 @@ export function GroupsStep({ groups, onToggle }: GroupsStepProps) {
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
         <h2 style={{ marginBottom: 0 }}>
-          Groups <StatusBadge status={badgeStatus} label={badgeLabel} />
+          {/* Keyboard target: its click bubbles to the tile's onClick, so it needs no handler of its own. */}
+          <button type="button" class="card-title-btn" aria-expanded={open}>Groups</button> <StatusBadge status={badgeStatus} label={badgeLabel} />
         </h2>
         <span style={{ color: '#99a', fontSize: '0.8rem' }}>{'›'}</span>
       </div>

@@ -377,7 +377,7 @@ export function GroupsPanel({ onClose, onOpenOneNote, onOpenOneNoteCache }: Grou
                   ) : (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 600, fontSize: '0.85rem', color: '#dde', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</div>
+                        <button type="button" class="card-title-btn" style={{ display: 'block', maxWidth: '100%', fontWeight: 600, fontSize: '0.85rem', color: '#dde', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</button>
                         <div style={{ fontSize: '0.75rem', color: '#778' }}>
                           {g.localRepoCount + g.githubRepoCount} repo{g.localRepoCount + g.githubRepoCount !== 1 ? 's' : ''}
                         </div>
@@ -667,7 +667,7 @@ export function GroupsPanel({ onClose, onOpenOneNote, onOpenOneNoteCache }: Grou
                           onClick={() => void handleAddLocalRepo(r.id)}
                         >
                           <div style={{ minWidth: 0 }}>
-                            <span style={{ fontSize: '0.82rem', color: '#bbc' }}>{r.name}</span>
+                            <button type="button" class="card-title-btn" aria-label={`Add ${r.name} to group`} style={{ fontSize: '0.82rem', color: '#bbc' }}>{r.name}</button>
                             <span style={{ fontSize: '0.72rem', color: '#667', marginLeft: '0.4rem', fontFamily: 'monospace' }}>{r.localPath}</span>
                           </div>
                           <span style={{ color: '#6a9', fontSize: '0.9rem', flexShrink: 0, paddingLeft: '0.3rem' }}>＋</span>

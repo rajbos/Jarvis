@@ -181,7 +181,7 @@ export function SearchBar() {
                   }}
                 >
                   <div class="sri-main">
-                    <div class="sri-name">{repo.name}</div>
+                    <button type="button" class="sri-name card-title-btn">{repo.name}</button>
                     <div class="sri-org">{orgPart || 'personal'}</div>
                   </div>
                   <div class="sri-side">
@@ -205,7 +205,7 @@ export function SearchBar() {
                 }}
               >
                 <div class="sri-main">
-                  <div class="sri-name">{hit.relativePath}</div>
+                  <button type="button" class="sri-name card-title-btn">{hit.relativePath}</button>
                   <div class="sri-org">
                     {hit.repoName ?? hit.repoPath}
                     {hit.snippet ? ` \u2014 ${hit.snippet.slice(0, 80)}` : ''}

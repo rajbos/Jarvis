@@ -71,20 +71,25 @@ export function RepoPanelView({
         <span class="repo-panel-title">{title}</span>
         <span style={{ flex: 1 }} />
         {onRefreshAll && notifCounts && repoNotifTotal > 0 && (
-          <span
+          <button
+            type="button"
             class={`notif-refresh-btn${refreshingAll ? ' notif-refresh-btn-spinning' : ''}`}
             title={refreshingAll ? 'Refreshing\u2026' : 'Refresh notifications'}
+            aria-label={refreshingAll ? 'Refreshing\u2026' : 'Refresh notifications'}
+            aria-disabled={refreshingAll}
             onClick={refreshingAll ? undefined : onRefreshAll}
-          >{'\u21BB'}</span>
+          >{'\u21BB'}</button>
         )}
         {notifCounts && repoNotifTotal > 0 && (
-          <span
+          <button
+            type="button"
             class={`notif-badge notif-badge-large notif-badge-clickable${sortByNotifs ? ' notif-badge-active' : ''}`}
             title={sortByNotifs ? 'Sorting by notifications \u2014 click to reset' : `${repoNotifTotal} unread \u2014 click to sort`}
+            aria-label={sortByNotifs ? 'Sorting by notifications \u2014 click to reset' : `${repoNotifTotal} unread \u2014 click to sort`}
             onClick={onSortToggle}
           >
             {'\uD83D\uDD14'} {repoNotifTotal}
-          </span>
+          </button>
         )}
         <button class="repo-panel-close" title="Close" aria-label="Close" onClick={onClose}>&times;</button>
       </div>

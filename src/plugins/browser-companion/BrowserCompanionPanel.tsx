@@ -543,7 +543,7 @@ export function BrowserCompanionPanel({ onBack }: { onBack: () => void }) {
               <>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13, color: '#ddd' }}>{skill.name}</div>
+                    <button type="button" class="card-title-btn" aria-expanded={selectedSkillId === skill.id} style={{ display: 'block', fontWeight: 600, fontSize: 13, color: '#ddd' }}>{skill.name}</button>
                     {skill.description && (
                       <div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>{skill.description}</div>
                     )}

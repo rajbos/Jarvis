@@ -4,10 +4,12 @@ import type { ClaudeStatus, ClaudeRateLimit } from '../types';
 interface ClaudeStepProps {
   status: ClaudeStatus | null;
   rateLimit: ClaudeRateLimit | null;
+  /** Whether the panel this tile toggles is open. */
+  open: boolean;
   onToggle: () => void;
 }
 
-export function ClaudeStep({ status, rateLimit, onToggle }: ClaudeStepProps) {
+export function ClaudeStep({ status, rateLimit, open, onToggle }: ClaudeStepProps) {
   let badgeStatus: 'pending' | 'completed' | 'in-progress' = 'in-progress';
   let badgeLabel = 'Checking...';
   let detail = 'Looking for Claude Code credentials…';
@@ -39,7 +41,8 @@ export function ClaudeStep({ status, rateLimit, onToggle }: ClaudeStepProps) {
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
         <h2 style={{ marginBottom: 0 }}>
-          Claude AI <StatusBadge status={badgeStatus} label={badgeLabel} />
+          {/* Keyboard target: its click bubbles to the tile's onClick, so it needs no handler of its own. */}
+          {status !== null ? <button type="button" class="card-title-btn" aria-expanded={open}>Claude AI</button> : 'Claude AI'} <StatusBadge status={badgeStatus} label={badgeLabel} />
         </h2>
         {status !== null && (
           <span style={{ color: '#99a', fontSize: '0.8rem' }}>{'›'}</span>
