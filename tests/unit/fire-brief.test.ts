@@ -150,6 +150,13 @@ describe('addProseSummary', () => {
     expect(await addProseSummary(brief, async () => { throw new Error('connection refused'); })).toBe(brief);
     expect(await addProseSummary(brief, () => new Promise(() => undefined), 20)).toBe(brief);
   });
+  it('aborts the summarizer on timeout, and only then', async () => {
+    let signal: AbortSignal | undefined;
+    await addProseSummary(brief, (_p, s) => { signal = s; return new Promise(() => undefined); }, 20);
+    expect(signal?.aborted).toBe(true);
+    await addProseSummary(brief, async (_p, s) => { signal = s; return 'ok'; }, 20);
+    expect(signal?.aborted).toBe(false);
+  });
   it('adds trimmed prose on success and skips it for an all-clear brief', async () => {
     expect((await addProseSummary(brief, async () => '  Task t failed.  ')).summary).toBe('Task t failed.');
     const clear = buildFireBrief(inputs());

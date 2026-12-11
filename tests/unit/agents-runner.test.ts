@@ -756,6 +756,24 @@ describe('runAgentSession — cancellation', () => {
     expect(mockWin.webContents.send).toHaveBeenCalledWith('agent:session-cancelled', { sessionId });
   });
 
+  it('fails (not cancels) the session when Ollama stalls in phase 1', async () => {
+    const { OllamaTimeoutError } = await vi.importActual<typeof import('../../src/services/ollama')>('../../src/services/ollama');
+    mockStreamChat.mockRejectedValueOnce(new OllamaTimeoutError(60_000));
+
+    const sessionId = createAgentSession(db, agentId, 'repo', 'org/repo');
+    const mockWin = makeMockWindow();
+
+    await runAgentSession(
+      db, sessionId, agentDef(), 'repo', 'org/repo', 'm', () => mockWin as never,
+      undefined, undefined, { signal: new AbortController().signal },
+    );
+
+    expect(getAgentSession(db, sessionId)!.status).toBe('failed');
+    expect(mockWin.webContents.send).toHaveBeenCalledWith(
+      'agent:session-error', { sessionId, message: expect.stringContaining('stopped responding') },
+    );
+  });
+
   it('cancels during Ollama phase 2 instead of treating it as a phase-2 failure', async () => {
     const controller = new AbortController();
     mockStreamChat

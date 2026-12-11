@@ -192,6 +192,33 @@ describe('Chat plugin — IPC handlers', () => {
     });
   });
 
+  // ── chat:send — Ollama timeout vs. user cancel ─────────────────────────────
+
+  describe('chat:send — Ollama timeout vs. user cancel', () => {
+    it('shows an error when Ollama stops responding', async () => {
+      db.run(`INSERT OR REPLACE INTO config (key, value) VALUES ('selected_ollama_model', 'llama3')`);
+      const { OllamaTimeoutError } = await vi.importActual<typeof import('../../src/services/ollama')>('../../src/services/ollama');
+      vi.mocked(chatWithTools).mockRejectedValueOnce(new OllamaTimeoutError(60_000));
+
+      callHandler('chat:send', [{ role: 'user', content: 'Hello' }]);
+
+      await vi.waitFor(() => expect(mockSend).toHaveBeenCalledWith('chat:error', expect.stringContaining('stopped responding')));
+    });
+
+    it('stays silent on a user cancel', async () => {
+      db.run(`INSERT OR REPLACE INTO config (key, value) VALUES ('selected_ollama_model', 'llama3')`);
+      vi.mocked(chatWithTools).mockImplementationOnce((_m, _msgs, _tools, signal) => new Promise((_resolve, reject) => {
+        signal!.addEventListener('abort', () => reject(signal!.reason));
+      }));
+
+      callHandler('chat:send', [{ role: 'user', content: 'Hello' }]);
+      callHandler('chat:abort');
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(mockSend).not.toHaveBeenCalledWith('chat:error', expect.anything());
+    });
+  });
+
   // ── chat:send — search_files tool ──────────────────────────────────────────
 
   describe('chat:send — search_files tool', () => {

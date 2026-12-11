@@ -18,9 +18,9 @@ async function resolveSummarizer(db: SqlJsDatabase): Promise<SummarizeFn | null>
   if (!model) return null;
   const status = await checkOllama();
   if (!status.available) return null;
-  return async (prompt) => {
+  return async (prompt, signal) => {
     let text = '';
-    await streamChat(model, [{ role: 'user', content: prompt }], (t) => { text += t; });
+    await streamChat(model, [{ role: 'user', content: prompt }], (t) => { text += t; }, signal);
     return text;
   };
 }
