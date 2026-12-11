@@ -1015,35 +1015,23 @@ function CiHealthList({ title, rows, metric, empty, focus, onFocus }: {
 
 /** Drill-in panel rendered to the right of the dashboard (append, never replace). */
 function CiHealthPanel({ onClose, focus, onFocus }: { onClose: () => void; focus: CiFocus | null; onFocus: (focus: CiFocus | null) => void }) {
-  const [windowDays, setWindowDays] = useState<7 | 30>(7);
   const [report, setReport] = useState<CiHealthReport | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    window.jarvis.dashboardGetCiHealth(windowDays).then((r) => {
+    window.jarvis.dashboardGetCiHealth().then((r) => {
       if (!cancelled && !isIpcError(r)) setReport(r);
     }).catch(() => { /* leave the previous report in place */ });
     return () => { cancelled = true; };
-  }, [windowDays]);
+  }, []);
 
   return (
     <aside class="ci-health-panel">
       <div class="ci-health-header">
-        <h3>🩺 CI health</h3>
+        <h3>🩺 CI health: last 7 days</h3>
         <button class="dash-sort-btn" onClick={onClose} title="Close" aria-label="Close CI health">✕</button>
       </div>
-      <div class="dash-sort-controls">
-        {([7, 30] as const).map((d) => (
-          <button
-            key={d}
-            class={`dash-sort-btn${windowDays === d ? ' dash-sort-btn--active' : ''}`}
-            onClick={() => setWindowDays(d)}
-          >
-            {d} days
-          </button>
-        ))}
-      </div>
-      <p class="ci-health-note">Based on cached runs only (about the last 7 days are kept). Click a workflow to filter the repo list.</p>
+      <p class="ci-health-note">Based on cached workflow runs. Click a workflow to filter the repo list.</p>
       {!report ? (
         <div class="dash-loading">Loading…</div>
       ) : (

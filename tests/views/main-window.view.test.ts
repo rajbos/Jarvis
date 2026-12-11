@@ -86,7 +86,9 @@ describe('main window — tabs', () => {
     await expect.poll(() => page.locator('.ci-health-panel').innerText()).toContain('Launch tests');
     expect(await page.locator('.ci-health-panel').innerText()).toContain('Getting slower');
     await expect(page.locator('.dash-repo-list').isVisible()).resolves.toBe(true);
-    expect((await view.calls('dashboardGetCiHealth')).map((c) => c.args[0])).toContain(7);
+    // Only 7 days of runs are cached, so the panel states that and offers no other window.
+    expect(await page.locator('.ci-health-panel h3').innerText()).toContain('last 7 days');
+    expect(await page.locator('.ci-health-panel').innerText()).not.toContain('30 days');
     await expectCleanRender(view);
   });
 

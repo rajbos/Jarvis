@@ -52,11 +52,9 @@ describe('computeCiHealth', () => {
       run({ ageMs: 1 * D, conclusion: 'cancelled' }),
       run({ ageMs: 1 * D, conclusion: null, status: 'in_progress' }),
     ];
-    const r7 = computeCiHealth(runs, 7, NOW);
-    expect(r7.workflows).toHaveLength(1);
-    expect(r7.workflows[0]).toMatchObject({ totalRuns: 4, failedRuns: 1, failureRate: 0.25 });
-    const r30 = computeCiHealth(runs, 30, NOW);
-    expect(r30.workflows[0]).toMatchObject({ totalRuns: 5, failedRuns: 2 });
+    const r = computeCiHealth(runs, NOW);
+    expect(r.workflows).toHaveLength(1);
+    expect(r.workflows[0]).toMatchObject({ totalRuns: 4, failedRuns: 1, failureRate: 0.25 });
   });
 
   it('ranks the worst failing and flaky workflows first', () => {
@@ -66,7 +64,7 @@ describe('computeCiHealth', () => {
       run({ ageMs: 2 * D, workflowId: '2', workflowName: 'B', conclusion: 'failure', headSha: 'y' }),
       run({ ageMs: 3 * D, workflowId: '2', workflowName: 'B', conclusion: 'failure', headSha: 'z' }),
     ];
-    const r = computeCiHealth(runs, 7, NOW);
+    const r = computeCiHealth(runs, NOW);
     expect(r.topFailing.map((w) => w.workflowName)).toEqual(['B', 'A']);
     expect(r.topFlaky.map((w) => w.workflowName)).toEqual(['A']);
   });
@@ -78,7 +76,7 @@ describe('computeCiHealth', () => {
       run({ ageMs: 1 * D, durMs: 120_000 }),
       run({ ageMs: 2 * D, durMs: 120_000 }),
     ];
-    const r = computeCiHealth(runs, 7, NOW);
+    const r = computeCiHealth(runs, NOW);
     const w = r.workflows[0];
     expect(w.previousMedianDurationMs).toBe(60_000);
     expect(w.medianDurationMs).toBe(120_000);
@@ -92,7 +90,7 @@ describe('computeCiHealth', () => {
       run({ ageMs: 6 * D }),
       run({ ageMs: 1 * D, repoFullName: 'acme/anvil' }),
     ];
-    const r = computeCiHealth(runs, 7, NOW);
+    const r = computeCiHealth(runs, NOW);
     expect(r.workflows).toHaveLength(2);
     expect(r.workflows.every((w) => w.durationDrift === null)).toBe(true);
     expect(r.topSlowing).toEqual([]);
@@ -101,7 +99,6 @@ describe('computeCiHealth', () => {
   it('parses SQLite-style timestamps as UTC', () => {
     const r = computeCiHealth(
       [{ ...run({ ageMs: 0 }), runStartedAt: '2026-03-30 12:00:00', updatedAt: '2026-03-30 12:01:00' }],
-      7,
       NOW,
     );
     expect(r.workflows).toHaveLength(1);

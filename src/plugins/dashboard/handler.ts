@@ -14,7 +14,7 @@ import { listLocalRepos } from '../../services/local-discovery';
 import { normalizeGitHubUrl } from '../../services/local-discovery';
 import { safeHandle } from '../ipc-utils';
 import { logger } from '../../services/logger';
-import { computeCiHealth, type CiHealthReport, type CiRunInput } from '../../services/ci-health';
+import { CI_HEALTH_WINDOW_DAYS, computeCiHealth, type CiHealthReport, type CiRunInput } from '../../services/ci-health';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -218,8 +218,7 @@ export function registerHandlers(
    * Failure rate / flaky / duration-drift trends across all cached workflow
    * runs. Reads only the local cache - no GitHub API calls.
    */
-  safeHandle('dashboard:get-ci-health', async (_event, windowDays: number): Promise<CiHealthReport> => {
-    const days = windowDays === 30 ? 30 : 7;
+  safeHandle('dashboard:get-ci-health', async (): Promise<CiHealthReport> => {
     const stmt = db.prepare(
       `SELECT repo_full_name, workflow_id, workflow_name, head_sha, conclusion, status,
               run_started_at, updated_at
@@ -228,7 +227,7 @@ export function registerHandlers(
     );
     const runs: CiRunInput[] = [];
     try {
-      stmt.bind([`-${days} days`]);
+      stmt.bind([`-${CI_HEALTH_WINDOW_DAYS} days`]);
       while (stmt.step()) {
         const r = stmt.getAsObject() as Record<string, string | null>;
         runs.push({
@@ -245,7 +244,7 @@ export function registerHandlers(
     } finally {
       stmt.free();
     }
-    return computeCiHealth(runs, days);
+    return computeCiHealth(runs);
   });
 
   /**

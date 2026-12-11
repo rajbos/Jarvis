@@ -1914,7 +1914,7 @@ export interface JarvisApi {
   acknowledgeFireBrief(): Promise<FireBrief | IpcErrorResponse>;
   onFireBrief(cb: (payload: { brief: FireBrief; show: boolean }) => void): () => void;
 
-  dashboardGetCiHealth(windowDays: number): Promise<import('../services/ci-health').CiHealthReport>;
+  dashboardGetCiHealth(): Promise<import('../services/ci-health').CiHealthReport>;
 
   dashboardPushBranchUpstream(repoPath: string, branch: string): Promise<{ ok: boolean; error?: string; output?: string }>;
 
