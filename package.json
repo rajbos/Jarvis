@@ -74,7 +74,9 @@
     "esbuild": true
   },
   "overrides": {
+    "node-gyp": "^13.2.0",
     "minimatch@^9.0.3": "^11.0.10",
-    "minimatch@^10.2.5": "^11.0.10"
+    "minimatch@^10.2.5": "^11.0.10",
+    "tar": "^8.0.2"
   }
 }
