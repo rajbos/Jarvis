@@ -2033,9 +2033,46 @@ body.onboarding {
   transform: none;
 }
 
-.card-title-btn:focus-visible {
+.card-title-btn:focus-visible,
+button.notif-badge:focus-visible,
+button.notif-refresh-btn:focus-visible,
+button.fav-star:focus-visible,
+.toggle input:focus-visible + .slider {
   outline: 2px solid #4fc3f7;
   outline-offset: 2px;
+}
+
+/* Small icon / count controls: real buttons that keep the look of their class. */
+button.notif-badge,
+button.notif-refresh-btn,
+button.fav-star {
+  font-family: inherit;
+}
+
+button.notif-refresh-btn,
+button.notif-refresh-btn:hover,
+button.fav-star,
+button.fav-star:hover {
+  background: none;
+  font-weight: inherit;
+}
+
+button.notif-refresh-btn {
+  line-height: inherit;
+}
+
+button.fav-star {
+  padding: 0;
+}
+
+/* Value and label inside a dashboard card's button. */
+.dash-card .card-title-btn > span,
+.search-result-item .sri-name {
+  display: block;
+}
+
+.search-result-item .sri-name {
+  max-width: 100%;
 }
 
 .repo-card-desc {

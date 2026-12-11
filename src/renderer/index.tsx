@@ -1221,6 +1221,7 @@ function App() {
             folders={localFolders}
             scanProgress={localScanProgress}
             scanFinished={localScanFinished}
+            open={showLocalPanel || showLocalConfig}
             onToggle={handleLocalStepClick}
           />
         </div>
@@ -1312,6 +1313,7 @@ function App() {
             scanning={secretsScanning}
             secretCount={secretsList.length}
             repoCount={new Set(secretsList.map((s) => s.full_name)).size}
+            open={showSecretsPanel}
             onToggle={handleSecretsToggle}
           />
         </div>
@@ -1333,7 +1335,7 @@ function App() {
 
       <div class="groups-layout">
         <div class="groups-step-wrapper">
-          <GroupsStep groups={groups} onToggle={handleGroupsToggle} />
+          <GroupsStep groups={groups} open={showGroupsPanel} onToggle={handleGroupsToggle} />
         </div>
 
         {showGroupsPanel && (
@@ -1362,7 +1364,7 @@ function App() {
 
       <div class="ollama-layout">
         <div class="ollama-step-wrapper">
-          <OllamaStep ollama={ollamaStatus} selectedModel={selectedOllamaModel} onToggle={handleOllamaToggle} onOpenChat={handleOpenChat} />
+          <OllamaStep ollama={ollamaStatus} selectedModel={selectedOllamaModel} open={showOllamaPanel} onToggle={handleOllamaToggle} onOpenChat={handleOpenChat} />
         </div>
         {showOllamaPanel && ollamaStatus?.available && (
           <OllamaPanel
@@ -1376,7 +1378,7 @@ function App() {
 
       <div class="ollama-layout">
         <div class="ollama-step-wrapper">
-          <ClaudeStep status={claudeStatus} rateLimit={claudeRateLimit} onToggle={handleClaudeToggle} />
+          <ClaudeStep status={claudeStatus} rateLimit={claudeRateLimit} open={showClaudePanel} onToggle={handleClaudeToggle} />
         </div>
         {showClaudePanel && claudeStatus && (
           <ClaudePanel

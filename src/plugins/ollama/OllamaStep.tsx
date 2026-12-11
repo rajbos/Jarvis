@@ -4,11 +4,13 @@ import type { OllamaStatus } from '../types';
 interface OllamaStepProps {
   ollama: OllamaStatus | null;
   selectedModel: string | null;
+  /** Whether the panel this tile toggles is open. */
+  open: boolean;
   onToggle: () => void;
   onOpenChat?: () => void;
 }
 
-export function OllamaStep({ ollama, selectedModel, onToggle, onOpenChat }: OllamaStepProps) {
+export function OllamaStep({ ollama, selectedModel, open, onToggle, onOpenChat }: OllamaStepProps) {
   let badgeStatus: 'pending' | 'completed' | 'in-progress' = 'in-progress';
   let badgeLabel = 'Checking...';
   let detail = 'Checking for a local Ollama instance\u2026';
@@ -35,7 +37,8 @@ export function OllamaStep({ ollama, selectedModel, onToggle, onOpenChat }: Olla
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
         <h2 style={{ marginBottom: 0 }}>
-          Ollama AI <StatusBadge status={badgeStatus} label={badgeLabel} />
+          {/* Keyboard target: its click bubbles to the tile's onClick, so it needs no handler of its own. */}
+          {ollama?.available ? <button type="button" class="card-title-btn" aria-expanded={open}>Ollama AI</button> : 'Ollama AI'} <StatusBadge status={badgeStatus} label={badgeLabel} />
         </h2>
         {ollama?.available && (
           <span style={{ color: '#99a', fontSize: '0.8rem' }}>{'›'}</span>

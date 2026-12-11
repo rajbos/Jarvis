@@ -158,7 +158,7 @@ function NotifRow({ n, onContextMenu, workflowFilterUrl }: { n: StoredNotificati
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', width: '100%' }}>
         <span style={{ flexShrink: 0 }}>{TYPE_ICON[n.subject_type] ?? '\u2022'}</span>
-        <span class="org-label" style={{ flex: 1, fontWeight: 500, whiteSpace: 'normal', lineHeight: 1.35 }}>{n.subject_title}</span>
+        <button type="button" class="org-label card-title-btn" style={{ flex: 1, fontWeight: 500, whiteSpace: 'normal', lineHeight: 1.35 }}>{n.subject_title}</button>
         <span class={isDirect(n.reason) ? 'notif-involvement-direct' : 'notif-involvement-following'}>
           {isDirect(n.reason) ? 'involved' : 'following'}
         </span>
@@ -315,11 +315,14 @@ export function NotifRepoPanel({ repoFullName, notifications, onClose, onRefresh
           </button>
         )}
         {onRefresh && (
-          <span
+          <button
+            type="button"
             class={`notif-refresh-btn${refreshing ? ' notif-refresh-btn-spinning' : ''}`}
             title={refreshing ? 'Refreshing\u2026' : 'Refresh notifications for this repo'}
+            aria-label={refreshing ? 'Refreshing\u2026' : 'Refresh notifications for this repo'}
+            aria-disabled={refreshing}
             onClick={refreshing ? undefined : onRefresh}
-          >{'\u21BB'}</span>
+          >{'\u21BB'}</button>
         )}
         <span class="notif-badge notif-badge-large">{'\uD83D\uDD14'} {notifications.length}</span>
         <button class="repo-panel-close" title="Close" aria-label="Close" onClick={onClose}>&times;</button>

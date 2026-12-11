@@ -67,13 +67,15 @@ export function LocalSubfolderPanel({
         <span class="local-panel-count">{formatNumber(totalRepos)} repo{totalRepos !== 1 ? 's' : ''}</span>
         <span style={{ flex: 1 }} />
         {notifCounts && totalNotifs > 0 && (
-          <span
+          <button
+            type="button"
             class={`notif-badge notif-badge-large notif-badge-clickable${sortByNotifs ? ' notif-badge-active' : ''}`}
             title={sortByNotifs ? 'Sorting by notifications — click to reset' : `${totalNotifs} unread — click to sort`}
+            aria-label={sortByNotifs ? 'Sorting by notifications — click to reset' : `${totalNotifs} unread — click to sort`}
             onClick={() => { const next = !sortByNotifs; setSortByNotifs(next); onSortChange(next); }}
           >
             {'\uD83D\uDD14'} {totalNotifs}
-          </span>
+          </button>
         )}
         <IconButton icon={<>&#9881;</>} label="Configure folders" onClick={onConfigure} />
       </div>
@@ -89,7 +91,7 @@ export function LocalSubfolderPanel({
                 class="org-item"
                 onClick={() => { onClearNotif(); onSelectChild(child.path); }}
               >
-                <span class="org-label" title={child.path}>{child.name}</span>
+                <button type="button" class="org-label card-title-btn" title={child.path}>{child.name}</button>
                 <span class="org-meta-combined">
                   {nc > 0 && (
                     <span class="notif-badge" title={`${nc} unread`}>{nc}</span>

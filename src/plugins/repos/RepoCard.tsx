@@ -35,22 +35,26 @@ export function RepoCard({ repo, showOwner, notifCount, favorited, onClick, onNo
         </button>
         <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
           {onToggleFavorite != null && (
-            <span
+            <button
+              type="button"
               class={`fav-star${favorited ? ' fav-star-active' : ''}`}
               title={favorited ? 'Remove from secrets scan favorites' : 'Add to secrets scan favorites'}
+              aria-label={favorited ? 'Remove from secrets scan favorites' : 'Add to secrets scan favorites'}
               onClick={onToggleFavorite}
             >
               {favorited ? '\u2605' : '\u2606'}
-            </span>
+            </button>
           )}
           {notifCount != null && notifCount > 0 && (
-            <span
+            <button
+              type="button"
               class="notif-badge"
               title={`${notifCount} unread notification${notifCount !== 1 ? 's' : ''} \u2014 click to view`}
+              aria-label={`${notifCount} unread notification${notifCount !== 1 ? 's' : ''} \u2014 click to view`}
               onClick={onNotifClick}
             >
               {notifCount}
-            </span>
+            </button>
           )}
         </span>
       </div>

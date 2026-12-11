@@ -56,13 +56,15 @@ export function LocalRepoPanelView({ title, repos, notifCounts, initialSortKey =
         </span>
         <span style={{ flex: 1 }} />
         {notifCounts && totalNotifs > 0 && (
-          <span
+          <button
+            type="button"
             class={`notif-badge notif-badge-large notif-badge-clickable${sortKey === 'notifs' ? ' notif-badge-active' : ''}`}
             title={sortKey === 'notifs' ? 'Sorting by notifications — click to reset' : `${totalNotifs} unread — click to sort`}
+            aria-label={sortKey === 'notifs' ? 'Sorting by notifications — click to reset' : `${totalNotifs} unread — click to sort`}
             onClick={() => { const k: LocalSortKey = sortKey === 'notifs' ? 'name' : 'notifs'; setSortKey(k); onSortChange(k); }}
           >
             {'\uD83D\uDD14'} {totalNotifs}
-          </span>
+          </button>
         )}
         <IconButton icon={<>&times;</>} label="Close" onClick={onClose} />
       </div>

@@ -45,6 +45,16 @@ interface Shot {
 const SHOTS: Shot[] = [
   { name: 'repo-dashboard', view: 'index', waitFor: ['rocket-sled', 'anvil-api', 'hammock'] },
   {
+    // A repo row expanded by keyboard, with the focus ring on its name.
+    name: 'repo-dashboard-expanded', view: 'index', waitFor: ['Open in terminal', 'Open on GitHub'],
+    prepare: async (page) => {
+      const row = page.locator('.dash-repo-summary').first().getByRole('button');
+      await page.keyboard.press('Tab');
+      await row.focus();
+      await page.keyboard.press('Enter');
+    },
+  },
+  {
     name: 'repo-dashboard-ci-health', view: 'index', waitFor: ['rocket-sled', 'Top failing', 'Launch tests'],
     prepare: (page) => page.getByRole('button', { name: /CI health/ }).click(),
   },
@@ -72,9 +82,9 @@ const SHOTS: Shot[] = [
     prepare: async (page) => {
       await page.locator('.discovery-toggle').click();
       await page.locator('.org-item', { hasText: ORG_ACME }).click();
+      // Past the first card's title, star and unread badge.
       await page.locator('.repo-panel-close').focus();
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
+      for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
     },
   },
   {
@@ -87,6 +97,14 @@ const SHOTS: Shot[] = [
       await page.locator('#local-repos-step').click();
       await page.getByText('acme-labs', { exact: true }).first().click();
       await page.getByText('Clean up branches…').first().click();
+    },
+  },
+  {
+    name: 'setup-groups', view: 'index', tab: /Setup/, waitFor: ['Acme Retainer', 'Add local repo to group'],
+    prepare: async (page) => {
+      await page.locator('#groups-step').getByRole('button').click();
+      await page.locator('.groups-layout li').getByRole('button', { name: 'Acme Retainer' }).click();
+      await page.locator('.groups-layout li').first().scrollIntoViewIfNeeded();
     },
   },
   {

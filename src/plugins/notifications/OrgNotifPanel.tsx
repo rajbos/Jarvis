@@ -140,11 +140,14 @@ export function OrgNotifPanel({ title, notifications, loading, onClose, onRefres
           </button>
         )}
         {onRefresh && (
-          <span
+          <button
+            type="button"
             class={`notif-refresh-btn${refreshing ? ' notif-refresh-btn-spinning' : ''}`}
             title={refreshing ? 'Refreshing\u2026' : 'Refresh notifications'}
+            aria-label={refreshing ? 'Refreshing\u2026' : 'Refresh notifications'}
+            aria-disabled={refreshing}
             onClick={refreshing ? undefined : onRefresh}
-          >{'\u21BB'}</span>
+          >{'\u21BB'}</button>
         )}
         <button class="repo-panel-close" title="Close" aria-label="Close" onClick={onClose}>&times;</button>
       </div>
@@ -184,7 +187,7 @@ export function OrgNotifPanel({ title, notifications, loading, onClose, onRefres
             style={{ borderRadius: '6px 6px 0 0', marginBottom: 0, cursor: 'pointer' }}
             onClick={() => window.jarvis.openUrl(repoWebUrl(repoFullName, items[0]?.host))}
           >
-            <span class="org-label">{repoFullName.split('/')[1]}</span>
+            <button type="button" class="org-label card-title-btn">{repoFullName.split('/')[1]}</button>
             <span class="notif-badge">{items.length}</span>
           </div>
           {items.map((n) => (
@@ -197,7 +200,7 @@ export function OrgNotifPanel({ title, notifications, loading, onClose, onRefres
             >
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', width: '100%' }}>
                 <span style={{ flexShrink: 0 }}>{TYPE_ICON[n.subject_type] ?? '\u2022'}</span>
-                <span class="org-label" style={{ flex: 1, fontWeight: 500, whiteSpace: 'normal', lineHeight: 1.35 }}>{n.subject_title}</span>
+                <button type="button" class="org-label card-title-btn" style={{ flex: 1, fontWeight: 500, whiteSpace: 'normal', lineHeight: 1.35 }}>{n.subject_title}</button>
                 <span class={isDirect(n.reason) ? 'notif-involvement-direct' : 'notif-involvement-following'}>
                   {isDirect(n.reason) ? 'involved' : 'following'}
                 </span>

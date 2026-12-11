@@ -62,19 +62,24 @@ export function OrgPanel({
             {new Date(fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
         )}
-        <span
+        <button
+          type="button"
           class={`notif-refresh-btn${notifFetching ? ' notif-refresh-btn-spinning' : ''}`}
           title={notifFetching ? 'Refreshing\u2026' : 'Refresh notifications'}
+          aria-label={notifFetching ? 'Refreshing\u2026' : 'Refresh notifications'}
+          aria-disabled={notifFetching}
           onClick={notifFetching ? undefined : onRefresh}
-        >{'\u21BB'}</span>
+        >{'\u21BB'}</button>
         {totalNotifs > 0 && (
-          <span
+          <button
+            type="button"
             class={`notif-badge notif-badge-large notif-badge-clickable${sortByNotifs ? ' notif-badge-active' : ''}`}
             title={sortByNotifs ? 'Sorting by notifications \u2014 click to reset' : `${totalNotifs} unread \u2014 click to sort`}
+            aria-label={sortByNotifs ? 'Sorting by notifications \u2014 click to reset' : `${totalNotifs} unread \u2014 click to sort`}
             onClick={onSortToggle}
           >
             {'\uD83D\uDD14'} {totalNotifs}
-          </span>
+          </button>
         )}
         {totalNotifs === 0 && notifCounts !== null && !notifFetching && (
           <span style={{ fontSize: '0.72rem', color: '#556' }}>{'\u2714\uFE0F'}</span>
@@ -95,26 +100,31 @@ export function OrgPanel({
               class={`org-item${activeOrg === org.login ? ' active' : ''}`}
               onClick={() => onSelectOrg(org.login, org.login)}
             >
-              <span class="org-label">{org.login}</span>
+              {/* Keyboard target: its click bubbles to the row's onClick, so it needs no handler of its own. */}
+              <button type="button" class="org-label card-title-btn">{org.login}</button>
               <span class="org-meta-combined">
                 {nc > 0 && (
-                  <span
+                  <button
+                    type="button"
                     class="notif-badge notif-badge-clickable"
                     title={`${nc} unread \u2014 click to view`}
+                    aria-label={`${nc} unread \u2014 click to view`}
                     onClick={(e: MouseEvent) => { e.stopPropagation(); onNotifDive(org.login, org.login, 'owner'); }}
                   >
                     {nc}
-                  </span>
+                  </button>
                 )}
                 <span class="org-repos-count">{formatNumber(org.repoCount)} repo{org.repoCount !== 1 ? 's' : ''}</span>
               </span>
-              <span
+              <button
+                type="button"
                 class={`fav-star${scanOn ? ' fav-star-active' : ''}`}
                 title={scanTitle}
+                aria-label={scanTitle}
                 onClick={(e: MouseEvent) => { e.stopPropagation(); onToggleOrgSecretScan(org.login, !scanOn); }}
               >
                 {scanOn ? '\u2605' : '\u2606'}
-              </span>
+              </button>
               {org.largeOrg && !org.largeOrgApproved && (
                 <button
                   style={{ fontSize: '0.68rem', padding: '0 0.4rem', cursor: 'pointer' }}
@@ -147,19 +157,21 @@ export function OrgPanel({
             class={`org-item${activeOrg === '__direct__' ? ' active' : ''}`}
             onClick={() => onSelectOrg(null, 'Personal & collaborator')}
           >
-            <span class="org-label" style={{ fontStyle: 'italic' }}>{'\uD83D\uDC64 Personal'}</span>
+            <button type="button" class="org-label card-title-btn" style={{ fontStyle: 'italic' }}>{'\uD83D\uDC64 Personal'}</button>
             <span class="org-meta-combined">
               {personalCount > 0 && (
-                <span
+                <button
+                  type="button"
                   class="notif-badge notif-badge-clickable"
                   title={`${personalCount} unread \u2014 click to view`}
+                  aria-label={`${personalCount} unread \u2014 click to view`}
                   onClick={(e: MouseEvent) => {
                     e.stopPropagation();
                     if (currentUserLogin) onNotifDive(currentUserLogin, 'Personal', 'owner');
                   }}
                 >
                   {personalCount}
-                </span>
+                </button>
               )}
               <span class="org-repos-count">{formatNumber(directRepoCount)} repo{directRepoCount !== 1 ? 's' : ''}</span>
             </span>
@@ -171,16 +183,18 @@ export function OrgPanel({
             class={`org-item${activeOrg === '__starred__' ? ' active' : ''}`}
             onClick={() => onSelectOrg('__starred__', '\u2B50 Starred')}
           >
-            <span class="org-label" style={{ fontStyle: 'italic' }}>{'\u2B50 Starred'}</span>
+            <button type="button" class="org-label card-title-btn" style={{ fontStyle: 'italic' }}>{'\u2B50 Starred'}</button>
             <span class="org-meta-combined">
               {starredCount > 0 && (
-                <span
+                <button
+                  type="button"
                   class="notif-badge notif-badge-clickable"
                   title={`${starredCount} unread \u2014 click to view`}
+                  aria-label={`${starredCount} unread \u2014 click to view`}
                   onClick={(e: MouseEvent) => { e.stopPropagation(); onNotifDive('', '\u2B50 Starred', 'starred'); }}
                 >
                   {starredCount}
-                </span>
+                </button>
               )}
               <span class="org-repos-count">{formatNumber(starredRepoCount)} repo{starredRepoCount !== 1 ? 's' : ''}</span>
             </span>
