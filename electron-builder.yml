@@ -15,7 +15,8 @@ files:
 # The MCP server is spawned by other MCP clients as a plain Node script, so it
 # (and the modules it needs) must live outside app.asar. That includes the MCP
 # SDK's own runtime dependencies; tests/unit/mcp-asar-unpack.test.ts fails when
-# one is missing here.
+# one is missing here. The exception is the keystore unlock helper
+# (dist/main/unlock-helper.js), which runs inside the app executable.
 # The session-usage worker (dist/services/local-session-usage-worker.js, a
 # worker_threads entry) loads @rajbos/ai-engineering-fluency/session, which reads
 # its sql-wasm.wasm from disk; it is unpacked too so the worker never depends on
@@ -26,6 +27,10 @@ asarUnpack:
   - dist/services/semantic-search.js
   - dist/services/ollama.js
   - dist/services/logger.js
+  - dist/services/key-unlock.js
+  - dist/storage/active-session-snapshot.js
+  - dist/storage/db-file.js
+  - dist/storage/encryption.js
   - dist/services/local-session-usage-worker.js
   - node_modules/@rajbos/ai-engineering-fluency/**
   - node_modules/@modelcontextprotocol/**

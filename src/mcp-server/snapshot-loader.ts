@@ -9,8 +9,9 @@
 
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import fs from 'fs';
-import { readDbFileBytes } from '../storage/db-file.js';
-import { resetEncryptionKeyCache } from '../storage/encryption.js';
+import { DbKeyError, decryptDbFileBytes, isEncryptedDbFile } from '../storage/db-file.js';
+import { decryptBytes } from '../storage/encryption.js';
+import { readPlainKeys, unlockKeystoreKeys } from './db-key.js';
 
 type SqlJs = Awaited<ReturnType<typeof initSqlJs>>;
 
@@ -19,6 +20,51 @@ let SQL: SqlJs | null = null;
 async function getSql(): Promise<SqlJs> {
   if (!SQL) SQL = await initSqlJs();
   return SQL;
+}
+
+/** The key that last decrypted a file; both databases share it. */
+let knownKey: Buffer | null = null;
+/** A running keystore unlock, shared so two tools at once start one helper. */
+let unlocking: Promise<Buffer[]> | null = null;
+
+function decryptWith(fileBytes: Buffer, keys: Buffer[]): Buffer {
+  return decryptDbFileBytes(fileBytes, (payload) => {
+    let failure: unknown = new Error('no key found');
+    for (const key of keys) {
+      try {
+        const plain = decryptBytes(payload, key);
+        knownKey = key;
+        return plain;
+      } catch (err) {
+        failure = err;
+      }
+    }
+    throw failure;
+  });
+}
+
+/**
+ * Read a database file, decrypting it in memory when it is encrypted; legacy
+ * plaintext files load as-is. Never writes to the file or to any key file. The
+ * keystore helper process only runs when no key readable here fits.
+ */
+async function readBytes(filePath: string): Promise<Buffer> {
+  const bytes = fs.readFileSync(filePath);
+  if (!isEncryptedDbFile(bytes)) return bytes;
+  try {
+    return decryptWith(bytes, [...(knownKey ? [knownKey] : []), ...readPlainKeys()]);
+  } catch (err) {
+    if (!(err instanceof DbKeyError)) throw err;
+    knownKey = null;
+    let keys: Buffer[];
+    try {
+      unlocking ??= unlockKeystoreKeys().finally(() => { unlocking = null; });
+      keys = await unlocking;
+    } catch (unlockErr) {
+      throw new Error(`${err.message} (${(unlockErr as Error).message})`, { cause: unlockErr });
+    }
+    return decryptWith(bytes, keys);
+  }
 }
 
 export interface SnapshotLoader {
@@ -41,7 +87,15 @@ export function createSnapshotLoader(filePath: string, label: string, corruptAdv
     cached = null;
   }
 
-  async function load(): Promise<SqlJsDatabase> {
+  // Concurrent tool calls share one load: a second one would close the
+  // snapshot the first just handed out.
+  let loading: Promise<SqlJsDatabase> | null = null;
+  function load(): Promise<SqlJsDatabase> {
+    loading ??= loadOnce().finally(() => { loading = null; });
+    return loading;
+  }
+
+  async function loadOnce(): Promise<SqlJsDatabase> {
     const sql = await getSql();
     const { mtimeMs, size } = fs.statSync(filePath);
     if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
@@ -51,15 +105,11 @@ export function createSnapshotLoader(filePath: string, label: string, corruptAdv
 
     let bytes: Buffer;
     try {
-      // Decrypts in memory when the file is encrypted (magic header); legacy
-      // plaintext files load as-is. Read-only: nothing is written back.
-      bytes = readDbFileBytes(filePath);
+      bytes = await readBytes(filePath);
     } catch (err) {
       // Not remembered: the encryption key (or access to a locked file) can come
-      // back without the file changing. Drop the cached key too, or the retry
-      // would reuse the wrong one.
+      // back without the file changing.
       reset();
-      resetEncryptionKeyCache();
       throw new Error(
         `The ${label} at ${filePath} could not be read or decrypted: ${(err as Error).message}`,
         { cause: err },

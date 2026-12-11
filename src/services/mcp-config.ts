@@ -26,11 +26,13 @@ export interface McpClientSnippets {
 export const MCP_SERVER_NAME = 'jarvis';
 
 /** Environment variables the server reads. Index path is derived from JARVIS_DB unless overridden. */
-export function buildServerEnv(opts: { dbPath: string; indexPath: string; packaged: boolean }): Record<string, string> {
+export function buildServerEnv(opts: { dbPath: string; indexPath: string; packaged: boolean; configDir?: string }): Record<string, string> {
   const env: Record<string, string> = {
     JARVIS_DB: opts.dbPath,
     JARVIS_INDEX_DB: opts.indexPath,
   };
+  // Only set when Jarvis itself runs with a custom config folder: the key files live there.
+  if (opts.configDir) env.JARVIS_CONFIG_DIR = opts.configDir;
   // When the installed app's own Electron binary is the runtime, this flag turns it into plain Node.
   if (opts.packaged) env.ELECTRON_RUN_AS_NODE = '1';
   return env;

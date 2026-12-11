@@ -75,13 +75,25 @@ describe('packaged MCP server dependencies', () => {
     expect(packages.filter((pkg) => !patterns.includes(`node_modules/${pkg}/**`) && !patterns.includes(`node_modules/${pkg.split('/')[0]}/**`))).toEqual([]);
   }, 20_000);
 
-  // dist/services/* files the server shares with the app are unpacked one by one, so a new
-  // relative import in one of them silently breaks the packaged server (MODULE_NOT_FOUND).
-  it('unpacks the relative modules imported by the shared service files', () => {
+  // dist files the server shares with the app are unpacked one by one, so a new relative
+  // import anywhere in the chain silently breaks the packaged server (MODULE_NOT_FOUND).
+  it('unpacks every app module the server imports, directly or not', () => {
     const patterns = asarUnpackPatterns();
-    const src = fs.readFileSync(path.join(ROOT, 'src', 'services', 'local-file-index.ts'), 'utf8');
-    const relative = [...src.matchAll(/from '\.\/([\w-]+)(?:\.js)?'/g)].map((m) => `dist/services/${m[1]}.js`);
-    expect(relative).toContain('dist/services/logger.js');
-    expect(relative.filter((f) => !patterns.includes(f))).toEqual([]);
+    const seen = new Set<string>();
+    const visit = (file: string): void => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      // Type-only imports and exports leave no trace in the compiled JavaScript.
+      const src = fs.readFileSync(file, 'utf8').replace(/^(?:import|export) type [^;]*;/gm, '');
+      for (const m of src.matchAll(/(?:from|import) '(\.[^']+)'/g)) {
+        visit(path.resolve(path.dirname(file), `${m[1].replace(/\.js$/, '')}.ts`));
+      }
+    };
+    visit(path.join(ROOT, 'src', 'mcp-server', 'index.ts'));
+
+    const built = [...seen].map((f) => path.relative(path.join(ROOT, 'src'), f).split(path.sep).join('/').replace(/\.ts$/, '.js'));
+    expect(built).toContain('storage/encryption.js');
+    const missing = built.filter((f) => !f.startsWith('mcp-server/') && !patterns.includes(`dist/${f}`));
+    expect(missing).toEqual([]);
   });
 });

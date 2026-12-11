@@ -9,7 +9,17 @@ The server is a **read-only reader of the Jarvis database**. It never receives t
 ## Prerequisites
 
 - Jarvis has been started at least once (creates the database at `%APPDATA%\Jarvis\jarvis.db`)
-- Node.js 18+
+- Node.js 18+ (only when running from a repo checkout)
+
+## The encrypted database
+
+`jarvis.db` and `jarvis-index.db` are encrypted, with a key that only Electron's `safeStorage` can unlock (`keystore.bin`, protected by Windows DPAPI for your user account). The MCP server is a plain Node process without `safeStorage`, so the first tool call starts a short-lived, windowless Electron helper: the installed Jarvis executable, or `node_modules/electron` in a repo checkout. It unlocks the key and hands it to the server over a pipe. The helper runs only when the server has no working key in memory, and Jarvis itself does not have to be running.
+
+- The key stays in memory. It is never written to disk, to the client configuration, to arguments or to logs.
+- The server never creates, archives or changes key files. The helper works in a temporary profile with a copy of Jarvis's `Local State`, so the real one is never opened for writing.
+- Existing client configurations keep working. In a repo checkout, run `npm run build` again and make sure the Electron binary is installed (`node scripts/ensure-electron.mjs`).
+- The first call takes a few seconds longer, or more on a busy machine. If the client times out, call the tool again.
+- If Jarvis runs with a custom `JARVIS_CONFIG_DIR`, the client configuration needs the same variable; the Settings snippets include it.
 
 ## Running the server
 

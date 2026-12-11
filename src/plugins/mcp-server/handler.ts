@@ -43,7 +43,7 @@ export function describeLaunch(): McpServerLaunch & { dbPath: string | null; ind
   const dbPath = getDatabasePath();
   const indexPath = dbPath ? getIndexDbPath(dbPath) : null;
   const packaged = app.isPackaged;
-  const env = dbPath && indexPath ? buildServerEnv({ dbPath, indexPath, packaged }) : (packaged ? { ELECTRON_RUN_AS_NODE: '1' } : {});
+  const env = dbPath && indexPath ? buildServerEnv({ dbPath, indexPath, packaged, configDir: process.env.JARVIS_CONFIG_DIR }) : (packaged ? { ELECTRON_RUN_AS_NODE: '1' } : {});
   return {
     command: packaged ? process.execPath : 'node',
     serverScriptPath: resolveServerScriptPath(),
