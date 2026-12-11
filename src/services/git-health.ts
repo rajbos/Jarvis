@@ -31,7 +31,7 @@ export interface RepoHealthStatus {
   failedWorkflowRuns: number;
   /** Whether the repo directory still exists on disk */
   exists: boolean;
-  /** Timestamp of the most recent local commit (from .git/logs/HEAD), or null */
+  /** Timestamp of the most recent local activity (commit, checkout, pull; see getLastCommitTime), or null */
   lastCommitAt: string | null;
   /** Timestamp of the most recent push to GitHub (from github_repos.last_pushed_at), or null */
   lastPushedAt: string | null;
@@ -133,14 +133,29 @@ function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Files git writes on checkout, pull/merge/reset and commit. `git gc` and
+// `git fetch` leave them alone, so their mtimes outlive the reflog.
+const ACTIVITY_FILES = ['HEAD', 'ORIG_HEAD', 'COMMIT_EDITMSG'];
+
+/** Newest mtime of the activity files in `.git`, as an ISO string, or null if none exist. */
+function getActivityFileTime(repoPath: string): string | null {
+  const mtimes = ACTIVITY_FILES
+    .map((name) => fs.statSync(path.join(repoPath, '.git', name), { throwIfNoEntry: false }))
+    .flatMap((stat) => (stat ? [stat.mtime.getTime()] : []));
+  return mtimes.length > 0 ? new Date(Math.max(...mtimes)).toISOString() : null;
+}
+
 /**
- * Read the timestamp of the most recent entry in `.git/logs/HEAD`.
+ * Read the timestamp of the most recent entry in `.git/logs/HEAD` (commit,
+ * checkout, pull, ...). `git gc` empties that file once a repo has been idle for
+ * 90 days; the file times in `.git` are used then.
  * Returns an ISO string, or null if the log cannot be read.
  */
 export function getLastCommitTime(repoPath: string): string | null {
   const logPath = path.join(repoPath, '.git', 'logs', 'HEAD');
   try {
     const content = fs.readFileSync(logPath, 'utf-8').trimEnd();
+    if (!content) return getActivityFileTime(repoPath);
     const lines = content.split('\n');
     const lastLine = lines[lines.length - 1];
     // Format: <oldSHA> <newSHA> <author> <unixTimestamp> <tzOffset>\t<message>

@@ -354,6 +354,36 @@ describe("getLastCommitTime", () => {
     expect(getLastCommitTime(tmpDir)).toBeNull();
   });
 
+  it("uses the newest activity file time when the reflog was pruned to empty", () => {
+    const gitDir = path.join(tmpDir, ".git");
+    const logPath = path.join(gitDir, "logs", "HEAD");
+    const touch = (file: string, iso: string): void => {
+      fs.writeFileSync(file, "", "utf-8");
+      fs.utimesSync(file, new Date(iso), new Date(iso));
+    };
+    touch(path.join(gitDir, "HEAD"), "2024-01-01T00:00:00.000Z");
+    touch(path.join(gitDir, "ORIG_HEAD"), "2024-03-01T00:00:00.000Z");
+    touch(path.join(gitDir, "COMMIT_EDITMSG"), "2024-02-01T00:00:00.000Z");
+    // Newer, but written by gc and background fetches: not local activity.
+    touch(logPath, "2024-09-01T00:00:00.000Z");
+    touch(path.join(gitDir, "FETCH_HEAD"), "2024-09-01T00:00:00.000Z");
+    expect(getLastCommitTime(tmpDir)).toBe("2024-03-01T00:00:00.000Z");
+  });
+
+  it("works on a pruned reflog when only .git/HEAD exists", () => {
+    const headPath = path.join(tmpDir, ".git", "HEAD");
+    const when = new Date("2024-01-01T00:00:00.000Z");
+    fs.writeFileSync(path.join(tmpDir, ".git", "logs", "HEAD"), "", "utf-8");
+    fs.writeFileSync(headPath, "ref: refs/heads/main\n", "utf-8");
+    fs.utimesSync(headPath, when, when);
+    expect(getLastCommitTime(tmpDir)).toBe(when.toISOString());
+  });
+
+  it("returns null for a repo without commits (no reflog)", () => {
+    fs.writeFileSync(path.join(tmpDir, ".git", "HEAD"), "ref: refs/heads/main\n", "utf-8");
+    expect(getLastCommitTime(tmpDir)).toBeNull();
+  });
+
   it("returns null when the log line has an unexpected format", () => {
     fs.writeFileSync(path.join(tmpDir, ".git", "logs", "HEAD"), "not a git log line\n", "utf-8");
     expect(getLastCommitTime(tmpDir)).toBeNull();
