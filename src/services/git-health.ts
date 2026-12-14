@@ -35,6 +35,10 @@ export interface RepoHealthStatus {
   lastCommitAt: string | null;
   /** Timestamp of the most recent push to GitHub (from github_repos.last_pushed_at), or null */
   lastPushedAt: string | null;
+  /** Key used to dismiss this repo from "Repos Needing Attention" (set by the dashboard handler) */
+  dismissKey?: string;
+  /** true when the user dismissed this repo: its git warnings (no remote / no upstream) are muted */
+  attentionDismissed?: boolean;
 }
 
 export type HealthWarningKind =

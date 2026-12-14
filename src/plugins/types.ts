@@ -636,6 +636,14 @@ export interface RepoHealthStatus {
 
   lastPushedAt: string | null;
 
+  /** Key used to dismiss this repo from "Repos Needing Attention" */
+
+  dismissKey?: string;
+
+  /** true when the user dismissed this repo: its git warnings (no remote / no upstream) are muted */
+
+  attentionDismissed?: boolean;
+
 }
 
 export type { CiHealthReport, CiWorkflowHealth } from '../services/ci-health';
@@ -1918,6 +1926,8 @@ export interface JarvisApi {
 
   dashboardGetCiHealth(): Promise<import('../services/ci-health').CiHealthReport>;
 
+  /** Dismiss (or restore) a repo in "Repos Needing Attention"; mutes its git warnings only. */
+  dashboardSetRepoDismissed(dismissKey: string, dismissed: boolean): Promise<{ ok: boolean }>;
   dashboardPushBranchUpstream(repoPath: string, branch: string): Promise<{ ok: boolean; error?: string; output?: string }>;
 
   // Groups

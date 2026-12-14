@@ -354,6 +354,7 @@ export function createFixtures(now: number) {
         currentBranch: 'feature/heavier-anvil', hasUpstream: false, upstreamRef: null, noRemote: false,
         remoteCount: 1, notificationCount: 0, linkedGithubRepo: REPO_ANVIL, failedWorkflowRuns: 0,
         exists: true, lastCommitAt: iso(now, -2 * DAY), lastPushedAt: iso(now, -3 * DAY),
+        dismissKey: REPO_ANVIL.toLowerCase(),
       },
       {
         localRepoId: 103, localPath: localRepos[2].localPath, repoName: 'hammock',
@@ -361,13 +362,22 @@ export function createFixtures(now: number) {
         remoteCount: 1, notificationCount: 1, linkedGithubRepo: REPO_HAMMOCK, failedWorkflowRuns: 0,
         exists: true, lastCommitAt: iso(now, -5 * DAY), lastPushedAt: iso(now, -5 * DAY),
       },
+      {
+        // A local-only repo the user dismissed from "Repos Needing Attention": its
+        // no-remote warning is muted, so it only shows in the dismissed footer.
+        localRepoId: 104, localPath: `${LOCAL_ROOT}\\scratch\\doodles`, repoName: 'doodles',
+        currentBranch: 'main', hasUpstream: false, upstreamRef: null, noRemote: true,
+        remoteCount: 0, notificationCount: 0, linkedGithubRepo: null, failedWorkflowRuns: 0,
+        exists: true, lastCommitAt: iso(now, -40 * DAY), lastPushedAt: null,
+        dismissKey: `${LOCAL_ROOT}\\scratch\\doodles`.toLowerCase(), attentionDismissed: true,
+      },
     ],
     warnings: [
       { repoId: 101, warnings: [{ kind: 'failed-workflows', message: '1 failed workflow run' }, { kind: 'has-notifications', message: '2 notifications' }] },
       { repoId: 102, warnings: [{ kind: 'branch-no-upstream', message: 'Branch feature/heavier-anvil has no upstream' }] },
       { repoId: 103, warnings: [{ kind: 'has-notifications', message: '1 notification' }] },
     ],
-    totalRepos: 3,
+    totalRepos: 4,
     reposWithWarnings: 3,
     totalNotifications: 3,
     totalFailedRuns: 1,

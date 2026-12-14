@@ -209,6 +209,7 @@ function defaultResponses(f: Fixtures): Responses {
     refreshFireBrief: f.fireBrief,
     acknowledgeFireBrief: { ...f.fireBrief, sections: [], totalItems: 0, allClear: true },
     dashboardPushBranchUpstream: ok,
+    dashboardSetRepoDismissed: ok,
     // Groups + Ruddr
     groupsList: f.groups,
     groupsGet: (id) => f.groupDetails[id] ?? null,

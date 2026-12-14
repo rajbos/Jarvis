@@ -39,6 +39,26 @@ describe('main window — tabs', () => {
     await expectCleanRender(view);
   });
 
+  it('dismisses a repo from the attention list and restores it from the footer', async () => {
+    const view = await harness.open('index');
+    const { page } = view;
+
+    // The fixture's already-dismissed repo is only in the collapsed footer.
+    await expect.poll(() => page.locator('.dash-dismissed-toggle').innerText()).toContain('1 dismissed repo');
+    expect(await page.locator('.dash-repo-name').allInnerTexts()).not.toContain('doodles');
+
+    await page.locator('.dash-repo-summary', { hasText: 'anvil-api' }).click();
+    await page.locator('.dash-action-btn-dismiss').click();
+    expect((await view.calls('dashboardSetRepoDismissed')).map((c) => c.args)).toEqual([[expect.stringContaining('anvil-api'), true]]);
+    await expect.poll(() => page.locator('.dash-repo-name').allInnerTexts()).not.toContain('anvil-api');
+    await expect.poll(() => page.locator('.dash-dismissed-toggle').innerText()).toContain('2 dismissed repos');
+
+    await page.locator('.dash-dismissed-toggle').click();
+    await page.locator('.dash-dismissed-item', { hasText: 'doodles' }).getByRole('button', { name: 'Restore' }).click();
+    expect((await view.calls('dashboardSetRepoDismissed')).at(-1)?.args).toEqual([expect.stringContaining('doodles'), false]);
+    await expectCleanRender(view);
+  });
+
   it('shows the fire brief card with a link per line', async () => {
     const view = await harness.open('index');
     const card = view.page.locator('[data-testid="fire-brief"]');
