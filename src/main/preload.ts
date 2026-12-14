@@ -253,6 +253,8 @@ contextBridge.exposeInMainWorld('jarvis', {
   // Dashboard
   dashboardGetSummary: () => ipcRenderer.invoke('dashboard:get-summary'),
   dashboardGetCiHealth: () => ipcRenderer.invoke('dashboard:get-ci-health'),
+  dashboardSetRepoDismissed: (dismissKey: string, dismissed: boolean) =>
+    ipcRenderer.invoke('dashboard:set-repo-dismissed', dismissKey, dismissed),
   dashboardPushBranchUpstream: (repoPath: string, branch: string) =>
     ipcRenderer.invoke('dashboard:push-branch-upstream', repoPath, branch),
   // "What's on fire" brief

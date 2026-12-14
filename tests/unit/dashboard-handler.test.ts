@@ -64,6 +64,7 @@ vi.mock('child_process', async (importOriginal) => {
 
 import { registerHandlers } from '../../src/plugins/dashboard/handler';
 import { listLocalRepos } from '../../src/services/local-discovery';
+import { deriveWarnings, type DashboardSummary } from '../../src/services/git-health';
 import { existsSync } from 'fs';
 import { execFile } from 'child_process';
 
@@ -110,6 +111,38 @@ describe('Dashboard plugin — IPC handlers', () => {
       expect(result.totalNotifications).toBe(0);
       expect(result.totalFailedRuns).toBe(0);
       expect(typeof result.generatedAt).toBe('string');
+    });
+
+    it('mutes the git warnings of a dismissed repo and marks it dismissed', async () => {
+      vi.mocked(listLocalRepos).mockReturnValue([
+        { id: 1, localPath: 'C:\\src\\doodles', name: 'doodles', remotes: [], linkedGithubRepoId: null },
+        { id: 2, localPath: 'C:\\src\\other', name: 'other', remotes: [], linkedGithubRepoId: null },
+      ] as unknown as ReturnType<typeof listLocalRepos>);
+      vi.mocked(deriveWarnings).mockReturnValue([
+        { kind: 'no-remote', message: 'No remote' },
+        { kind: 'failed-workflows', message: '1 failed run' },
+      ]);
+
+      expect(await callHandler('dashboard:set-repo-dismissed', 'C:\\src\\doodles', true)).toEqual({ ok: true });
+      const result = (await callHandler('dashboard:get-summary')) as DashboardSummary;
+
+      const doodles = result.repos.find((r) => r.localPath === 'C:\\src\\doodles')!;
+      expect(doodles.attentionDismissed).toBe(true);
+      expect(result.warnings.find((w) => w.repoId === 1)?.warnings.map((w) => w.kind)).toEqual(['failed-workflows']);
+      expect(result.repos.find((r) => r.localPath === 'C:\\src\\other')?.attentionDismissed).toBe(false);
+      expect(result.warnings.find((w) => w.repoId === 2)?.warnings.map((w) => w.kind)).toEqual(['no-remote', 'failed-workflows']);
+      expect(result.reposWithWarnings).toBe(1);
+
+      await callHandler('dashboard:set-repo-dismissed', doodles.dismissKey, false);
+      const restored = (await callHandler('dashboard:get-summary')) as DashboardSummary;
+      expect(restored.reposWithWarnings).toBe(2);
+
+      vi.mocked(listLocalRepos).mockReturnValue([]);
+      vi.mocked(deriveWarnings).mockReturnValue([]);
+    });
+
+    it('rejects an empty dismiss key', async () => {
+      expect(await callHandler('dashboard:set-repo-dismissed', '', true)).toEqual({ ok: false });
     });
 
     it('returns the empty fallback shape when listLocalRepos throws', async () => {

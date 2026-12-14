@@ -787,6 +787,7 @@ function RepoHealthRow({
   onOpenTerminal,
   onOpenGitHub,
   onPushBranch,
+  onDismiss,
   dismissedNotifIds,
   workflowFilter,}: {
   status: RepoHealthStatus;
@@ -798,6 +799,7 @@ function RepoHealthRow({
   onOpenTerminal: (localPath: string) => void;
   onOpenGitHub: (repoFullName: string) => void;
   onPushBranch: (localPath: string, branch: string) => void;
+  onDismiss: (status: RepoHealthStatus) => void;
   dismissedNotifIds?: ReadonlySet<string>;
   workflowFilter?: string | null;}) {
   return (
@@ -905,8 +907,52 @@ function RepoHealthRow({
                 🌐 Open on GitHub
               </button>
             )}
+            {warnings.some(isDismissableWarning) && status.dismissKey && (
+              <button
+                class="dash-action-btn dash-action-btn-dismiss"
+                onClick={(e) => { e.stopPropagation(); onDismiss(status); }}
+                title="Stop flagging this repo for having no remote or an unpushed branch. Notifications and failed runs still show. Restore it from the list below."
+              >
+                🙈 Dismiss
+              </button>
+            )}
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Git-only warnings the user can dismiss per repo (see dismissed-repos.ts). */
+function isDismissableWarning(w: HealthWarning): boolean {
+  return w.kind === 'branch-no-upstream' || w.kind === 'no-remote';
+}
+
+/** Collapsed footer listing dismissed repos, each with a Restore button. */
+function DismissedReposFooter({ repos, onRestore }: { repos: RepoHealthStatus[]; onRestore: (status: RepoHealthStatus) => void }) {
+  const [open, setOpen] = useState(false);
+  if (repos.length === 0) return null;
+  return (
+    <div class="dash-dismissed">
+      <button
+        type="button"
+        class="dash-dismissed-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span> 🙈 {repos.length} dismissed repo{repos.length !== 1 ? 's' : ''}
+      </button>
+      {open && (
+        <ul class="dash-dismissed-list">
+          {[...repos].sort((a, b) => a.repoName.localeCompare(b.repoName)).map((r) => (
+            <li key={r.dismissKey} class="dash-dismissed-item">
+              <span class="dash-dismissed-name" title={r.linkedGithubRepo ?? r.localPath}>{r.repoName}</span>
+              <button class="dash-sort-btn" onClick={() => onRestore(r)} title="Show this repo's git warnings again">
+                Restore
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -1242,6 +1288,43 @@ export function DashboardPanel({ dismissedNotifIds, onOpenHistory, onOpenTab }: 
     }
   };
 
+  const handleDismissRepo = async (status: RepoHealthStatus) => {
+    if (!status.dismissKey) return;
+    // Optimistic: mute the git warnings locally so the row leaves the list at once.
+    setSummary((prev) => {
+      if (!prev) return prev;
+      const repos = prev.repos.map((r) => r.localRepoId === status.localRepoId ? { ...r, attentionDismissed: true } : r);
+      const warnings = prev.warnings
+        .map((w) => w.repoId === status.localRepoId ? { ...w, warnings: w.warnings.filter((x) => !isDismissableWarning(x)) } : w)
+        .filter((w) => w.warnings.length > 0);
+      return {
+        ...prev,
+        repos,
+        warnings,
+        reposWithWarnings: warnings.filter((w) => w.warnings.some(isDismissableWarning)).length,
+      };
+    });
+    if (expandedId === status.localRepoId) setExpandedId(null);
+    try {
+      const result = await window.jarvis.dashboardSetRepoDismissed(status.dismissKey, true);
+      if (isIpcError(result) || !result.ok) void load();
+    } catch (err) {
+      console.error('[Dashboard] Failed to dismiss repo:', err);
+      void load();
+    }
+  };
+
+  const handleRestoreRepo = async (status: RepoHealthStatus) => {
+    if (!status.dismissKey) return;
+    try {
+      await window.jarvis.dashboardSetRepoDismissed(status.dismissKey, false);
+    } catch (err) {
+      console.error('[Dashboard] Failed to restore repo:', err);
+    }
+    // The muted warnings only come back from a fresh scan.
+    void load();
+  };
+
   const handleNotifsDismissed = useCallback((repoId: number, count: number) => {
     setSummary((prev) => {
       if (!prev) return prev;
@@ -1475,10 +1558,14 @@ export function DashboardPanel({ dismissedNotifIds, onOpenHistory, onOpenTab }: 
               onOpenTerminal={handleOpenTerminal}
               onOpenGitHub={handleOpenGitHub}
               onPushBranch={handlePushBranch}
+              onDismiss={handleDismissRepo}
               dismissedNotifIds={dismissedNotifIds}
               workflowFilter={ciFocus?.workflowName ?? null}
             />
           ))}
+          {!ciFocus && (cardFilter === 'all' || cardFilter === 'warnings') && (
+            <DismissedReposFooter repos={summary.repos.filter((r) => r.attentionDismissed)} onRestore={handleRestoreRepo} />
+          )}
           </div>
         )}
       </div>

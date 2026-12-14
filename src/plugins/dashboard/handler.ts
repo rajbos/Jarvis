@@ -14,6 +14,8 @@ import { listLocalRepos } from '../../services/local-discovery';
 import { normalizeGitHubUrl } from '../../services/local-discovery';
 import { safeHandle } from '../ipc-utils';
 import { logger } from '../../services/logger';
+import { saveDatabase } from '../../storage/database';
+import { readDismissedRepos, repoDismissKey, setRepoDismissed, withoutDismissedWarnings } from './dismissed-repos';
 import { CI_HEALTH_WINDOW_DAYS, computeCiHealth, type CiHealthReport, type CiRunInput } from '../../services/ci-health';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -104,6 +106,7 @@ export function registerHandlers(
   safeHandle('dashboard:get-summary', async (): Promise<DashboardSummary> => {
     try {
       const localRepos = listLocalRepos(db);
+      const dismissedKeys = readDismissedRepos(db);
 
       // Map: deduplication key -> array of {status, repo} for local clones
       // For repos with a GitHub link, the key is the GitHub full_name
@@ -176,9 +179,12 @@ export function registerHandlers(
           return best;
         });
 
-        repos.push(bestEntry.status);
+        const dismissKey = repoDismissKey(bestEntry.status);
+        const attentionDismissed = dismissedKeys.has(dismissKey);
+        repos.push({ ...bestEntry.status, dismissKey, attentionDismissed });
 
-        const repoWarnings = deriveWarnings(bestEntry.status);
+        const allWarnings = deriveWarnings(bestEntry.status);
+        const repoWarnings = attentionDismissed ? withoutDismissedWarnings(allWarnings) : allWarnings;
         if (repoWarnings.length > 0) {
           warnings.push({ repoId: bestEntry.repoId, warnings: repoWarnings });
         }
@@ -211,6 +217,18 @@ export function registerHandlers(
         generatedAt: new Date().toISOString(),
       };
     }
+  });
+
+  /**
+   * dashboard:set-repo-dismissed
+   * Dismiss (or restore) a repo in "Repos Needing Attention". Mutes only its
+   * git warnings; see dismissed-repos.ts.
+   */
+  safeHandle('dashboard:set-repo-dismissed', async (_event, dismissKey: string, dismissed: boolean): Promise<{ ok: boolean }> => {
+    if (typeof dismissKey !== 'string' || dismissKey.trim() === '') return { ok: false };
+    setRepoDismissed(db, dismissKey, dismissed === true);
+    saveDatabase();
+    return { ok: true };
   });
 
   /**

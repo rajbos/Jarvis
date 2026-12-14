@@ -172,6 +172,7 @@ const EXPECTED_CHANNELS = [
   // dashboard plugin
   'dashboard:get-summary',
   'dashboard:get-ci-health',
+  'dashboard:set-repo-dismissed',
   'fire-brief:get',
   'fire-brief:refresh',
   'fire-brief:acknowledge',
