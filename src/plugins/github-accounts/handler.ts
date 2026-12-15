@@ -38,6 +38,7 @@ import { getGhCliToken } from '../../services/copilot-usage';
 import { isProbeSource, parseProbeRequest, probeEndpoint, summarizeProbeResponse } from '../../services/copilot-probe';
 import { getConfigValue, saveDatabase, setConfigValue } from '../../storage/database';
 import { fetchAccountCopilotUsage } from '../copilot-usage/account-usage';
+import { budgetAlertKey, notifyBudgetThreshold } from '../copilot-usage/budget-alert';
 import { getCopilotBudget } from '../copilot-usage/handler';
 import type { GitHubAccountUsage } from '../types';
 import { githubRequest } from '../../services/github-api';
@@ -76,6 +77,7 @@ function setAccountBudget(db: SqlJsDatabase, accountId: string, isPrimary: boole
  */
 export function purgeAccountData(db: SqlJsDatabase, accountId: string): void {
   db.run('DELETE FROM config WHERE key = ?', [BUDGET_KEY_PREFIX + accountId.toLowerCase()]);
+  db.run('DELETE FROM config WHERE key = ?', [budgetAlertKey({ id: accountId, isPrimary: false })]);
   clearAssignmentsFor(db, accountId);
   deleteRepoVisibilityFor(db, accountId);
 }
@@ -107,6 +109,13 @@ export async function checkAllAccountsUsage(
       return { account, usage };
     }),
   );
+  // Every tracked account with a budget gets its own 80%/100% threshold alert, once
+  // per month per account; the primary shares the legacy single-account dedupe key.
+  for (const { account, usage } of results) {
+    if (!usage.error && usage.configured) {
+      notifyBudgetThreshold(db, usage, { id: account.id, login: account.login, isPrimary: account.isPrimary });
+    }
+  }
   // The primary account's credits are recorded by its own usage check.
   recordCopilotCredits(
     results.filter((r) => !r.account.isPrimary).map((r) => ({ id: r.account.id, usage: r.usage })),
