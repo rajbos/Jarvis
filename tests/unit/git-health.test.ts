@@ -297,7 +297,51 @@ describe('deriveWarnings', () => {
     expect(warnings).toHaveLength(0);
   });
 
-  it('skips warnings for non-existing repos', () => {
+  it('combines git warnings with notification/failed-run warnings for existing repos', () => {
+    const warnings = deriveWarnings({
+      localRepoId: 1,
+      localPath: '/tmp/repo',
+      repoName: 'repo',
+      currentBranch: 'feature',
+      hasUpstream: false,
+      upstreamRef: null,
+      noRemote: false,
+      remoteCount: 1,
+      notificationCount: 3,
+      linkedGithubRepo: 'owner/repo',
+      failedWorkflowRuns: 2,
+      exists: true,
+      lastCommitAt: null,
+      lastPushedAt: null,
+    });
+    expect(warnings.map((w) => w.kind)).toEqual([
+      'branch-no-upstream',
+      'has-notifications',
+      'failed-workflows',
+    ]);
+  });
+
+  it('emits no warnings for a non-existing repo without notifications or failed runs', () => {
+    const warnings = deriveWarnings({
+      localRepoId: 1,
+      localPath: '/tmp/gone',
+      repoName: 'gone',
+      currentBranch: null,
+      hasUpstream: false,
+      upstreamRef: null,
+      noRemote: true,
+      remoteCount: 0,
+      notificationCount: 0,
+      linkedGithubRepo: null,
+      failedWorkflowRuns: 0,
+      exists: false,
+      lastCommitAt: null,
+      lastPushedAt: null,
+    });
+    expect(warnings).toHaveLength(0);
+  });
+
+  it('still emits has-notifications for a non-existing repo', () => {
     const warnings = deriveWarnings({
       localRepoId: 1,
       localPath: '/tmp/gone',
@@ -308,15 +352,58 @@ describe('deriveWarnings', () => {
       noRemote: true,
       remoteCount: 0,
       notificationCount: 5,
-      linkedGithubRepo: null,
+      linkedGithubRepo: 'owner/gone',
       failedWorkflowRuns: 0,
       exists: false,
       lastCommitAt: null,
       lastPushedAt: null,
     });
-    // non-existing repos don't produce branch/remote warnings
-    // but DO produce notification warnings
-    expect(warnings).toHaveLength(0);
+    // non-existing repos don't produce branch/remote warnings,
+    // but DO still produce notification warnings
+    expect(warnings.map((w) => w.kind)).toEqual(['has-notifications']);
+  });
+
+  it('still emits failed-workflows for a non-existing repo', () => {
+    const warnings = deriveWarnings({
+      localRepoId: 1,
+      localPath: '/tmp/gone',
+      repoName: 'gone',
+      currentBranch: null,
+      hasUpstream: false,
+      upstreamRef: null,
+      noRemote: true,
+      remoteCount: 0,
+      notificationCount: 0,
+      linkedGithubRepo: 'owner/gone',
+      failedWorkflowRuns: 2,
+      exists: false,
+      lastCommitAt: null,
+      lastPushedAt: null,
+    });
+    expect(warnings.map((w) => w.kind)).toEqual(['failed-workflows']);
+  });
+
+  it('emits both GitHub-side warnings for a non-existing repo, but no git warnings', () => {
+    const warnings = deriveWarnings({
+      localRepoId: 1,
+      localPath: '/tmp/gone',
+      repoName: 'gone',
+      currentBranch: null,
+      hasUpstream: false,
+      upstreamRef: null,
+      noRemote: true,
+      remoteCount: 0,
+      notificationCount: 5,
+      linkedGithubRepo: 'owner/gone',
+      failedWorkflowRuns: 2,
+      exists: false,
+      lastCommitAt: null,
+      lastPushedAt: null,
+    });
+    const kinds = warnings.map((w) => w.kind);
+    expect(kinds).toEqual(['has-notifications', 'failed-workflows']);
+    expect(kinds).not.toContain('no-remote');
+    expect(kinds).not.toContain('branch-no-upstream');
   });
 });
 
