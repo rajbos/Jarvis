@@ -198,9 +198,9 @@ export function registerHandlers(
         repos,
         warnings,
         totalRepos: repos.length,
-        reposWithWarnings: warnings.filter(({ warnings: w }) =>
-          w.some((h) => h.kind === 'branch-no-upstream' || h.kind === 'no-remote'),
-        ).length,
+        // Any warning kind (git, notifications, failed runs) needs attention —
+        // `warnings` only holds entries with at least one warning.
+        reposWithWarnings: warnings.length,
         totalNotifications,
         totalFailedRuns,
         generatedAt: new Date().toISOString(),

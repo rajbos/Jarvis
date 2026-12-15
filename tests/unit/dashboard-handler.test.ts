@@ -131,11 +131,31 @@ describe('Dashboard plugin — IPC handlers', () => {
       expect(result.warnings.find((w) => w.repoId === 1)?.warnings.map((w) => w.kind)).toEqual(['failed-workflows']);
       expect(result.repos.find((r) => r.localPath === 'C:\\src\\other')?.attentionDismissed).toBe(false);
       expect(result.warnings.find((w) => w.repoId === 2)?.warnings.map((w) => w.kind)).toEqual(['no-remote', 'failed-workflows']);
-      expect(result.reposWithWarnings).toBe(1);
+      // Dismissal mutes only the git warning; the remaining failed-workflows
+      // warning still counts toward "Need Attention".
+      expect(result.reposWithWarnings).toBe(2);
 
       await callHandler('dashboard:set-repo-dismissed', doodles.dismissKey, false);
       const restored = (await callHandler('dashboard:get-summary')) as DashboardSummary;
       expect(restored.reposWithWarnings).toBe(2);
+
+      vi.mocked(listLocalRepos).mockReturnValue([]);
+      vi.mocked(deriveWarnings).mockReturnValue([]);
+    });
+
+    it('counts a repo with only GitHub-side warnings as needing attention', async () => {
+      // e.g. a deleted/moved local clone that still has unread notifications
+      vi.mocked(listLocalRepos).mockReturnValue([
+        { id: 7, localPath: 'C:\\\\src\\\\gone', name: 'gone', remotes: [], linkedGithubRepoId: null },
+      ] as unknown as ReturnType<typeof listLocalRepos>);
+      vi.mocked(deriveWarnings).mockReturnValue([
+        { kind: 'has-notifications', message: '3 unread notifications' },
+      ]);
+
+      const result = (await callHandler('dashboard:get-summary')) as DashboardSummary;
+
+      expect(result.warnings.find((w) => w.repoId === 7)?.warnings.map((w) => w.kind)).toEqual(['has-notifications']);
+      expect(result.reposWithWarnings).toBe(1);
 
       vi.mocked(listLocalRepos).mockReturnValue([]);
       vi.mocked(deriveWarnings).mockReturnValue([]);
