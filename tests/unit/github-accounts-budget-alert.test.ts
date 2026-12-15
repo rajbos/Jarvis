@@ -1,7 +1,8 @@
 /// <reference path="../../src/types/sql.js.d.ts" />
 /**
  * Multi-account Copilot budget alerts — every tracked account with a budget is
- * checked against its own 80%/100% threshold, once per month per account.
+ * checked against its own 80%/100% threshold, once per month per account, with
+ * alert state owned by the account (not the primary role).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
@@ -9,10 +10,11 @@ import { getSchema } from '../../src/storage/schema';
 
 const notificationShow = vi.fn();
 const notificationArgs: { title: string; body: string }[] = [];
+const handlers = new Map<string, (...args: unknown[]) => unknown>();
 
 vi.mock('electron', () => ({
   ipcMain: {
-    handle: vi.fn(),
+    handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => { handlers.set(channel, handler); }),
     on: vi.fn(),
     removeHandler: vi.fn(),
   },
@@ -42,14 +44,17 @@ vi.mock('../../src/plugins/copilot-usage/account-usage', async (importOriginal) 
   return { ...actual, fetchAccountCopilotUsage: vi.fn() };
 });
 
-import { checkAllAccountsUsage, getAccountBudget } from '../../src/plugins/github-accounts/handler';
+import { registerHandlers, checkAllAccountsUsage, getAccountBudget } from '../../src/plugins/github-accounts/handler';
 import { fetchAccountCopilotUsage } from '../../src/plugins/copilot-usage/account-usage';
 import { budgetAlertKey, notifyBudgetThreshold } from '../../src/plugins/copilot-usage/budget-alert';
-import { saveGitHubAuth, setPrimaryGitHubLogin } from '../../src/services/github-oauth';
+import { saveGitHubAuth, setPrimaryGitHubLogin, getPrimaryGitHubLogin } from '../../src/services/github-oauth';
 import { getConfigValue, setConfigValue } from '../../src/storage/database';
 import type { CopilotUsage } from '../../src/plugins/types';
 
 const mockFetch = vi.mocked(fetchAccountCopilotUsage);
+
+// Each test spins up sql.js and seeds encrypted auth rows; give them room under full-suite worker load.
+const slowIt: typeof it = (name, fn, timeout = 20000) => it(name, fn, timeout);
 
 const now = new Date('2026-09-16T00:00:00Z');
 const LEGACY_ALERTED = 'copilot_aic_budget_alerted';
@@ -80,10 +85,17 @@ function notificationBodies(): string[] {
   return notificationArgs.map((a) => a.body);
 }
 
+function call(channel: string, ...args: unknown[]): unknown {
+  const handler = handlers.get(channel);
+  if (!handler) throw new Error(`No handler for ${channel}`);
+  return handler({}, ...args);
+}
+
 describe('budgetAlertKey', () => {
-  it('uses the legacy key for the primary account and no account, and a per-account key otherwise', () => {
+  slowIt('is owned by the account id, with the legacy key only when no id is known', () => {
     expect(budgetAlertKey()).toBe(LEGACY_ALERTED);
-    expect(budgetAlertKey({ id: 'alice', isPrimary: true })).toBe(LEGACY_ALERTED);
+    expect(budgetAlertKey({ id: '', isPrimary: true })).toBe(LEGACY_ALERTED);
+    expect(budgetAlertKey({ id: 'alice', isPrimary: true })).toBe('copilot_aic_budget_alerted:alice');
     expect(budgetAlertKey({ id: 'Alice-Work', isPrimary: false })).toBe('copilot_aic_budget_alerted:alice-work');
     expect(budgetAlertKey({ id: 'bob@Corp.GHE.com', isPrimary: false })).toBe('copilot_aic_budget_alerted:bob@corp.ghe.com');
   });
@@ -100,16 +112,16 @@ describe('notifyBudgetThreshold (shared helper)', () => {
   });
   afterEach(() => db.close());
 
-  it('writes the legacy key for the primary account and names no account', () => {
+  slowIt('writes the primary alert under its own account key and names no account', () => {
     notifyBudgetThreshold(db, makeUsage('alice', 1200, 1000, now), { id: 'alice', login: 'alice', isPrimary: true });
-    expect(getConfigValue(db, LEGACY_ALERTED)).toBe('2026-09:100');
-    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBeNull();
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:100');
+    expect(getConfigValue(db, LEGACY_ALERTED)).toBeNull();
     expect(notificationShow).toHaveBeenCalledTimes(1);
     expect(notificationBodies()[0]).toContain('budget reached');
     expect(notificationBodies()[0]).not.toContain('@alice');
   });
 
-  it('writes a per-account key for a secondary account and names it in the text', () => {
+  slowIt('writes a per-account key for a secondary account and names it in the text', () => {
     notifyBudgetThreshold(db, makeUsage('bob', 85, 100, now), { id: 'bob', login: 'bob', isPrimary: false });
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:80');
     expect(getConfigValue(db, LEGACY_ALERTED)).toBeNull();
@@ -117,7 +129,15 @@ describe('notifyBudgetThreshold (shared helper)', () => {
     expect(notificationBodies()[0]).toContain('85% of budget');
   });
 
-  it('fires once per threshold per month per account and re-arms next month', () => {
+  slowIt('adopts the legacy alert state once for the primary instead of re-alerting, then retires the legacy key', () => {
+    setConfigValue(db, LEGACY_ALERTED, '2026-09:100'); // written by an older version
+    notifyBudgetThreshold(db, makeUsage('alice', 1200, 1000, now), { id: 'alice', login: 'alice', isPrimary: true });
+    expect(notificationShow).not.toHaveBeenCalled();
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:100');
+    expect(getConfigValue(db, LEGACY_ALERTED)).toBeNull();
+  });
+
+  slowIt('fires once per threshold per month per account and re-arms next month', () => {
     const bob = { id: 'bob', login: 'bob', isPrimary: false };
     notifyBudgetThreshold(db, makeUsage('bob', 85, 100, now), bob);
     notifyBudgetThreshold(db, makeUsage('bob', 90, 100, now), bob);
@@ -130,7 +150,7 @@ describe('notifyBudgetThreshold (shared helper)', () => {
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-10:100');
   });
 
-  it('stays silent without a budget or under the threshold', () => {
+  slowIt('stays silent without a budget or under the threshold', () => {
     notifyBudgetThreshold(db, makeUsage('bob', 500, null, now), { id: 'bob', login: 'bob', isPrimary: false });
     notifyBudgetThreshold(db, makeUsage('bob', 79, 100, now), { id: 'bob', login: 'bob', isPrimary: false });
     expect(notificationShow).not.toHaveBeenCalled();
@@ -143,6 +163,7 @@ describe('checkAllAccountsUsage budget alerts', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     notificationArgs.length = 0;
+    handlers.clear();
     ghAccounts.length = 0;
     usageByLogin.clear();
     const SQL = await initSqlJs();
@@ -151,6 +172,7 @@ describe('checkAllAccountsUsage budget alerts', () => {
     saveGitHubAuth(db, 'alice', 'tok-alice', 'user');
     saveGitHubAuth(db, 'bob', 'tok-bob', 'user');
     setPrimaryGitHubLogin(db, 'alice');
+    registerHandlers(db);
     // Primary uses the legacy budget key; bob has his own per-account budget.
     setConfigValue(db, 'copilot_aic_monthly_budget', '1000');
     setConfigValue(db, 'copilot_aic_monthly_budget:bob', '100');
@@ -161,7 +183,7 @@ describe('checkAllAccountsUsage budget alerts', () => {
   });
   afterEach(() => db.close());
 
-  it('passes each account its own budget to the usage fetch', async () => {
+  slowIt('passes each account its own budget to the usage fetch', async () => {
     usageByLogin.set('alice', 10);
     usageByLogin.set('bob', 10);
     const results = await checkAllAccountsUsage(db, now);
@@ -172,15 +194,15 @@ describe('checkAllAccountsUsage budget alerts', () => {
     expect(getAccountBudget(db, 'bob', false)).toBe(100);
   });
 
-  it('alerts every account over its own threshold, once per month per account', async () => {
-    usageByLogin.set('alice', 900); // 90% of 1000 → 80% threshold, primary → legacy key
-    usageByLogin.set('bob', 85); // 85% of 100 → 80% threshold, secondary → per-account key
+  slowIt('alerts every account over its own threshold, once per month per account', async () => {
+    usageByLogin.set('alice', 900); // 90% of 1000 → 80% threshold, primary → own account key
+    usageByLogin.set('bob', 85); // 85% of 100 → 80% threshold, secondary → own account key
 
     await checkAllAccountsUsage(db, now);
     expect(notificationShow).toHaveBeenCalledTimes(2);
     expect(notificationBodies().some((b) => b.includes('for @bob'))).toBe(true);
     expect(notificationBodies().some((b) => !b.includes('@'))).toBe(true);
-    expect(getConfigValue(db, LEGACY_ALERTED)).toBe('2026-09:80');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:80');
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:80');
 
     // Same month: no account alerts again.
@@ -190,11 +212,11 @@ describe('checkAllAccountsUsage budget alerts', () => {
     // Next month the alerts re-arm per account.
     await checkAllAccountsUsage(db, new Date('2026-10-05T00:00:00Z'));
     expect(notificationShow).toHaveBeenCalledTimes(4);
-    expect(getConfigValue(db, LEGACY_ALERTED)).toBe('2026-10:80');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-10:80');
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-10:80');
   });
 
-  it("does not let one account's alert suppress another's", async () => {
+  slowIt("does not let one account's alert suppress another's", async () => {
     saveGitHubAuth(db, 'carol', 'tok-carol', 'user');
     setConfigValue(db, 'copilot_aic_monthly_budget:carol', '100');
     usageByLogin.set('alice', 10); // under threshold
@@ -205,11 +227,11 @@ describe('checkAllAccountsUsage budget alerts', () => {
     expect(notificationShow).toHaveBeenCalledTimes(2);
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:100');
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:carol')).toBe('2026-09:80');
-    expect(getConfigValue(db, LEGACY_ALERTED)).toBeNull();
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBeNull();
     expect(notificationBodies().filter((b) => b.includes('budget reached')).length).toBe(1);
   });
 
-  it('stays silent for accounts under their threshold or without a budget', async () => {
+  slowIt('stays silent for accounts under their threshold or without a budget', async () => {
     saveGitHubAuth(db, 'carol', 'tok-carol', 'user'); // no budget configured
     usageByLogin.set('alice', 100); // 10% of 1000
     usageByLogin.set('bob', 79); // 79% of 100
@@ -218,12 +240,12 @@ describe('checkAllAccountsUsage budget alerts', () => {
     const results = await checkAllAccountsUsage(db, now);
     expect(results).toHaveLength(3);
     expect(notificationShow).not.toHaveBeenCalled();
-    expect(getConfigValue(db, LEGACY_ALERTED)).toBeNull();
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBeNull();
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBeNull();
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:carol')).toBeNull();
   });
 
-  it('does not alert for an errored usage reading', async () => {
+  slowIt('does not alert for an errored usage reading', async () => {
     usageByLogin.set('bob', 500);
     mockFetch.mockImplementation(async (creds, budget, at) => {
       const usage = makeUsage(creds.login, usageByLogin.get(creds.login.toLowerCase()) ?? 0, budget, at ?? new Date());
@@ -232,5 +254,62 @@ describe('checkAllAccountsUsage budget alerts', () => {
     await checkAllAccountsUsage(db, now);
     expect(notificationShow).not.toHaveBeenCalled();
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBeNull();
+  });
+
+  slowIt('alerts the primary against the legacy budget key, not a stale per-account key', async () => {
+    // Budget saved via the Accounts panel (writes both keys), then cleared in the
+    // Copilot settings (which updates only the legacy key).
+    setConfigValue(db, 'copilot_aic_monthly_budget:alice', '100');
+    setConfigValue(db, 'copilot_aic_monthly_budget', '100');
+    db.run("DELETE FROM config WHERE key = 'copilot_aic_monthly_budget'");
+    usageByLogin.set('alice', 150); // over the stale per-account budget of 100
+    usageByLogin.set('bob', 150); // 150% of its own 100
+
+    await checkAllAccountsUsage(db, now);
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+    expect(notificationBodies()[0]).toContain('for @bob');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:100');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBeNull();
+  });
+
+  slowIt('keeps alert history account-owned across a primary switch', async () => {
+    setConfigValue(db, 'copilot_aic_monthly_budget:alice', '1000');
+    usageByLogin.set('alice', 1200); // 120% of 1000 → 100% threshold as primary
+    usageByLogin.set('bob', 10);
+
+    await checkAllAccountsUsage(db, now);
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:100');
+
+    // Switch the primary to bob and give bob a budget through the Accounts panel
+    // (which also moves the legacy budget key, as it does for any primary).
+    expect(await call('github-accounts:set-primary', 'bob')).toEqual({ ok: true });
+    expect(getPrimaryGitHubLogin(db)).toBe('bob');
+    expect(await call('github-accounts:set-budget', 'bob', 100)).toEqual({ ok: true, budgetCredits: 100 });
+
+    usageByLogin.set('bob', 150); // 150% of 100 as the new primary
+    await checkAllAccountsUsage(db, now);
+    // bob alerts (not suppressed by alice's history, and as primary his text names no
+    // account); alice does not repeat.
+    expect(notificationShow).toHaveBeenCalledTimes(2);
+    expect(notificationBodies()[1]).toContain('budget reached');
+    expect(notificationBodies()[1]).not.toContain('@');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:100');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:100');
+  });
+
+  slowIt('moves a legacy alert history to the previous primary on a primary switch', async () => {
+    setConfigValue(db, LEGACY_ALERTED, '2026-09:100'); // state written by an older version
+
+    expect(await call('github-accounts:set-primary', 'bob')).toEqual({ ok: true });
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:100');
+    expect(getConfigValue(db, LEGACY_ALERTED)).toBeNull();
+
+    // The new primary is not suppressed by the old primary's history.
+    await call('github-accounts:set-budget', 'bob', 100);
+    usageByLogin.set('bob', 150);
+    await checkAllAccountsUsage(db, now);
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:100');
   });
 });

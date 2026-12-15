@@ -14,7 +14,7 @@ import {
   type AiCreditFetchResult,
 } from '../../services/copilot-usage';
 import { fetchModelBreakdown, quotaToUsage } from './account-usage';
-import { notifyBudgetThreshold } from './budget-alert';
+import { notifyBudgetThreshold, type BudgetAlertAccount } from './budget-alert';
 import { getConfigValue, setConfigValue, saveDatabase } from '../../storage/database';
 import type { CopilotRawResponse, CopilotUsage } from '../types';
 
@@ -47,6 +47,16 @@ function setCopilotBudget(db: SqlJsDatabase, credits: number | null): void {
 
 function hasUserScope(scopes: string | undefined): boolean {
   return (scopes ?? '').split(/[\s,]+/).includes('user');
+}
+
+/**
+ * Alert dedupe identity for the single-account flow: the primary account when its
+ * login is known, so its alerts land under the same per-account key as the
+ * all-accounts check. Falls back to the legacy key when no login is known.
+ */
+function primaryAlertAccount(login: string | undefined, primaryLogin: string | null): BudgetAlertAccount {
+  const id = login ?? primaryLogin ?? '';
+  return { id, login: id || undefined, isPrimary: true };
 }
 
 /** Push usage to every open window — the status-bar badge and the Settings window both show it. */
@@ -210,7 +220,7 @@ export async function checkCopilotUsage(
   if (rawResponses.length > 0) usage = { ...usage, rawResponses };
   lastUsage = usage;
   if (!usage.error && usage.configured) {
-    notifyBudgetThreshold(db, usage);
+    notifyBudgetThreshold(db, usage, primaryAlertAccount(usage.login, primaryLogin));
     if (usage.login) recordCopilotCredits([{ id: usage.login, usage }], now.getTime());
   }
   broadcast(getWindow, usage);
@@ -233,7 +243,9 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
     // Re-apply the new budget to the cached usage so the badge updates immediately.
     if (lastUsage) {
       lastUsage = { ...lastUsage, budgetCredits: budget };
-      if (!lastUsage.error && lastUsage.configured) notifyBudgetThreshold(db, lastUsage);
+      if (!lastUsage.error && lastUsage.configured) {
+        notifyBudgetThreshold(db, lastUsage, primaryAlertAccount(lastUsage.login, getPrimaryGitHubLogin(db)));
+      }
       broadcast(getWindow, lastUsage);
     }
     return { ok: true, budgetCredits: budget };

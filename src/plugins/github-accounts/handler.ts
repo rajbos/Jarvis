@@ -38,7 +38,7 @@ import { getGhCliToken } from '../../services/copilot-usage';
 import { isProbeSource, parseProbeRequest, probeEndpoint, summarizeProbeResponse } from '../../services/copilot-probe';
 import { getConfigValue, saveDatabase, setConfigValue } from '../../storage/database';
 import { fetchAccountCopilotUsage } from '../copilot-usage/account-usage';
-import { budgetAlertKey, notifyBudgetThreshold } from '../copilot-usage/budget-alert';
+import { budgetAlertKey, migrateLegacyAlertKey, notifyBudgetThreshold } from '../copilot-usage/budget-alert';
 import { getCopilotBudget } from '../copilot-usage/handler';
 import type { GitHubAccountUsage } from '../types';
 import { githubRequest } from '../../services/github-api';
@@ -110,10 +110,13 @@ export async function checkAllAccountsUsage(
     }),
   );
   // Every tracked account with a budget gets its own 80%/100% threshold alert, once
-  // per month per account; the primary shares the legacy single-account dedupe key.
+  // per month per account. The primary is alerted against the legacy single-account
+  // budget — the Copilot settings setter updates only that key, so a per-account key
+  // left over from the Accounts panel must not drive the primary's alerts here.
   for (const { account, usage } of results) {
     if (!usage.error && usage.configured) {
-      notifyBudgetThreshold(db, usage, { id: account.id, login: account.login, isPrimary: account.isPrimary });
+      const alertUsage = account.isPrimary ? { ...usage, budgetCredits: getCopilotBudget(db) } : usage;
+      notifyBudgetThreshold(db, alertUsage, { id: account.id, login: account.login, isPrimary: account.isPrimary });
     }
   }
   // The primary account's credits are recorded by its own usage check.
@@ -222,9 +225,16 @@ export function registerHandlers(db: SqlJsDatabase): void {
   });
 
   safeHandle('github-accounts:set-primary', (_event, login: unknown) => {
-    if (typeof login !== 'string' || !setPrimaryGitHubLogin(db, login)) {
+    if (typeof login !== 'string') {
       return { ok: false, error: 'Only github.com accounts signed in through Jarvis can be the primary account' };
     }
+    const previousPrimary = getPrimaryGitHubLogin(db);
+    if (!setPrimaryGitHubLogin(db, login)) {
+      return { ok: false, error: 'Only github.com accounts signed in through Jarvis can be the primary account' };
+    }
+    // Alert history is owned per account: hand any legacy single-account alert state
+    // to the previous primary so the switch neither suppresses nor repeats alerts.
+    migrateLegacyAlertKey(db, previousPrimary);
     saveDatabase();
     return { ok: true };
   });
