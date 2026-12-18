@@ -10,6 +10,8 @@ on:
 
 permissions:
   contents: read
+  # Needed to publish the coverage score as a commit status (see below)
+  statuses: write
 
 # Superseded PR runs are cancelled; pushes to main always finish so every commit gets a result
 concurrency:
@@ -59,6 +61,43 @@ jobs:
 
       - name: Test (with coverage)
         run: npm run test:coverage
+
+      - name: Publish coverage score as commit status
+        # A ruleset can only require a check by exact name and pass/fail, never a
+        # numeric score. Publish a stable-named commit status ('coverage/score')
+        # whose state encodes the vitest thresholds (keep in sync with
+        # vitest.config.ts) and whose description carries the actual percentages,
+        # then require 'coverage/score' in the ruleset's required status checks.
+        # Posts to the PR head sha so rulesets evaluate it on the right commit.
+        # if: always() so a below-threshold run still reports its score;
+        # continue-on-error: fork PRs get a read-only token and cannot post statuses.
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          summary=coverage/coverage-summary.json
+          if [ -f "$summary" ]; then
+            read -r state description <<<"$(node -e '
+              const t = require("./coverage/coverage-summary.json").total;
+              const p = (k) => t[k].pct ?? 0;
+              const desc = `lines ${p("lines").toFixed(1)}% functions ${p("functions").toFixed(1)}% branches ${p("branches").toFixed(1)}% statements ${p("statements").toFixed(1)}% (min 80/80/70/80)`;
+              const ok = p("lines") >= 80 && p("functions") >= 80 && p("branches") >= 70 && p("statements") >= 80;
+              console.log(ok ? "success" : "failure", desc);
+            ')"
+          else
+            state=failure
+            description="coverage report missing (tests did not reach coverage)"
+          fi
+          echo "Coverage: $description -> $state"
+          {
+            echo "### Coverage score"
+            echo "$description — $state"
+          } >> "$GITHUB_STEP_SUMMARY"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -X POST \
+            -f state="$state" -f context=coverage/score -f description="$description"
 
       - name: Install headless Chromium for view tests
         run: npx playwright install --with-deps chromium

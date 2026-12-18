@@ -19,7 +19,8 @@ export default defineConfig({
     exclude: ['tests/views/**', 'node_modules/**'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'lcov', 'html'],
+      // json-summary feeds the coverage-score commit status published in CI
+      reporter: ['text', 'lcov', 'html', 'json-summary'],
       include: ['src/**/*.ts'],
       exclude: [
         // Renderer and executable entry points require their host runtime
