@@ -1731,6 +1731,8 @@ export interface JarvisApi {
 
   startGitHubOAuth(opts?: { additional?: boolean }): Promise<OAuthResult>;
 
+  cancelGitHubOAuth(): Promise<{ ok: boolean }>;
+
   getGitHubOAuthStatus(): Promise<OAuthStatus | IpcErrorResponse>;
 
   getDiscoveryStatus(): Promise<{ running: boolean; progress?: DiscoveryProgress }>;

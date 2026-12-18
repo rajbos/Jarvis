@@ -80,6 +80,7 @@ const EXPECTED_CHANNELS = [
   'github:pat-status',
   'github:start-oauth-discovery',
   'github:start-oauth',
+  'github:cancel-oauth',
   'github:get-rate-limit',
   'usage-history:query',
   // claude plugin

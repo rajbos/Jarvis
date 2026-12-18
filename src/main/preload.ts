@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('jarvis', {
     return () => { ipcRenderer.removeListener('chat:error', listener); };
   },
   startGitHubOAuth: (opts?: { additional?: boolean }) => ipcRenderer.invoke('github:start-oauth', opts),
+  cancelGitHubOAuth: () => ipcRenderer.invoke('github:cancel-oauth'),
   getGitHubOAuthStatus: () => ipcRenderer.invoke('github:oauth-status'),
   getDiscoveryStatus: () => ipcRenderer.invoke('github:discovery-status'),
   startPatDiscovery: () => ipcRenderer.invoke('github:start-pat-discovery'),
