@@ -111,9 +111,11 @@ describe('Config plugin — IPC handlers', () => {
     });
 
     it('rejects non-string input without touching the clipboard', () => {
-      const result = callHandler('clipboard:write-text', { text: 'x' });
+      const result = callHandler('clipboard:write-text', { text: 'x' }) as Record<string, unknown>;
       expect(clipboard.writeText).not.toHaveBeenCalled();
-      expect(result).toEqual({ ok: false, error: 'text must be a string' });
+      expect(result.ok).toBe(false);
+      expect(typeof result.error).toBe('string');
+      expect(result.error).toContain('Invalid input');
     });
 
     it('returns an error payload when the clipboard throws', () => {

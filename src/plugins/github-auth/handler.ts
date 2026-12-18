@@ -19,7 +19,9 @@ import { saveDatabase, setConfigValue } from '../../storage/database';
 import { loadConfig, resolveGitHubScopes } from '../../agent/config';
 import { completeOnboardingStep } from '../../agent/onboarding';
 import { startDiscoveryIfAuthed } from '../discovery/handler';
-import { safeHandle, safeSend } from '../ipc-utils';
+import { safeHandle, safeHandleValidated, safeSend } from '../ipc-utils';
+import { githubWebUrlSchema, patSchema } from '../ipc-schemas';
+import { z } from 'zod';
 import { logger } from '../../services/logger';
 import { showSafeNotification } from '../../services/notifications';
 import { getRateLimitHistory, recordRateLimitSample } from '../../services/github-rate-limit-history';
@@ -98,10 +100,8 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
     };
   });
 
-  safeHandle('github:open-url', (_event, url: string) => {
-    if (typeof url === 'string' && /^https:\/\/(?:github\.com|[a-z0-9-]+\.ghe\.com)\//.test(url)) {
-      shell.openExternal(url);
-    }
+  safeHandleValidated('github:open-url', z.tuple([githubWebUrlSchema]), (_event, url) => {
+    shell.openExternal(url);
   });
 
   safeHandle('github:get-run-url-for-check-suite', async (_event, checkSuiteApiUrl: string) => {
@@ -186,7 +186,7 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
     } catch { return null; }
   });
 
-  safeHandle('github:save-pat', async (_event, pat: string) => {
+  safeHandleValidated('github:save-pat', z.tuple([patSchema]), async (_event, pat) => {
     // The stored sign-in's login is enough: a PAT also restores access when its token can't be decrypted.
     const login = getPrimaryGitHubLogin(db);
     if (!login) return { error: 'Not authenticated' };

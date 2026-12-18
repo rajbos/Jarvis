@@ -1,6 +1,7 @@
 import { dialog, BrowserWindow, shell, app } from 'electron';
 import type { Database as SqlJsDatabase } from 'sql.js';
 import path from 'path';
+import { z } from 'zod';
 import { saveDatabase } from '../../storage/database';
 import {
   listOnedriveRoots,
@@ -18,7 +19,8 @@ import {
 } from '../../services/onedrive-onenote-cache';
 import { readUrlShortcut } from '../../services/url-shortcut';
 import { getGroup } from '../../services/groups';
-import { safeHandle } from '../ipc-utils';
+import { safeHandle, safeHandleValidated } from '../ipc-utils';
+import { openExternalUrlSchema } from '../ipc-schemas';
 
 function isPathWithinConfiguredRoot(db: SqlJsDatabase, filePath: string): boolean {
   const resolvedFile = path.resolve(filePath);
@@ -156,10 +158,7 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
     return { pages };
   });
 
-  safeHandle('shell:open-url', (_event, url: string) => {
-    if (typeof url !== 'string') return { ok: false, error: 'url is required' };
-    const safe = url.startsWith('https://') || url.startsWith('http://') || url.startsWith('onenote:');
-    if (!safe) return { ok: false, error: 'Unsupported URL scheme' };
+  safeHandleValidated('shell:open-url', z.tuple([openExternalUrlSchema]), (_event, url) => {
     void shell.openExternal(url);
     return { ok: true };
   });
