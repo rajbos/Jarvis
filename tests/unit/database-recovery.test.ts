@@ -5,7 +5,7 @@ import path from 'path';
 import crypto from 'crypto';
 import initSqlJs, { type Database as SqlJsDatabase } from 'sql.js';
 import { createMemoryDatabase, getDatabase, getDatabaseRecovery, closeDatabase, getConfigValue, setConfigValue } from '../../src/storage/database';
-import { encryptDbFileBytes, isEncryptedDbFile } from '../../src/storage/db-file';
+import { encryptDbFileBytes, decryptDbFileBytes, isEncryptedDbFile } from '../../src/storage/db-file';
 
 describe('Database corruption recovery', { timeout: 20_000 }, () => {
   let template: SqlJsDatabase;
@@ -123,6 +123,24 @@ describe('Database corruption recovery', { timeout: 20_000 }, () => {
     await getDatabase(dbFile);
     expect(fs.readFileSync(bak(1)).equals(before)).toBe(true);
     expect(getDatabaseRecovery()).toBeNull();
+  });
+
+  it('encrypts a legacy plaintext database into its backup during rotation', async () => {
+    // A legacy plaintext database larger than the 100 KB rotation threshold.
+    const SQL = await initSqlJs();
+    const legacy = new SQL.Database();
+    legacy.run('CREATE TABLE t (v TEXT)');
+    legacy.run('INSERT INTO t VALUES (?)', ['p'.repeat(120_000)]);
+    const plainBytes = Buffer.from(legacy.export());
+    legacy.close();
+    fs.writeFileSync(dbFile, plainBytes);
+
+    await getDatabase(dbFile);
+    // The backup must be encrypted, never a plaintext copy of the user's data.
+    const backupBytes = fs.readFileSync(bak(1));
+    expect(isEncryptedDbFile(backupBytes)).toBe(true);
+    // The backup decrypts to the same content as the original plaintext file.
+    expect(decryptDbFileBytes(backupBytes).equals(plainBytes)).toBe(true);
   });
 
   it('throws and leaves every file intact when all of them are bad', async () => {

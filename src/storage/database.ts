@@ -2,8 +2,8 @@ import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import path from 'path';
 import fs from 'fs';
 import { getSchema, USAGE_SAMPLES_TABLE_SQL, CHAT_MESSAGES_TABLE_SQL } from './schema';
-import { encryptDbFileBytes } from './db-file';
-import { backupPath, openDatabaseFile, type DatabaseRecovery } from './db-recovery';
+import { encryptDbFileBytes, isEncryptedDbFile } from './db-file';
+import { backupPath, openDatabaseFile, SQLITE_MAGIC, type DatabaseRecovery } from './db-recovery';
 import { canCleanUpPlaintext, cleanUpPlaintextCopies } from './plaintext-cleanup';
 import { logger } from '../services/logger';
 
@@ -17,10 +17,66 @@ function getDefaultDbPath(): string {
 }
 
 /**
+ * Fsync the directory containing `filePath` so that a rename of a file in it
+ * survives a crash. On Windows this is a no-op (the FS already guarantees
+ * metadata durability); on POSIX it is required for rename durability.
+ */
+function fsyncDirectory(filePath: string): void {
+  try {
+    const dir = path.dirname(filePath);
+    const fd = fs.openSync(dir, 'r');
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    // Directory fsync is best-effort; some filesystems/platforms don't support it.
+  }
+}
+
+/**
+ * Copy `source` to `dest` atomically: read, optionally encrypt (when the source
+ * is a legacy plaintext database), write + fsync a temp file in the same
+ * directory, then rename it over `dest`. A crash mid-copy leaves either the old
+ * complete `dest` or the new complete one, never a truncated hybrid.
+ */
+function copyFileAtomicEncrypted(source: string, dest: string): void {
+  let data: Buffer = Buffer.from(fs.readFileSync(source));
+  // Legacy plaintext databases get encrypted on the way into the backup so a
+  // backup is never a plaintext copy of the user's data.
+  if (!isEncryptedDbFile(data) && data.subarray(0, SQLITE_MAGIC.length).equals(SQLITE_MAGIC)) {
+    data = encryptDbFileBytes(data);
+  }
+  const tmpPath = `${dest}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    const fd = fs.openSync(tmpPath, 'w');
+    try {
+      fs.writeSync(fd, data, 0, data.length, 0);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    renameWithRetry(tmpPath, dest);
+    fsyncDirectory(dest);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      /* best effort cleanup */
+    }
+    throw err;
+  }
+}
+
+/**
  * Keep up to 3 daily rotating backups of the database file.
  * Only rotates when the existing DB file is larger than a freshly-created empty DB
  * (empty sql.js DB is ≈ 4–8 KB; anything with real data is significantly larger).
  * Backups: jarvis.db.bak.1 (newest) … jarvis.db.bak.3 (oldest).
+ * Each rotation step is an atomic copy (temp + fsync + rename) and legacy
+ * plaintext sources are encrypted on the way in, so a backup is never partial
+ * and never plaintext.
  */
 function rotateDatabaseBackup(filePath: string): void {
   if (!fs.existsSync(filePath)) return;
@@ -37,11 +93,12 @@ function rotateDatabaseBackup(filePath: string): void {
     }
 
     // Rotate: .bak.2 → .bak.3, .bak.1 → .bak.2, current → .bak.1
+    // Each step is atomic so a crash mid-rotation never leaves a partial backup.
     const bak2 = backupPath(filePath, 2);
     const bak3 = backupPath(filePath, 3);
-    if (fs.existsSync(bak2)) fs.copyFileSync(bak2, bak3);
-    if (fs.existsSync(bak1)) fs.copyFileSync(bak1, bak2);
-    fs.copyFileSync(filePath, bak1);
+    if (fs.existsSync(bak2)) copyFileAtomicEncrypted(bak2, bak3);
+    if (fs.existsSync(bak1)) copyFileAtomicEncrypted(bak1, bak2);
+    copyFileAtomicEncrypted(filePath, bak1);
     logger.debug('[DB] Daily backup rotated →', bak1);
   } catch (err) {
     logger.warn('[DB] Backup rotation failed (non-fatal):', (err as Error).message);
@@ -1102,8 +1159,9 @@ function renameWithRetry(from: string, to: string, attempts = 6, delayMs = 100):
 
 /**
  * Replace `filePath` atomically: write + fsync a temp file in the same
- * directory, then rename it over the target. A crash mid-write leaves either
- * the old complete file or the new complete file, never a truncated hybrid.
+ * directory, rename it over the target, then fsync the directory so the rename
+ * itself is durable. A crash mid-write leaves either the old complete file or
+ * the new complete file, never a truncated hybrid.
  */
 export function writeFileAtomic(filePath: string, data: Buffer): void {
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
@@ -1116,6 +1174,7 @@ export function writeFileAtomic(filePath: string, data: Buffer): void {
       fs.closeSync(fd);
     }
     renameWithRetry(tmpPath, filePath);
+    fsyncDirectory(filePath);
   } catch (err) {
     try {
       fs.rmSync(tmpPath, { force: true });
