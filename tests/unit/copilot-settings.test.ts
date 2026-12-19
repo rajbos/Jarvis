@@ -45,18 +45,53 @@ describe('readLocalMemorySettings', () => {
     ]);
   });
 
-  it('reads explicit values, prefers settings.json, and shows Insiders only when present', async () => {
+  it('reads explicit values, makes settings.json authoritative, and shows Insiders only when present', async () => {
     write(path.join(home(), '.copilot', 'settings.json'), '{ "theme": "auto" }');
     write(path.join(home(), '.copilot', 'config.json'), '// managed\n{ "memory": false, }');
-    write(path.join(appData(), 'Code', 'User', 'settings.json'), '{ "chat.copilot.memory.enabled": true }');
+    write(path.join(appData(), 'Code', 'User', 'settings.json'), '\uFEFF{ "chat.copilot.memory.enabled": true }');
     write(path.join(appData(), 'Code - Insiders', 'User', 'settings.json'), '{}');
     const res = await readLocalMemorySettings({ homeDir: home(), appDataDir: appData() });
     const cli = res.find((s) => s.client === 'copilot-cli')!;
-    // settings.json has no opinion, config.json does.
-    expect(cli).toMatchObject({ installed: true, value: false, effective: false });
-    expect(cli.file.endsWith('config.json')).toBe(true);
+    // The CLI ignores user settings left in config.json once settings.json exists.
+    expect(cli).toMatchObject({ installed: true, value: null, effective: true });
+    expect(cli.file.endsWith('settings.json')).toBe(true);
     expect(res.find((s) => s.client === 'vscode')).toMatchObject({ installed: true, value: true, effective: true });
     expect(res.find((s) => s.client === 'vscode-insiders')).toMatchObject({ installed: true, value: null, effective: false });
+  });
+
+  it('falls back to config.json only when there is no settings.json', async () => {
+    write(path.join(home(), '.copilot', 'config.json'), '{ "memory": false }');
+    const cli = (await readLocalMemorySettings({ homeDir: home(), appDataDir: null }))[0];
+    expect(cli).toMatchObject({ installed: true, value: false, effective: false });
+    expect(cli.file.endsWith('config.json')).toBe(true);
+  });
+
+  it('reads the CLI settings from an explicit Copilot home', async () => {
+    const copilotHome = path.join(dir, 'custom-copilot');
+    write(path.join(copilotHome, 'settings.json'), '{ "memory": false }');
+    const cli = (await readLocalMemorySettings({ homeDir: home(), copilotHome, appDataDir: null }))[0];
+    expect(cli).toMatchObject({ installed: true, value: false, effective: false, file: path.join(copilotHome, 'settings.json') });
+  });
+
+  it('honors COPILOT_HOME when no home is given', async () => {
+    const copilotHome = path.join(dir, 'env-copilot');
+    write(path.join(copilotHome, 'settings.json'), '{ "memory": false }');
+    vi.stubEnv('COPILOT_HOME', copilotHome);
+    try {
+      const cli = (await readLocalMemorySettings({ appDataDir: null }))[0];
+      expect(cli.file).toBe(path.join(copilotHome, 'settings.json'));
+      expect(cli.effective).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reports an unreadable settings file instead of treating it as missing', async () => {
+    // A directory where the file should be: reading it fails with EISDIR, not ENOENT.
+    fs.mkdirSync(path.join(home(), '.copilot', 'settings.json'), { recursive: true });
+    const cli = (await readLocalMemorySettings({ homeDir: home(), appDataDir: null }))[0];
+    expect(cli.installed).toBe(true);
+    expect(cli.error).toMatch(/Could not read/);
   });
 
   it('reports a parse error without throwing', async () => {

@@ -58,6 +58,8 @@ export function parseJsonc(text: string): unknown {
 
 export interface LocalMemoryOptions {
   homeDir?: string;
+  /** Copilot CLI config directory; defaults to $COPILOT_HOME, else <home>/.copilot. */
+  copilotHome?: string;
   /** Windows %APPDATA%; VS Code user settings live under it. */
   appDataDir?: string | null;
 }
@@ -66,11 +68,14 @@ async function readJsoncFile(file: string): Promise<{ found: boolean; data: Reco
   let text: string;
   try {
     text = await fs.readFile(file, 'utf8');
-  } catch {
-    return { found: false, data: null };
+  } catch (err) {
+    // Only a missing file means "not there"; an unreadable one is reported as such.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { found: false, data: null };
+    return { found: true, data: null, error: `Could not read: ${err instanceof Error ? err.message : String(err)}` };
   }
   try {
-    const parsed = parseJsonc(text);
+    // Editors on Windows may save UTF-8 with a BOM, which JSON.parse rejects.
+    const parsed = parseJsonc(text.replace(/^\uFEFF/, ''));
     return { found: true, data: parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null };
   } catch (err) {
     return { found: true, data: null, error: `Could not parse: ${err instanceof Error ? err.message : String(err)}` };
@@ -91,24 +96,28 @@ export async function readLocalMemorySettings(options: LocalMemoryOptions = {}):
   const appData = options.appDataDir === undefined ? (process.env.APPDATA ?? null) : options.appDataDir;
   const results: CopilotLocalMemorySetting[] = [];
 
-  // Copilot CLI: user settings belong in settings.json; older versions used config.json.
-  const cliDir = path.join(home, '.copilot');
-  const cliFiles = ['settings.json', 'config.json'].map((f) => path.join(cliDir, f));
-  let cli: CopilotLocalMemorySetting = {
-    client: 'copilot-cli', label: 'GitHub Copilot CLI', settingKey: 'memory',
-    file: cliFiles[0], installed: false, value: null, defaultValue: true, effective: true,
-    note: 'Applies to interactive sessions; "copilot -p" runs need --enable-memory.',
-  };
-  for (const file of cliFiles) {
-    const read = await readJsoncFile(file);
-    if (!read.found) continue;
-    const value = boolOrNull(read.data?.memory);
-    // First file wins unless it has no opinion and a later one does.
-    if (!cli.installed || (cli.value === null && value !== null)) {
-      cli = { ...cli, file, installed: true, value, effective: value ?? true, ...(read.error ? { error: read.error } : {}) };
-    }
+  // Copilot CLI: its config directory is $COPILOT_HOME when set (an explicit
+  // homeDir, as in tests, pins it under that home instead).
+  const cliDir = options.copilotHome
+    ?? (options.homeDir === undefined && process.env.COPILOT_HOME ? process.env.COPILOT_HOME : path.join(home, '.copilot'));
+  // settings.json is authoritative: the CLI ignores user settings left in
+  // config.json. Only a CLI that has no settings.json yet (an older version)
+  // still reads them from config.json.
+  const settingsFile = path.join(cliDir, 'settings.json');
+  const legacyFile = path.join(cliDir, 'config.json');
+  let cliFile = settingsFile;
+  let read = await readJsoncFile(settingsFile);
+  if (!read.found) {
+    const legacy = await readJsoncFile(legacyFile);
+    if (legacy.found) { cliFile = legacyFile; read = legacy; }
   }
-  results.push(cli);
+  const cliValue = boolOrNull(read.data?.memory);
+  results.push({
+    client: 'copilot-cli', label: 'GitHub Copilot CLI', settingKey: 'memory',
+    file: cliFile, installed: read.found, value: cliValue, defaultValue: true, effective: cliValue ?? true,
+    note: 'Applies to interactive sessions; "copilot -p" runs need --enable-memory.',
+    ...(read.error ? { error: read.error } : {}),
+  });
 
   // VS Code (stable and Insiders): settings.json under %APPDATA%.
   if (appData) {
