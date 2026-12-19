@@ -19,6 +19,7 @@ import {
   exchangeCodeForToken,
   type ClaudeCredentials,
   type PkcePair,
+  type ClaudeRateLimitProbe,
 } from '../../services/claude';
 import { getConfigValue, setConfigValue, saveDatabase } from '../../storage/database';
 import { encrypt, decryptSecret, getEncryptionKey } from '../../storage/encryption';
@@ -33,6 +34,67 @@ const KEY_SUBSCRIPTION = 'claude_subscription_type';
 
 // Logged once per process: the poll loop would otherwise repeat it every minute.
 let warnedUndecryptable = false;
+
+// Tracks token validity transitions so we can log and notify when a previously
+// valid token becomes invalid (HTTP 401). null = unknown (first check).
+let wasTokenValid: boolean | null = null;
+
+/**
+ * Whether a probe's HTTP status says anything about the token.
+ * 2xx (success) and 429 (rate-limited, so authenticated) confirm it is valid;
+ * 401 confirms it was rejected. Anything else — network failure (0), 400, 403,
+ * 404, 5xx — is inconclusive and must not change the recorded state.
+ */
+function probeVerdict(status: number): 'valid' | 'invalid' | 'inconclusive' {
+  if ((status >= 200 && status < 300) || status === 429) return 'valid';
+  if (status === 401) return 'invalid';
+  return 'inconclusive';
+}
+
+/** Forget the recorded validity: after a disconnect the next check starts fresh. */
+function resetTokenValidity(): void {
+  wasTokenValid = null;
+}
+
+/** Test hook: reset module-level validity state between tests. */
+export function _resetClaudeTokenValidityForTests(): void {
+  resetTokenValidity();
+}
+
+/**
+ * Records the outcome of a token check. Logs and notifies on transitions:
+ * - valid → invalid: warn log + user notification (once per transition)
+ * - invalid → valid: info log (recovered after re-auth)
+ * Inconclusive outcomes preserve the previous state. Returns the current state.
+ *
+ * `reason` describes how invalidity was confirmed, for the log line.
+ */
+function recordTokenValidity(verdict: 'valid' | 'invalid' | 'inconclusive', reason = 'HTTP 401'): boolean | null {
+  if (verdict === 'inconclusive') return wasTokenValid;
+
+  const isValid = verdict === 'valid';
+  if (wasTokenValid === null) {
+    wasTokenValid = isValid;
+    logger.info(`[Claude] Initial token validity: ${isValid ? 'valid' : `invalid (${reason})`}`);
+    return wasTokenValid;
+  }
+  if (wasTokenValid && !isValid) {
+    logger.warn(`[Claude] Token invalidated (${reason}) — re-authentication required`);
+    showSafeNotification(
+      'Jarvis — Claude sign-in expired',
+      'Your Claude account connection is no longer valid. Open the Claude panel to sign in again.',
+      { tag: '[Claude]' },
+    );
+    wasTokenValid = false;
+    return wasTokenValid;
+  }
+  if (!wasTokenValid && isValid) {
+    logger.info('[Claude] Token valid again after re-authentication');
+    wasTokenValid = true;
+    return wasTokenValid;
+  }
+  return wasTokenValid;
+}
 
 function loadStoredCredentials(db: SqlJsDatabase): ClaudeCredentials | null {
   const encAccess = getConfigValue(db, KEY_ACCESS);
@@ -94,28 +156,99 @@ function clearStoredCredentials(db: SqlJsDatabase): void {
  */
 export async function resolveAccessToken(
   db: SqlJsDatabase,
-): Promise<{ token: string; source: 'stored' | 'claude-code'; subscriptionType?: string; expiresAt?: number } | null> {
+): Promise<ResolvedClaudeToken | null> {
+  const result = await resolveAccessTokenDetailed(db);
+  return result.resolved;
+}
+
+type ResolvedClaudeToken = { token: string; source: 'stored' | 'claude-code'; subscriptionType?: string; expiresAt?: number };
+
+/**
+ * Why no token could be resolved:
+ * - `none`: no credentials at all (never connected, or disconnected).
+ * - `expired`: credentials exist but are past their expiry and have no refresh token.
+ * - `refresh-rejected`: the token endpoint refused the refresh token.
+ * - `refresh-unavailable`: the refresh failed for a transient reason (network, 5xx).
+ */
+type UnresolvedReason = 'none' | 'expired' | 'refresh-rejected' | 'refresh-unavailable';
+
+type ResolveResult =
+  | { resolved: ResolvedClaudeToken; reason?: undefined }
+  | { resolved: null; reason: UnresolvedReason };
+
+/** Same lookup order as {@link resolveAccessToken}, but says why it failed. */
+async function resolveAccessTokenDetailed(db: SqlJsDatabase): Promise<ResolveResult> {
   const stored = loadStoredCredentials(db);
   if (stored && isTokenPotentiallyUsable(stored.expiresAt)) {
-    return { token: stored.accessToken, source: 'stored', subscriptionType: stored.subscriptionType, expiresAt: stored.expiresAt };
+    return { resolved: { token: stored.accessToken, source: 'stored', subscriptionType: stored.subscriptionType, expiresAt: stored.expiresAt } };
   }
 
   const fromFile = loadClaudeCodeCredentials();
   if (fromFile && isTokenPotentiallyUsable(fromFile.expiresAt)) {
-    return { token: fromFile.accessToken, source: 'claude-code', subscriptionType: fromFile.subscriptionType, expiresAt: fromFile.expiresAt };
+    return { resolved: { token: fromFile.accessToken, source: 'claude-code', subscriptionType: fromFile.subscriptionType, expiresAt: fromFile.expiresAt } };
   }
 
   const refreshToken = stored?.refreshToken ?? fromFile?.refreshToken;
   if (refreshToken) {
     const refreshed = await refreshClaudeToken(refreshToken);
-    if (refreshed) {
-      const creds: ClaudeCredentials = { ...refreshed, subscriptionType: fromFile?.subscriptionType ?? stored?.subscriptionType };
+    if (refreshed.outcome === 'refreshed') {
+      const creds: ClaudeCredentials = { ...refreshed.token, subscriptionType: fromFile?.subscriptionType ?? stored?.subscriptionType };
       storeCredentials(db, creds);
-      return { token: creds.accessToken, source: 'stored', subscriptionType: creds.subscriptionType, expiresAt: creds.expiresAt };
+      return { resolved: { token: creds.accessToken, source: 'stored', subscriptionType: creds.subscriptionType, expiresAt: creds.expiresAt } };
+    }
+    return { resolved: null, reason: refreshed.outcome === 'rejected' ? 'refresh-rejected' : 'refresh-unavailable' };
+  }
+
+  return { resolved: null, reason: stored || fromFile ? 'expired' : 'none' };
+}
+
+type ProbeResult =
+  | { kind: 'probed'; token: string; probe: ClaudeRateLimitProbe }
+  | { kind: 'unresolved'; reason: UnresolvedReason };
+
+/**
+ * Resolves a token and probes it, retrying once on 401 with fresh credentials.
+ * Shared by the IPC rate-limit handler and the background validity check so
+ * both apply the same recovery path before recording validity.
+ */
+async function probeTokenWithRetry(db: SqlJsDatabase): Promise<ProbeResult> {
+  const first = await resolveAccessTokenDetailed(db);
+  if (!first.resolved) return { kind: 'unresolved', reason: first.reason };
+
+  let token = first.resolved.token;
+  let probe = await checkClaudeRateLimit(token);
+
+  // An expired token can slip past the skew check (clock drift); refresh once and retry.
+  if (probe.status === 401) {
+    clearStoredCredentials(db);
+    const retried = await resolveAccessTokenDetailed(db);
+    if (retried.resolved && retried.resolved.token !== first.resolved.token) {
+      token = retried.resolved.token;
+      probe = await checkClaudeRateLimit(token);
     }
   }
 
-  return null;
+  return { kind: 'probed', token, probe };
+}
+
+/**
+ * Records validity for a check where no token could be resolved. A rejected
+ * refresh token or expired credentials without one confirm invalidity; a
+ * transient refresh failure is inconclusive; no credentials at all means the
+ * account is not connected, so monitoring starts over.
+ */
+function recordUnresolved(reason: UnresolvedReason): boolean | null {
+  switch (reason) {
+    case 'refresh-rejected':
+      return recordTokenValidity('invalid', 'refresh token rejected');
+    case 'expired':
+      return recordTokenValidity('invalid', 'token expired, no refresh token');
+    case 'refresh-unavailable':
+      return recordTokenValidity('inconclusive');
+    case 'none':
+      resetTokenValidity();
+      return null;
+  }
 }
 
 export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWindow | null): void {
@@ -149,8 +282,9 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
   safeHandle('claude:rate-limit', async () => {
     const fetchedAt = new Date().toISOString();
     try {
-      const resolved = await resolveAccessToken(db);
-      if (!resolved) {
+      const result = await probeTokenWithRetry(db);
+      if (result.kind === 'unresolved') {
+        recordUnresolved(result.reason);
         return {
           configured: false,
           limited: false,
@@ -162,18 +296,11 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
         };
       }
 
-      let token = resolved.token;
-      let probe = await checkClaudeRateLimit(token);
-
-      // An expired token can slip past the skew check (clock drift); refresh once and retry.
-      if (probe.status === 401) {
-        clearStoredCredentials(db);
-        const retried = await resolveAccessToken(db);
-        if (retried && retried.token !== resolved.token) {
-          token = retried.token;
-          probe = await checkClaudeRateLimit(token);
-        }
-      }
+      const { token, probe } = result;
+      // Record validity once, after the retry — the final probe outcome is
+      // the authoritative signal (avoids false notifications when a retry
+      // recovers automatically).
+      recordTokenValidity(probeVerdict(probe.status));
 
       // Extra usage + cloud session credits come from the usage endpoint;
       // a failure there must not hide the rate-limit result.
@@ -221,6 +348,8 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
 
   safeHandle('claude:disconnect', () => {
     clearStoredCredentials(db);
+    // An intentional disconnect is not an invalidation: start monitoring over.
+    resetTokenValidity();
     return { ok: true };
   });
 
@@ -266,6 +395,41 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
     storeCredentials(db, creds);
     return { ok: true };
   });
+}
+
+/**
+ * Probes the Claude token and records validity transitions (logging + notification).
+ * Called by the background task scheduler for periodic token health checks.
+ * Uses the same recovery/retry path as the IPC rate-limit handler.
+ * Returns a summary of the probe outcome.
+ */
+export async function checkClaudeTokenValidity(
+  db: SqlJsDatabase,
+): Promise<{ configured: boolean; valid: boolean | null; limited: boolean; error?: string }> {
+  const result = await probeTokenWithRetry(db);
+  if (result.kind === 'unresolved') {
+    if (result.reason === 'none') {
+      recordUnresolved(result.reason);
+      return { configured: false, valid: null, limited: false };
+    }
+    const valid = recordUnresolved(result.reason);
+    // A transient refresh failure is a failed check, not a result.
+    if (result.reason === 'refresh-unavailable') {
+      return { configured: true, valid, limited: false, error: 'Token refresh failed (network or server error)' };
+    }
+    return { configured: true, valid, limited: false };
+  }
+
+  const verdict = probeVerdict(result.probe.status);
+  const valid = recordTokenValidity(verdict);
+  return {
+    configured: true,
+    valid,
+    limited: result.probe.limited,
+    // A confirmed answer (valid or 401) is a successful check; anything else
+    // is surfaced as an error so the scheduler records the check as failed.
+    error: verdict === 'inconclusive' ? (result.probe.error ?? `HTTP ${result.probe.status}`) : undefined,
+  };
 }
 
 /** Store the windows' utilization (as % used) for the status-bar history dialog. */

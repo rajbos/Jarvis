@@ -96,11 +96,25 @@ export interface RefreshedClaudeToken {
 }
 
 /**
- * Exchange a refresh token for a new access token. Tries both known token
- * endpoints. Returns null when the refresh fails (caller should re-read the
- * credentials file or prompt re-auth via Claude Code).
+ * Outcome of a refresh-token exchange.
+ * - `refreshed`: a new access token was issued.
+ * - `rejected`: the token endpoint refused the refresh token (HTTP 400/401/403,
+ *   e.g. `invalid_grant`) — the user has to sign in again.
+ * - `unavailable`: no endpoint gave a usable answer (network error, 5xx, 429,
+ *   unexpected body) — the refresh token may still be fine; try again later.
  */
-export async function refreshClaudeToken(refreshToken: string): Promise<RefreshedClaudeToken | null> {
+export type ClaudeTokenRefreshResult =
+  | { outcome: 'refreshed'; token: RefreshedClaudeToken }
+  | { outcome: 'rejected' }
+  | { outcome: 'unavailable' };
+
+/**
+ * Exchange a refresh token for a new access token. Tries both known token
+ * endpoints. A rejection from any endpoint means the refresh token is no
+ * longer accepted; other failures are reported as `unavailable`.
+ */
+export async function refreshClaudeToken(refreshToken: string): Promise<ClaudeTokenRefreshResult> {
+  let rejected = false;
   for (const endpoint of TOKEN_ENDPOINTS) {
     try {
       const res = await fetch(endpoint, {
@@ -112,19 +126,25 @@ export async function refreshClaudeToken(refreshToken: string): Promise<Refreshe
           client_id: CLAUDE_OAUTH_CLIENT_ID,
         }),
       });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 401 || res.status === 403) rejected = true;
+        continue;
+      }
       const data = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
       if (!data.access_token) continue;
       return {
-        accessToken: data.access_token,
-        refreshToken: data.refresh_token ?? refreshToken,
-        expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
+        outcome: 'refreshed',
+        token: {
+          accessToken: data.access_token,
+          refreshToken: data.refresh_token ?? refreshToken,
+          expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
+        },
       };
     } catch {
       // try the next endpoint
     }
   }
-  return null;
+  return { outcome: rejected ? 'rejected' : 'unavailable' };
 }
 
 // ── OAuth (PKCE) sign-in ──────────────────────────────────────────────────────

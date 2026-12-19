@@ -45,20 +45,55 @@ vi.mock('../../src/services/claude', () => ({
   exchangeCodeForToken: vi.fn(),
 }));
 
-import { registerHandlers } from '../../src/plugins/claude/handler';
+vi.mock('../../src/services/notifications', () => ({
+  showSafeNotification: vi.fn(() => true),
+}));
+
+import {
+  registerHandlers,
+  checkClaudeTokenValidity,
+  _resetClaudeTokenValidityForTests,
+} from '../../src/plugins/claude/handler';
 import {
   loadClaudeCodeCredentials,
+  refreshClaudeToken,
   checkClaudeRateLimit,
   isTokenPotentiallyUsable,
   parseAuthorizationCode,
   exchangeCodeForToken,
+  type ClaudeRateLimitProbe,
 } from '../../src/services/claude';
+import { showSafeNotification } from '../../src/services/notifications';
 
 const mockLoadClaudeCodeCredentials = vi.mocked(loadClaudeCodeCredentials);
+const mockRefreshClaudeToken = vi.mocked(refreshClaudeToken);
 const mockCheckClaudeRateLimit = vi.mocked(checkClaudeRateLimit);
 const mockIsTokenPotentiallyUsable = vi.mocked(isTokenPotentiallyUsable);
 const mockParseAuthorizationCode = vi.mocked(parseAuthorizationCode);
 const mockExchangeCodeForToken = vi.mocked(exchangeCodeForToken);
+const mockShowSafeNotification = vi.mocked(showSafeNotification);
+
+function probe(status: number, extra: Partial<ClaudeRateLimitProbe> = {}): ClaudeRateLimitProbe {
+  return {
+    status,
+    limited: status === 429,
+    resetAt: null,
+    retryAfterSec: null,
+    fiveHour: null,
+    sevenDay: null,
+    ...(status >= 400 && status !== 429 ? { error: `HTTP ${status}` } : {}),
+    ...extra,
+  };
+}
+
+function fileCreds(accessToken: string) {
+  return { accessToken, refreshToken: 'refresh-token', expiresAt: Date.now() + 3_600_000 };
+}
+
+/** Number of "sign-in expired" notifications shown so far. */
+function expiryNotifications(): number {
+  return mockShowSafeNotification.mock.calls.filter(([title]) => String(title).includes('sign-in expired')).length;
+}
 
 // ── Helper ────────────────────────────────────────────────────────────────────
 
@@ -85,6 +120,7 @@ describe('Claude plugin — IPC handlers', () => {
 
     mockLoadClaudeCodeCredentials.mockReturnValue(null);
     mockIsTokenPotentiallyUsable.mockReturnValue(false);
+    _resetClaudeTokenValidityForTests();
 
     registerHandlers(db, () => null);
   });
@@ -130,6 +166,149 @@ describe('Claude plugin — IPC handlers', () => {
 
       const result = await callHandler('claude:complete-oauth', 'pasted-code');
       expect(result).toEqual({ ok: false, error: 'network exploded' });
+    });
+  });
+
+  // ── Token validity monitoring ────────────────────────────────────────────
+
+  describe('checkClaudeTokenValidity', () => {
+    beforeEach(() => {
+      mockLoadClaudeCodeCredentials.mockReturnValue(fileCreds('file-token'));
+      mockIsTokenPotentiallyUsable.mockReturnValue(true);
+    });
+
+    it('reports not configured and does not notify when there are no credentials', async () => {
+      mockLoadClaudeCodeCredentials.mockReturnValue(null);
+      const result = await checkClaudeTokenValidity(db);
+      expect(result).toEqual({ configured: false, valid: null, limited: false });
+      expect(mockCheckClaudeRateLimit).not.toHaveBeenCalled();
+      expect(expiryNotifications()).toBe(0);
+    });
+
+    it('does not notify on an initial 401 or on repeated 401s', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValue(probe(401));
+      expect((await checkClaudeTokenValidity(db)).valid).toBe(false);
+      expect((await checkClaudeTokenValidity(db)).valid).toBe(false);
+      expect(expiryNotifications()).toBe(0);
+    });
+
+    it('notifies exactly once on a valid → invalid transition', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      expect((await checkClaudeTokenValidity(db)).valid).toBe(true);
+
+      mockCheckClaudeRateLimit.mockResolvedValue(probe(401));
+      const result = await checkClaudeTokenValidity(db);
+      expect(result.valid).toBe(false);
+      // A confirmed 401 is a successful check, not a failed one.
+      expect(result.error).toBeUndefined();
+      await checkClaudeTokenValidity(db);
+      expect(expiryNotifications()).toBe(1);
+    });
+
+    it('treats a 429 as authenticated', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValue(probe(429));
+      const result = await checkClaudeTokenValidity(db);
+      expect(result).toMatchObject({ configured: true, valid: true, limited: true });
+      expect(result.error).toBeUndefined();
+    });
+
+    it('recovers after re-authentication and notifies again on the next invalidation', async () => {
+      mockCheckClaudeRateLimit
+        .mockResolvedValueOnce(probe(200))
+        .mockResolvedValueOnce(probe(401))
+        .mockResolvedValueOnce(probe(200))
+        .mockResolvedValueOnce(probe(401));
+      expect((await checkClaudeTokenValidity(db)).valid).toBe(true);
+      expect((await checkClaudeTokenValidity(db)).valid).toBe(false);
+      expect((await checkClaudeTokenValidity(db)).valid).toBe(true);
+      expect((await checkClaudeTokenValidity(db)).valid).toBe(false);
+      expect(expiryNotifications()).toBe(2);
+    });
+
+    it.each([0, 400, 403, 404, 503])('preserves the previous state and reports an error for HTTP %i', async (status) => {
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(status, status === 0 ? { error: 'fetch failed' } : {}));
+      const result = await checkClaudeTokenValidity(db);
+      expect(result.valid).toBe(true);
+      expect(result.error).toBeTruthy();
+      expect(expiryNotifications()).toBe(0);
+    });
+
+    it('does not re-arm the notification on an inconclusive probe between 401s', async () => {
+      mockCheckClaudeRateLimit
+        .mockResolvedValueOnce(probe(200))
+        .mockResolvedValueOnce(probe(401))
+        .mockResolvedValueOnce(probe(403))
+        .mockResolvedValueOnce(probe(503))
+        .mockResolvedValueOnce(probe(401));
+      for (let i = 0; i < 5; i++) await checkClaudeTokenValidity(db);
+      expect(expiryNotifications()).toBe(1);
+    });
+
+    it('does not notify when a 401 is recovered by the retry with a fresh token', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      // The first lookup returns the stale token, the retry a replacement.
+      mockLoadClaudeCodeCredentials
+        .mockReturnValueOnce(fileCreds('stale-token'))
+        .mockReturnValueOnce(fileCreds('fresh-token'));
+      mockCheckClaudeRateLimit.mockImplementation(async (token: string) =>
+        probe(token === 'stale-token' ? 401 : 200),
+      );
+
+      const result = await checkClaudeTokenValidity(db);
+      expect(mockCheckClaudeRateLimit).toHaveBeenCalledWith('stale-token');
+      expect(mockCheckClaudeRateLimit).toHaveBeenCalledWith('fresh-token');
+      expect(result.valid).toBe(true);
+      expect(expiryNotifications()).toBe(0);
+    });
+
+    it('marks the token invalid and notifies when the refresh token is rejected', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      mockIsTokenPotentiallyUsable.mockReturnValue(false);
+      mockRefreshClaudeToken.mockResolvedValue({ outcome: 'rejected' });
+      const result = await checkClaudeTokenValidity(db);
+      expect(result).toMatchObject({ configured: true, valid: false });
+      expect(result.error).toBeUndefined();
+      expect(expiryNotifications()).toBe(1);
+    });
+
+    it('preserves validity and reports an error when the refresh fails transiently', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      mockIsTokenPotentiallyUsable.mockReturnValue(false);
+      mockRefreshClaudeToken.mockResolvedValue({ outcome: 'unavailable' });
+      const result = await checkClaudeTokenValidity(db);
+      expect(result.valid).toBe(true);
+      expect(result.error).toBeTruthy();
+      expect(expiryNotifications()).toBe(0);
+    });
+
+    it('starts monitoring over after a disconnect, so the next 401 does not notify', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      callHandler('claude:disconnect');
+
+      mockCheckClaudeRateLimit.mockResolvedValue(probe(401));
+      await checkClaudeTokenValidity(db);
+      expect(expiryNotifications()).toBe(0);
+    });
+
+    it('shares state with the claude:rate-limit handler', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await callHandler('claude:rate-limit');
+
+      mockCheckClaudeRateLimit.mockResolvedValue(probe(401));
+      await checkClaudeTokenValidity(db);
+      await callHandler('claude:rate-limit');
+      expect(expiryNotifications()).toBe(1);
     });
   });
 });
