@@ -16,7 +16,9 @@ import { openIndexDatabase, searchIndexedFiles } from '../../services/local-file
 import { semanticSearchLocalFiles } from '../../services/semantic-search';
 import { checkOllama, embedTexts, pickEmbedModel } from '../../services/ollama';
 import fs from 'node:fs';
-import { safeHandle, safeSend } from '../ipc-utils';
+import { safeHandle, safeHandleValidated, safeSend } from '../ipc-utils';
+import { absolutePathSchema } from '../ipc-schemas';
+import { z } from 'zod';
 import { logger } from '../../services/logger';
 import { openTerminal, resolveDirectory } from '../../services/process-launch';
 import { findPruneCandidates, pruneBranches, type PruneDeps } from '../../services/branch-prune';
@@ -222,8 +224,7 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
     return listLocalReposForFolder(db, folderPath);
   });
 
-  safeHandle('local:open-folder', (_event, folderPath: string) => {
-    if (typeof folderPath !== 'string' || folderPath.length === 0) return;
+  safeHandleValidated('local:open-folder', z.tuple([absolutePathSchema]), (_event, folderPath) => {
     void shell.openPath(folderPath);
   });
 
@@ -243,8 +244,7 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
     return { results };
   });
 
-  safeHandle('local:open-terminal', (_event, folderPath: string) => {
-    if (typeof folderPath !== 'string' || folderPath.length === 0) return;
+  safeHandleValidated('local:open-terminal', z.tuple([absolutePathSchema]), (_event, folderPath) => {
     openTerminalInFolder(folderPath);
   });
 }

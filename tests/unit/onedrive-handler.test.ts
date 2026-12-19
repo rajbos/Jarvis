@@ -321,12 +321,16 @@ describe('OneDrive plugin — IPC handlers', () => {
   describe('shell:open-url', () => {
     it('returns error for non-string url', () => {
       const result = callHandler('shell:open-url', 42) as Record<string, unknown>;
-      expect(result).toEqual({ ok: false, error: 'url is required' });
+      expect(result.ok).toBe(false);
+      expect(typeof result.error).toBe('string');
+      expect(result.error).toContain('Invalid input');
     });
 
     it('returns error for an unsupported URL scheme', () => {
       const result = callHandler('shell:open-url', 'ftp://example.com') as Record<string, unknown>;
-      expect(result).toEqual({ ok: false, error: 'Unsupported URL scheme' });
+      expect(result.ok).toBe(false);
+      expect(typeof result.error).toBe('string');
+      expect(result.error).toContain('Unsupported URL scheme');
     });
 
     it('opens https URLs', () => {

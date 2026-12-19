@@ -4,15 +4,15 @@ import type { Database as SqlJsDatabase } from 'sql.js';
 import type { BrowserWindow } from 'electron';
 import { loadConfig, saveConfig } from '../../agent/config';
 import { getAboutInfo } from '../../services/about';
-import { safeHandle } from '../ipc-utils';
+import { safeHandle, safeHandleValidated } from '../ipc-utils';
+import { z } from 'zod';
 
 export function registerHandlers(_db: SqlJsDatabase, _getWindow: () => BrowserWindow | null): void {
   safeHandle('app:get-system-locale', () => app.getSystemLocale());
 
   // Renderer copy buttons go through here: navigator.clipboard needs the
   // clipboard-sanitized-write permission, which the app's permission handler denies.
-  safeHandle('clipboard:write-text', (_event, text: unknown) => {
-    if (typeof text !== 'string') return { ok: false, error: 'text must be a string' };
+  safeHandleValidated('clipboard:write-text', z.tuple([z.string()]), (_event, text) => {
     clipboard.writeText(text);
     return { ok: true };
   });

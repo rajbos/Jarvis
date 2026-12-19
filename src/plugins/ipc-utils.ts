@@ -1,4 +1,5 @@
 import { ipcMain, type BrowserWindow, type WebContents } from 'electron';
+import { z, type ZodTuple } from 'zod';
 import { logger } from '../services/logger';
 
 export type IpcErrorResponse = { ok: false; error: string };
@@ -25,6 +26,32 @@ export function safeHandle(channel: string, handler: IpcHandler): void {
       logger.error(`[IPC] ${channel} failed:`, error);
       return { ok: false, error: errorMessage(error) } satisfies IpcErrorResponse;
     }
+  });
+}
+
+/**
+ * Register an IPC handler that validates its arguments against a zod tuple
+ * schema before calling the handler. On validation failure, returns an
+ * `{ ok: false, error }` payload and does not invoke the handler.
+ *
+ * The schema should describe the positional arguments (excluding the event):
+ *   safeHandleValidated('my:channel', z.tuple([z.string()]), (event, name) => { ... })
+ */
+export function safeHandleValidated<Schema extends ZodTuple>(
+  channel: string,
+  schema: Schema,
+  handler: (event: Electron.IpcMainInvokeEvent, ...args: z.infer<Schema>) => unknown,
+): void {
+  safeHandle(channel, (event, ...rawArgs) => {
+    const result = schema.safeParse(rawArgs);
+    if (!result.success) {
+      const issues = result.error.issues
+        .map((issue) => `${issue.path.join('.') || 'args'}: ${issue.message}`)
+        .join('; ');
+      logger.warn(`[IPC] ${channel} validation failed: ${issues}`);
+      return { ok: false, error: `Invalid input: ${issues}` } satisfies IpcErrorResponse;
+    }
+    return handler(event, ...(result.data as z.infer<Schema>));
   });
 }
 
