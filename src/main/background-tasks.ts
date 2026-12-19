@@ -182,6 +182,7 @@ export function createBackgroundTaskScheduler(
     run: async () => {
       const result = await checkClaudeTokenValidity(db);
       if (!result.configured) return { skipped: true, reason: 'Claude not connected' };
+      if (result.error) throw new Error(result.error);
       return { valid: result.valid, limited: result.limited };
     },
   });

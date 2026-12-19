@@ -19,6 +19,7 @@ import {
   exchangeCodeForToken,
   type ClaudeCredentials,
   type PkcePair,
+  type ClaudeRateLimitProbe,
 } from '../../services/claude';
 import { getConfigValue, setConfigValue, saveDatabase } from '../../storage/database';
 import { encrypt, decryptSecret, getEncryptionKey } from '../../storage/encryption';
@@ -43,11 +44,16 @@ let wasTokenValid: boolean | null = null;
  * - valid → invalid: warn log + user notification
  * - invalid → valid: info log (recovered after re-auth)
  * Returns the current validity state.
+ *
+ * Only 2xx (success) and 429 (rate-limited but authenticated) confirm validity.
+ * 401 confirms invalidity. 5xx and 0 (network/server errors) are inconclusive —
+ * the previous state is preserved.
  */
 function recordTokenValidity(probe: { status: number; error?: string }): boolean | null {
-  // status 0 = network error, not a validity signal — don't change state
-  if (probe.status === 0) return wasTokenValid;
+  // Inconclusive: network error (0) or server error (5xx) — preserve state
+  if (probe.status === 0 || (probe.status >= 500 && probe.status < 600)) return wasTokenValid;
 
+  // 2xx = authenticated, 429 = authenticated but rate-limited, 401 = rejected
   const isValid = probe.status !== 401;
   if (wasTokenValid === null) {
     wasTokenValid = isValid;
@@ -156,6 +162,36 @@ export async function resolveAccessToken(
   return null;
 }
 
+/**
+ * Resolves a token and probes it, retrying once on 401 with fresh credentials.
+ * Shared by the IPC rate-limit handler and the background validity check so
+ * both apply the same recovery path before recording validity.
+ *
+ * Returns null when no token can be resolved (not connected, or refresh failed
+ * due to a transient error — not a confirmed rejection).
+ */
+async function probeTokenWithRetry(
+  db: SqlJsDatabase,
+): Promise<{ token: string; probe: ClaudeRateLimitProbe } | null> {
+  const resolved = await resolveAccessToken(db);
+  if (!resolved) return null;
+
+  let token = resolved.token;
+  let probe = await checkClaudeRateLimit(token);
+
+  // An expired token can slip past the skew check (clock drift); refresh once and retry.
+  if (probe.status === 401) {
+    clearStoredCredentials(db);
+    const retried = await resolveAccessToken(db);
+    if (retried && retried.token !== resolved.token) {
+      token = retried.token;
+      probe = await checkClaudeRateLimit(token);
+    }
+  }
+
+  return { token, probe };
+}
+
 export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWindow | null): void {
   // Tracks the previous probe outcome so we can notify once when the limit lifts.
   let wasLimited = false;
@@ -187,8 +223,8 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
   safeHandle('claude:rate-limit', async () => {
     const fetchedAt = new Date().toISOString();
     try {
-      const resolved = await resolveAccessToken(db);
-      if (!resolved) {
+      const result = await probeTokenWithRetry(db);
+      if (!result) {
         return {
           configured: false,
           limited: false,
@@ -200,20 +236,11 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
         };
       }
 
-      let token = resolved.token;
-      let probe = await checkClaudeRateLimit(token);
+      const { token, probe } = result;
+      // Record validity once, after the retry — the final probe outcome is
+      // the authoritative signal (avoids false notifications when a retry
+      // recovers automatically).
       recordTokenValidity(probe);
-
-      // An expired token can slip past the skew check (clock drift); refresh once and retry.
-      if (probe.status === 401) {
-        clearStoredCredentials(db);
-        const retried = await resolveAccessToken(db);
-        if (retried && retried.token !== resolved.token) {
-          token = retried.token;
-          probe = await checkClaudeRateLimit(token);
-          recordTokenValidity(probe);
-        }
-      }
 
       // Extra usage + cloud session credits come from the usage endpoint;
       // a failure there must not hide the rate-limit result.
@@ -311,23 +338,26 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
 /**
  * Probes the Claude token and records validity transitions (logging + notification).
  * Called by the background task scheduler for periodic token health checks.
+ * Uses the same recovery/retry path as the IPC rate-limit handler.
  * Returns a summary of the probe outcome.
  */
 export async function checkClaudeTokenValidity(
   db: SqlJsDatabase,
 ): Promise<{ configured: boolean; valid: boolean | null; limited: boolean; error?: string }> {
-  const resolved = await resolveAccessToken(db);
-  if (!resolved) {
-    recordTokenValidity({ status: 401 });
-    return { configured: false, valid: false, limited: false, error: 'No usable token' };
+  const result = await probeTokenWithRetry(db);
+  if (!result) {
+    // No token could be resolved — this may be a transient failure (network,
+    // refresh error) or an intentional disconnect, not a confirmed rejection.
+    // Preserve the previous validity state; only a confirmed 401 from a probe
+    // should mark the token invalid.
+    return { configured: false, valid: wasTokenValid, limited: false, error: 'No usable token' };
   }
-  const probe = await checkClaudeRateLimit(resolved.token);
-  const valid = recordTokenValidity(probe);
+  const valid = recordTokenValidity(result.probe);
   return {
     configured: true,
     valid,
-    limited: probe.limited,
-    error: probe.error,
+    limited: result.probe.limited,
+    error: result.probe.error,
   };
 }
 
