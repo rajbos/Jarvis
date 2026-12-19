@@ -19,6 +19,10 @@
 //   Claude desktop   No per-session link exists; claude://code/new?folder&q opens
 //                    a new Claude Code session in the same folder with the prompt
 //                    prefilled (the user presses Enter).
+//   Mistral Vibe     No link or command reaches a session; the prompt goes on the
+//                    clipboard. A session started by another one (an orchestrator)
+//                    gets a prompt for that orchestrator instead, so it steers its
+//                    own sub-session; otherwise the prompt is for the session itself.
 
 import type { ActiveSessionEntry, AgentActionKind, PrReadiness } from '../plugins/types';
 import { isSafeTerminalArg } from './process-launch';
@@ -35,6 +39,7 @@ export type AgentActionPlan =
   | { kind: 'session-message'; sessionId: string; content: string; description: string; prompt: string }
   | { kind: 'terminal'; file: string; args: string[]; cwd: string | null; description: string; prompt: string | null; copyPrompt: boolean }
   | { kind: 'pr-comment'; repoFullName: string; prNumber: number; body: string; description: string; prompt: string }
+  | { kind: 'clipboard'; description: string; prompt: string }
   | { kind: 'unsupported'; description: string; prompt: string | null };
 
 /** Deep-link schemes the handler is allowed to open. */
@@ -96,6 +101,35 @@ function terminalResume(cli: { file: string; name: string; promptFlags: string[]
     description: `Resume the ${cli.name} session in a terminal${suffix}`,
     prompt,
     copyPrompt,
+  };
+}
+
+function quoted(title: string | null, fallbackId: string): string {
+  return title ? `“${title}”` : `session ${fallbackId.slice(0, 8)}`;
+}
+
+/**
+ * Mistral Vibe cannot be reached from outside the app, so the prompt goes on
+ * the clipboard. When an orchestrator started the session, the prompt is
+ * written for the orchestrator: it hands the work to the session it owns.
+ */
+function vibeClipboard(entry: ActiveSessionEntry, prompt: string): AgentActionPlan {
+  const { session, pr } = entry;
+  const self = quoted(session.title, session.sessionId);
+  const orchestrator = session.orchestrator;
+  if (orchestrator) {
+    const where = session.cwd ? ` in \`${session.cwd}\`` : '';
+    const about = pr ? ` on ${pr.url}` : '';
+    return {
+      kind: 'clipboard',
+      prompt: oneLine(`The session you started, ${self} (Mistral Vibe session ${session.sessionId}${where}), needs a follow-up${about}. Hand it this task, or do it yourself in that session's worktree if it cannot take it, and report back once it is pushed: ${prompt}`),
+      description: `Vibe sessions can't be prompted from outside — copied a prompt for the orchestrator ${quoted(orchestrator.title, orchestrator.sessionId)}, which started this one: switch to it in Mistral Vibe and paste (Ctrl+V)`,
+    };
+  }
+  return {
+    kind: 'clipboard',
+    prompt,
+    description: `Vibe sessions can't be prompted from outside — copied the prompt: switch to ${self} in Mistral Vibe and paste it (Ctrl+V)`,
   };
 }
 
@@ -208,7 +242,9 @@ export function planAgentAction(kind: AgentActionKind, entry: ActiveSessionEntry
 
   // ── Mistral Vibe Desktop ───────────────────────────────────────────────────
   if (session.provider === 'mistral-vibe') {
-    return unsupported('Mistral Vibe Desktop has no link or command to open or continue a session — switch to it in the app.', prompt);
+    if (prompt) return vibeClipboard(entry, prompt);
+    const by = session.orchestrator ? ` It was started by ${quoted(session.orchestrator.title, session.orchestrator.sessionId)}.` : '';
+    return unsupported(`Mistral Vibe Desktop has no link or command to open or continue a session — switch to it in the app.${by}`, null);
   }
 
   // ── Claude Code (desktop app) ──────────────────────────────────────────────

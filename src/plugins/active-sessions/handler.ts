@@ -219,6 +219,11 @@ export async function executeAgentAction(db: SqlJsDatabase, entry: ActiveSession
       await shell.openExternal(plan.url);
       return { ok: true, kind: 'deep-link', message: plan.description, prompt: plan.prompt };
     }
+    case 'clipboard': {
+      clipboard.writeText(plan.prompt);
+      logger.info(`[ActiveSessions] ${label}: copied a ${plan.prompt.length}-char prompt to the clipboard`);
+      return { ok: true, kind: 'clipboard', message: plan.description, prompt: plan.prompt };
+    }
     case 'session-message': {
       const sent = await sendCopilotSessionMessage(plan.sessionId, plan.content);
       if (!sent.ok) {

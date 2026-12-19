@@ -125,6 +125,24 @@ describe('discoverMistralVibeLocalSessions', () => {
     expect(s.linkedPr).toEqual({ repoFullName: 'example-org/app', number: 7 });
   });
 
+  it('names the orchestrator session that started a session', async () => {
+    session(ID_IDLE, { leased: true, journalAgo: 10 * MIN, meta: { title: 'Open issues sweep' } });
+    session(ID_WORKING, { leased: true, journalAgo: 1000, meta: { spawned_by_session_id: ID_IDLE, started_by_session_id: ID_IDLE } });
+    session(ID_DONE, { journalAgo: HOUR, meta: { started_by_session_id: ID_IDLE } });
+    const byId = new Map((await discover()).map((s) => [s.sessionId, s]));
+    expect(byId.get(ID_WORKING)?.orchestrator).toEqual({ sessionId: ID_IDLE, title: 'Open issues sweep' });
+    expect(byId.get(ID_DONE)?.orchestrator).toEqual({ sessionId: ID_IDLE, title: 'Open issues sweep' });
+    expect(byId.get(ID_IDLE)?.orchestrator).toBeNull();
+  });
+
+  it('drops an orchestrator that is archived, missing or not a session id', async () => {
+    session(ID_ARCHIVED, { journalAgo: HOUR, meta: { archived_at: '2026-03-01T11:30:00.000+00:00' } });
+    session(ID_WORKING, { leased: true, journalAgo: 1000, meta: { spawned_by_session_id: ID_ARCHIVED } });
+    session(ID_IDLE, { leased: true, journalAgo: 1000, meta: { spawned_by_session_id: ID_OLD } });
+    session(ID_DONE, { journalAgo: HOUR, meta: { spawned_by_session_id: '../../etc' } });
+    for (const s of await discover()) expect(s.orchestrator).toBeNull();
+  });
+
   it('skips folders and lock files whose names are not session uuids', async () => {
     session(ID_WORKING, { leased: true, journalAgo: 1000 });
     fs.mkdirSync(path.join(home, 'logs', 'session', 'unified', '..evil'), { recursive: true });

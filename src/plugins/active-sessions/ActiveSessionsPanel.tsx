@@ -135,6 +135,11 @@ function promptHint(kind: 'fix_checks' | 'resolve_conflicts', entry: ActiveSessi
       ? `Start a new Copilot app session on the PR with a prompt to ${what}`
       : `Resume the Copilot CLI session in a terminal with a prompt to ${what}`;
   }
+  if (s.provider === 'mistral-vibe') {
+    return s.orchestrator
+      ? `Copy a prompt for the orchestrator session that started this one, asking it to ${what} — paste it there in Mistral Vibe`
+      : `Copy a prompt to ${what} — paste it into this session in Mistral Vibe`;
+  }
   if (s.entrypoint === 'claude-desktop') return `Open a new Claude Code session in this folder with a prompt to ${what} (press Enter to send)`;
   return `Resume the Claude Code session in a terminal with a prompt to ${what}`;
 }
@@ -187,8 +192,11 @@ function SessionActions({ entry }: { entry: ActiveSessionEntry }) {
         </button>
       )}
       {outcome && (
-        <span class={`as-action-outcome${outcome.ok ? '' : ' as-action-outcome--error'}`} title={outcome.ok ? outcome.prompt ?? outcome.message : outcome.error}>
-          {outcome.ok ? `✓ ${outcome.message}` : `✗ ${outcome.error}`}
+        <span
+          class={`as-action-outcome${outcome.ok ? (outcome.kind === 'clipboard' ? ' as-action-outcome--todo' : '') : ' as-action-outcome--error'}`}
+          title={outcome.ok ? outcome.prompt ?? outcome.message : outcome.error}
+        >
+          {outcome.ok ? `${outcome.kind === 'clipboard' ? '📋' : '✓'} ${outcome.message}` : `✗ ${outcome.error}`}
         </span>
       )}
     </div>

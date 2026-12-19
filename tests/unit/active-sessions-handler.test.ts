@@ -300,6 +300,18 @@ describe('active-sessions:run-action', () => {
     expect(vi.mocked(clipboard.writeText)).toHaveBeenCalledWith(expect.stringContaining('%PATH%'));
   });
 
+  it('copies a Mistral Vibe prompt for its orchestrator to the clipboard without opening anything', async () => {
+    const key = await snapshotReady({
+      provider: 'mistral-vibe', client: 'Mistral Vibe', sessionId: 'v-1', cwd: 'C:/src/repo',
+      orchestrator: { sessionId: 'v-0', title: 'Open issues sweep' },
+    });
+    const result = await handlers.get('active-sessions:run-action')!({}, key, 'fix_checks');
+    expect(result).toMatchObject({ ok: true, kind: 'clipboard', message: expect.stringContaining('orchestrator “Open issues sweep”') });
+    expect(vi.mocked(clipboard.writeText)).toHaveBeenCalledWith(expect.stringMatching(/^The session you started, .*build, lint/));
+    expect(vi.mocked(shell.openExternal)).not.toHaveBeenCalled();
+    expect(vi.mocked(openTerminal)).not.toHaveBeenCalled();
+  });
+
   it('reports a refused terminal launch instead of throwing', async () => {
     vi.mocked(openTerminal).mockImplementationOnce(() => { throw new Error('refused'); });
     const key = await snapshotReady({ provider: 'claude', client: 'Claude Code', cwd: 'C:/src/repo' });
