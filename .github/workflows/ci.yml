@@ -10,6 +10,8 @@ on:
 
 permissions:
   contents: read
+  # statuses: write is scoped to the coverage-status job only (see below), so no
+  # job that executes PR-controlled code (checkout, npm, tests) holds a write token
 
 # Superseded PR runs are cancelled; pushes to main always finish so every commit gets a result
 concurrency:
@@ -58,7 +60,19 @@ jobs:
         run: npm run check:deps
 
       - name: Test (with coverage)
+        id: coverage
         run: npm run test:coverage
+
+      - name: Record coverage verdict for the status publisher
+        # Single source of truth: vitest enforces the thresholds from
+        # vitest.config.ts, and the coverage-status job derives pass/fail from
+        # this outcome instead of duplicating the numbers.
+        if: always()
+        env:
+          COVERAGE_OUTCOME: ${{ steps.coverage.outcome }}
+        run: |
+          mkdir -p coverage
+          echo "$COVERAGE_OUTCOME" > coverage/verdict.txt
 
       - name: Install headless Chromium for view tests
         run: npx playwright install --with-deps chromium
@@ -73,6 +87,87 @@ jobs:
           name: coverage-report
           path: coverage/
           retention-days: 14
+
+  # Publishes the coverage score as a 'coverage/score' commit status so a ruleset
+  # can require it (rulesets match checks by exact name and pass/fail only, never a
+  # numeric score — the percentages ride in the status description).
+  #
+  # Deliberately separate from `build`: this job holds the workflow's only
+  # statuses:write token and executes no PR-controlled code — no checkout, no npm.
+  # It only downloads the coverage artifact (untrusted data, parsed as JSON, never
+  # executed) and calls the GitHub API. A same-repo PR editing this workflow is
+  # caught by the agent-config guard; a compromised dependency never sees a write
+  # token. Residual risk: coverage inherently measures PR code, so this gate
+  # prevents accidents, not determined forgery.
+  coverage-status:
+    name: Coverage score
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: build
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Rulesets evaluate required checks on the PR head commit, so the status is
+      # posted there, not on the test-merge commit this workflow runs on.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Download coverage report artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        continue-on-error: true # A missing artifact (early build failure) is handled below
+        with:
+          name: coverage-report
+          path: coverage-download
+
+      - name: Publish coverage score as commit status
+        run: |
+          set -euo pipefail
+          summary=$(find coverage-download -name coverage-summary.json 2>/dev/null | head -1 || true)
+          verdict_file=$(find coverage-download -name verdict.txt 2>/dev/null | head -1 || true)
+          state=failure
+          if [ -z "$summary" ]; then
+            description="coverage report missing (CI did not produce one)"
+          elif [ -z "$verdict_file" ]; then
+            description="coverage verdict missing (CI did not record one)"
+          else
+            # The node script always prints exactly one "state description" line,
+            # even on parse errors, so `read` never consumes empty input.
+            # String concatenation only: actionlint runs shellcheck over this
+            # script and flags dollar-brace expressions inside single quotes.
+            read -r state description <<<"$(node -e '
+              const fs = require("fs");
+              let out;
+              try {
+                const t = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).total;
+                const verdict = fs.readFileSync(process.argv[2], "utf8").trim() || "not-run";
+                const p = (k) => (t[k] && typeof t[k].pct === "number" ? t[k].pct : 0);
+                const pct = (k) => p(k).toFixed(2);
+                const numbers = "lines " + pct("lines") + "% functions " + pct("functions") + "% branches " + pct("branches") + "% statements " + pct("statements") + "%";
+                out = (verdict === "success" ? "success " : "failure ") + numbers + (verdict === "success" ? "" : " (coverage gate: " + verdict + ")");
+              } catch (e) {
+                out = "failure coverage summary unparseable";
+              }
+              console.log(out);
+            ' "$summary" "$verdict_file")"
+          fi
+          case "$state" in
+            success|failure) ;;
+            *) state=failure; description="coverage status publisher error" ;;
+          esac
+          description="${description:0:140}" # commit status descriptions cap at 140 chars
+          echo "Coverage: $description -> $state"
+          {
+            echo "### Coverage score"
+            echo "$description — $state"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Fork and Dependabot PRs get a read-only token and cannot post statuses;
+          # warn instead of failing so this job stays green (known limitation,
+          # see the PR review discussion).
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -X POST \
+            -f state="$state" -f context=coverage/score -f description="$description" \
+            || echo "::warning::Could not post coverage/score status (read-only token, e.g. fork or Dependabot PR)"
 
   # Jarvis ships as a Windows-only app, so run the suite and a packaging smoke test on
   # Windows on every PR instead of finding path/packaging breakage at release time.
