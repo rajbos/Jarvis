@@ -1,9 +1,9 @@
-// ── Plaintext copies left over from before encryption at rest ─────────────────
+// ── Plaintext copies and abandoned temp files ────────────────────────────────
 // Encrypting jarvis.db leaves older plaintext copies next to it: the .bak.N
 // backups, and .tmp-* files from saves that were interrupted. Backups are
-// re-encrypted in place and abandoned temp files deleted, but only once the
-// encrypted database has proved readable: until then a plaintext copy may be the
-// only one left.
+// re-encrypted in place and abandoned temp files (plaintext or encrypted)
+// deleted, but only once the encrypted database has proved readable: until then
+// a plaintext copy may be the only one left.
 //
 // Other copies (jarvis.db.corrupt-*, the file index) are left alone.
 
@@ -61,11 +61,16 @@ function plaintextBackups(dbPath: string): string[] {
   return Array.from({ length: BACKUP_COUNT }, (_, i) => backupPath(dbPath, i + 1)).filter(isPlaintextDb);
 }
 
-/** Plaintext temp files of writeFileAtomic() whose process is gone. */
-function plaintextTempFiles(dbPath: string): string[] {
+/**
+ * Abandoned temp files of writeFileAtomic() / copyFileAtomicEncrypted() whose
+ * process is gone. Both plaintext (legacy) and encrypted temp files are
+ * included: the main database file is authoritative, and a temp file whose
+ * rename never completed is an incomplete write, never a source of truth.
+ */
+function abandonedTempFiles(dbPath: string): string[] {
   return abandonedFiles(dbPath, /^\.tmp-(\d+)-\d+$/).filter((file) => {
     try {
-      return Date.now() - fs.statSync(file).mtimeMs > TEMP_MIN_AGE_MS && isPlaintextDb(file);
+      return Date.now() - fs.statSync(file).mtimeMs > TEMP_MIN_AGE_MS;
     } catch {
       return false;
     }
@@ -80,7 +85,7 @@ function plaintextTempFiles(dbPath: string): string[] {
  */
 export function canCleanUpPlaintext(dbPath: string): boolean {
   try {
-    if (plaintextBackups(dbPath).length === 0 && plaintextTempFiles(dbPath).length === 0) return false;
+    if (plaintextBackups(dbPath).length === 0 && abandonedTempFiles(dbPath).length === 0) return false;
     return isDecryptableWithCurrentKey(fs.readFileSync(dbPath));
   } catch (err) {
     logger.warn('[DB] Could not check for plaintext copies:', (err as Error).message);
@@ -121,9 +126,10 @@ async function encryptBackup(file: string): Promise<void> {
 }
 
 /**
- * Encrypt plaintext backups and delete abandoned plaintext temp files. Call it
- * after a successful save, and only when {@link canCleanUpPlaintext} was true
- * before it. Never throws; whatever fails is kept and retried on the next start.
+ * Encrypt plaintext backups and delete abandoned temp files (plaintext or
+ * encrypted). Call it after a successful save, and only when
+ * {@link canCleanUpPlaintext} was true before it. Never throws; whatever fails
+ * is kept and retried on the next start.
  */
 export async function cleanUpPlaintextCopies(dbPath: string): Promise<void> {
   try {
@@ -148,10 +154,10 @@ export async function cleanUpPlaintextCopies(dbPath: string): Promise<void> {
     await attempt(file, () => fs.promises.rm(file));
   }
   for (const file of plaintextBackups(dbPath)) await attempt(file, () => encryptBackup(file));
-  for (const file of plaintextTempFiles(dbPath)) {
+  for (const file of abandonedTempFiles(dbPath)) {
     await attempt(file, async () => {
       await fs.promises.rm(file);
-      logger.info(`[DB] Deleted the abandoned plaintext file ${path.basename(file)}`);
+      logger.info(`[DB] Deleted the abandoned temp file ${path.basename(file)}`);
     });
   }
 }

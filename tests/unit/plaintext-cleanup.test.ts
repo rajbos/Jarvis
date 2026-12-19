@@ -88,21 +88,23 @@ describe('plaintext backups', () => {
   });
 });
 
-describe('plaintext temp files', () => {
-  it('are deleted when old and abandoned; everything else is kept', async () => {
+describe('abandoned temp files', () => {
+  it('are deleted when old and abandoned, plaintext or encrypted; everything else is kept', async () => {
     const plain = await sqlite('temp');
-    const gone = write(`jarvis.db.tmp-${deadPid}-1`, plain);
+    const gone = [
+      write(`jarvis.db.tmp-${deadPid}-1`, plain),
+      write(`jarvis.db.tmp-${deadPid}-3`, encryptDbFileBytes(plain)), // encrypted temp files are cleaned too
+    ];
     const kept = [
       write(`jarvis.db.tmp-${process.pid}-1`, plain), // its process still runs
       write(`jarvis.db.tmp-${deadPid}-2`, plain, new Date()), // too recent
-      write(`jarvis.db.tmp-${deadPid}-3`, encryptDbFileBytes(plain)), // not plaintext
       write(`jarvis.db.corrupt-2026-01-01`, plain),
       write(`jarvis-index.db.tmp-${deadPid}-1`, plain),
       write(`other.db.tmp-${deadPid}-1`, plain),
     ];
     expect(canCleanUpPlaintext(db)).toBe(true);
     await cleanUpPlaintextCopies(db);
-    expect(fs.existsSync(gone)).toBe(false);
+    for (const f of gone) expect(fs.existsSync(f)).toBe(false);
     expect(kept.filter((f) => !fs.existsSync(f))).toEqual([]);
   });
 });
