@@ -122,7 +122,8 @@ function vibeClipboard(entry: ActiveSessionEntry, prompt: string): AgentActionPl
     const about = pr ? ` on ${pr.url}` : '';
     return {
       kind: 'clipboard',
-      prompt: oneLine(`The session you started, ${self} (Mistral Vibe session ${session.sessionId}${where}), needs a follow-up${about}. Hand it this task, or do it yourself in that session's worktree if it cannot take it, and report back once it is pushed: ${prompt}`),
+      // Only the preamble is normalized: re-capping the whole text could cut off the task's own final steps.
+      prompt: `${oneLine(`The session you started, ${self} (Mistral Vibe session ${session.sessionId}${where}), needs a follow-up${about}. Hand it this task, or do it yourself in that session's worktree if it cannot take it, and report back once it is pushed:`)} ${prompt}`,
       description: `Vibe sessions can't be prompted from outside — copied a prompt for the orchestrator ${quoted(orchestrator.title, orchestrator.sessionId)}, which started this one: switch to it in Mistral Vibe and paste (Ctrl+V)`,
     };
   }

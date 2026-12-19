@@ -197,6 +197,17 @@ describe('planAgentAction', () => {
       expect(plan.description).toContain('orchestrator “Open issues sweep”');
     });
 
+    it('keeps a long task whole after the orchestrator preamble', () => {
+      const longChecks = pr({
+        checks: { ...stage, light: 'red', total: 400, pending: 0, failed: 400, passed: 0, failedNames: Array.from({ length: 400 }, (_, i) => `check-${i}`) },
+      });
+      const task = buildAgentPrompt('fix_checks', entry(orchestrated, longChecks))!;
+      const plan = planAgentAction('fix_checks', entry(orchestrated, longChecks));
+      if (plan.kind !== 'clipboard') throw new Error(`expected clipboard, got ${plan.kind}`);
+      expect(plan.prompt.endsWith(task)).toBe(true);
+      expect(plan.prompt.length).toBeGreaterThan(task.length);
+    });
+
     it('still cannot open a Vibe session, but names its orchestrator', () => {
       expect(planAgentAction('open', entry(vibe, null))).toMatchObject({ kind: 'unsupported', prompt: null });
       expect(planAgentAction('open', entry(orchestrated, null))).toMatchObject({ kind: 'unsupported', description: expect.stringContaining('started by “Open issues sweep”') });
