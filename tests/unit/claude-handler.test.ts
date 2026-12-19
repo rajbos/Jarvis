@@ -90,6 +90,21 @@ function fileCreds(accessToken: string) {
   return { accessToken, refreshToken: 'refresh-token', expiresAt: Date.now() + 3_600_000 };
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+/** Completes a Jarvis OAuth sign-in that stores the given tokens. */
+async function signIn(accessToken: string, refreshToken: string): Promise<void> {
+  await callHandler('claude:begin-oauth');
+  mockParseAuthorizationCode.mockReturnValue({ code: 'code', state: 's' });
+  mockExchangeCodeForToken.mockResolvedValue({ accessToken, refreshToken, expiresAt: Date.now() + 3_600_000 });
+  const result = await callHandler('claude:complete-oauth', 'pasted-code');
+  expect(result).toEqual({ ok: true });
+}
+
 /** Number of "sign-in expired" notifications shown so far. */
 function expiryNotifications(): number {
   return mockShowSafeNotification.mock.calls.filter(([title]) => String(title).includes('sign-in expired')).length;
@@ -173,8 +188,12 @@ describe('Claude plugin — IPC handlers', () => {
 
   describe('checkClaudeTokenValidity', () => {
     beforeEach(() => {
+      mockCheckClaudeRateLimit.mockReset();
+      mockRefreshClaudeToken.mockReset();
       mockLoadClaudeCodeCredentials.mockReturnValue(fileCreds('file-token'));
       mockIsTokenPotentiallyUsable.mockReturnValue(true);
+      // A 401 is followed by a refresh attempt; by default the refresh token is dead too.
+      mockRefreshClaudeToken.mockResolvedValue({ outcome: 'rejected' });
     });
 
     it('reports not configured and does not notify when there are no credentials', async () => {
@@ -247,23 +266,121 @@ describe('Claude plugin — IPC handlers', () => {
       expect(expiryNotifications()).toBe(1);
     });
 
-    it('does not notify when a 401 is recovered by the retry with a fresh token', async () => {
+    it('does not notify when a 401 is recovered by refreshing the token', async () => {
       mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
       await checkClaudeTokenValidity(db);
 
-      // The first lookup returns the stale token, the retry a replacement.
-      mockLoadClaudeCodeCredentials
-        .mockReturnValueOnce(fileCreds('stale-token'))
-        .mockReturnValueOnce(fileCreds('fresh-token'));
-      mockCheckClaudeRateLimit.mockImplementation(async (token: string) =>
-        probe(token === 'stale-token' ? 401 : 200),
-      );
+      mockRefreshClaudeToken.mockResolvedValue({
+        outcome: 'refreshed',
+        token: { accessToken: 'fresh-token', refreshToken: 'refresh-token-2', expiresAt: Date.now() + 3_600_000 },
+      });
+      mockCheckClaudeRateLimit.mockImplementation(async (token: string) => probe(token === 'file-token' ? 401 : 200));
 
       const result = await checkClaudeTokenValidity(db);
-      expect(mockCheckClaudeRateLimit).toHaveBeenCalledWith('stale-token');
+      expect(mockRefreshClaudeToken).toHaveBeenCalledWith('refresh-token');
       expect(mockCheckClaudeRateLimit).toHaveBeenCalledWith('fresh-token');
       expect(result.valid).toBe(true);
       expect(expiryNotifications()).toBe(0);
+    });
+
+    it('recovers a Jarvis-only sign-in on 401 with the stored refresh token', async () => {
+      // No Claude Code credentials file: the stored refresh token is the only way back.
+      mockLoadClaudeCodeCredentials.mockReturnValue(null);
+      await signIn('signed-in-token', 'stored-refresh-token');
+
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      mockRefreshClaudeToken.mockResolvedValue({
+        outcome: 'refreshed',
+        token: { accessToken: 'refreshed-token', refreshToken: 'stored-refresh-token', expiresAt: Date.now() + 3_600_000 },
+      });
+      mockCheckClaudeRateLimit.mockImplementation(async (token: string) => probe(token === 'signed-in-token' ? 401 : 200));
+
+      const result = await checkClaudeTokenValidity(db);
+      expect(mockRefreshClaudeToken).toHaveBeenCalledWith('stored-refresh-token');
+      expect(result.valid).toBe(true);
+      expect(expiryNotifications()).toBe(0);
+      // The refreshed token replaced the rejected one; the next check uses it directly.
+      mockCheckClaudeRateLimit.mockClear();
+      await checkClaudeTokenValidity(db);
+      expect(mockCheckClaudeRateLimit).toHaveBeenCalledTimes(1);
+      expect(mockCheckClaudeRateLimit).toHaveBeenCalledWith('refreshed-token');
+    });
+
+    it('falls back to the credentials file when the cached token and its refresh token are dead', async () => {
+      await signIn('cached-token', 'cached-refresh-token');
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      mockCheckClaudeRateLimit.mockImplementation(async (token: string) => probe(token === 'cached-token' ? 401 : 200));
+      const result = await checkClaudeTokenValidity(db);
+      expect(mockRefreshClaudeToken).toHaveBeenCalledWith('cached-refresh-token');
+      expect(mockCheckClaudeRateLimit).toHaveBeenCalledWith('file-token');
+      expect(result.valid).toBe(true);
+      expect(expiryNotifications()).toBe(0);
+    });
+
+    it('keeps the stored refresh token when the refresh fails transiently', async () => {
+      mockLoadClaudeCodeCredentials.mockReturnValue(null);
+      await signIn('signed-in-token', 'stored-refresh-token');
+      mockCheckClaudeRateLimit.mockResolvedValue(probe(401));
+      mockRefreshClaudeToken.mockResolvedValue({ outcome: 'unavailable' });
+      await checkClaudeTokenValidity(db);
+
+      mockRefreshClaudeToken.mockClear();
+      await checkClaudeTokenValidity(db);
+      expect(mockRefreshClaudeToken).toHaveBeenCalledWith('stored-refresh-token');
+    });
+
+    it('shares one probe between overlapping checks', async () => {
+      const pending = deferred<ClaudeRateLimitProbe>();
+      mockCheckClaudeRateLimit.mockReturnValueOnce(pending.promise);
+
+      const background = checkClaudeTokenValidity(db);
+      const poll = callHandler('claude:rate-limit') as Promise<unknown>;
+      pending.resolve(probe(200));
+      await Promise.all([background, poll]);
+      expect(mockCheckClaudeRateLimit).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not record a stale success after a newer 401', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      // A slow success and a 401: with one shared probe they cannot interleave,
+      // so the transition is notified exactly once.
+      const slow = deferred<ClaudeRateLimitProbe>();
+      mockCheckClaudeRateLimit.mockReturnValueOnce(slow.promise).mockResolvedValue(probe(401));
+      const first = checkClaudeTokenValidity(db);
+      const second = callHandler('claude:rate-limit') as Promise<unknown>;
+      slow.resolve(probe(200));
+      await Promise.all([first, second]);
+      await checkClaudeTokenValidity(db);
+      await checkClaudeTokenValidity(db);
+      expect(expiryNotifications()).toBe(1);
+    });
+
+    it('a check in flight during sign-in neither clears the new credentials nor notifies', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      const oldProbe = deferred<ClaudeRateLimitProbe>();
+      mockCheckClaudeRateLimit.mockReturnValueOnce(oldProbe.promise);
+      const inFlight = checkClaudeTokenValidity(db);
+      // Let the check reach the probe before the user signs in.
+      await Promise.resolve();
+
+      await signIn('new-token', 'new-refresh-token');
+      mockCheckClaudeRateLimit.mockImplementation(async (token: string) => probe(token === 'new-token' ? 200 : 401));
+      oldProbe.resolve(probe(401));
+
+      const result = await inFlight;
+      expect(result.valid).toBe(true);
+      expect(expiryNotifications()).toBe(0);
+      const status = await callHandler('claude:status') as Record<string, unknown>;
+      expect(status).toMatchObject({ connected: true, source: 'stored' });
+      expect(mockCheckClaudeRateLimit).toHaveBeenLastCalledWith('new-token');
     });
 
     it('marks the token invalid and notifies when the refresh token is rejected', async () => {
