@@ -1038,6 +1038,11 @@ export interface ActiveAgentSession {
   entrypoint?: string | null;
   /** Copilot CLI: the running session accepts messages, so a prompt can be delivered into its own window. */
   steerable?: boolean;
+  /**
+   * Mistral Vibe: the session that started this one (its `spawned_by_session_id`), when it is
+   * still around. A follow-up prompt goes to that orchestrator, which steers this session.
+   */
+  orchestrator?: { sessionId: string; title: string | null } | null;
 }
 /** Usage of a local session, from the ai-engineering-fluency session parser. */
 export interface LocalSessionUsage {
@@ -1121,7 +1126,7 @@ export interface ActiveSessionSourceStatus {
 /** Follow-up a user can hand to an agent session (see services/agent-actions.ts). */
 export type AgentActionKind = 'open' | 'nudge' | 'fix_checks' | 'resolve_conflicts';
 export type AgentActionResult =
-  | { ok: true; kind: 'deep-link' | 'terminal' | 'pr-comment' | 'session-message'; message: string; prompt: string | null }
+  | { ok: true; kind: 'deep-link' | 'terminal' | 'pr-comment' | 'session-message' | 'clipboard'; message: string; prompt: string | null }
   | { ok: false; error: string };
 export interface ActiveSessionsSnapshot {
   entries: ActiveSessionEntry[];

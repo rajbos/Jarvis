@@ -70,6 +70,21 @@ const SHOTS: Shot[] = [
     name: 'agent-sessions', view: 'index', tab: /Agent Sessions/,
     waitFor: ['Teach the rocket sled to brake', 'Running 17/21', 'Failed 2/9', 'Not pushed', 'PR lookup failed', 'No PR yet'],
   },
+  {
+    // A prompt that could only be put on the clipboard (Mistral Vibe): the row tells the user where to paste it.
+    name: 'agent-sessions-clipboard-prompt', view: 'index', tab: /Agent Sessions/, waitFor: ['Teach the rocket sled to brake', 'paste'],
+    prepare: (page) => page.getByRole('button', { name: /Fix \d+ failing check/ }).first().click(),
+    open: {
+      responses: {
+        runAgentSessionAction: {
+          ok: true,
+          kind: 'clipboard',
+          message: 'Vibe sessions can\'t be prompted from outside — copied a prompt for the orchestrator “Open issues sweep”, which started this one: switch to it in Mistral Vibe and paste (Ctrl+V)',
+          prompt: 'The session you started, “Tidy the launch checklist”, needs a follow-up.',
+        },
+      },
+    },
+  },
   { name: 'browser', view: 'index', tab: /Browser/, waitFor: ['Browser Skills', 'Fixture weather check'] },
   { name: 'setup', view: 'index', tab: /Setup/, waitFor: ['GitHub Account', 'Local Repositories', 'Groups', 'Ollama AI', 'Claude AI'] },
   {

@@ -7,7 +7,9 @@
 //                                  one lease per session open in the app; every
 //                                  lease of one app run shares its process id
 //     unified/<uuid>/meta.json     title, start/end time, working directory,
-//                                  archived_at, artifacts[] (pull requests)
+//                                  archived_at, artifacts[] (pull requests),
+//                                  spawned_by_session_id (the orchestrator
+//                                  session that started this one, if any)
 //     unified/<uuid>/journal/<n>.jsonl  append-only action journal; the newest
 //                                  file's mtime is the last time the agent did anything
 //
@@ -112,6 +114,42 @@ function linkedPrOf(meta: Record<string, unknown>): ActiveAgentSession['linkedPr
   return null;
 }
 
+/** The session that started this one (an orchestrator fanning out work), if meta.json names one. */
+export function orchestratorIdOf(meta: Record<string, unknown>): string | null {
+  for (const key of ['spawned_by_session_id', 'started_by_session_id']) {
+    const id = meta[key];
+    if (typeof id === 'string' && SESSION_ID.test(id) && id !== meta.session_id) return id;
+  }
+  return null;
+}
+
+/**
+ * Look up an orchestrator's title; null when its session is gone or archived
+ * (nothing left to paste a prompt into). Cached per sweep: several sessions
+ * usually share one orchestrator.
+ */
+function orchestratorResolver(unifiedDir: string, strict: boolean | undefined) {
+  const cache = new Map<string, Promise<ActiveAgentSession['orchestrator']>>();
+  return (id: string): Promise<ActiveAgentSession['orchestrator']> => {
+    let found = cache.get(id);
+    if (!found) {
+      found = (async () => {
+        const raw = await readFileText(path.join(unifiedDir, id, 'meta.json'), strict);
+        if (!raw) return null;
+        try {
+          const meta = JSON.parse(raw) as Record<string, unknown>;
+          if (meta.archived_at) return null;
+          return { sessionId: id, title: typeof meta.title === 'string' && meta.title ? meta.title : null };
+        } catch {
+          return null;
+        }
+      })();
+      cache.set(id, found);
+    }
+    return found;
+  };
+}
+
 export async function discoverMistralVibeLocalSessions(options: MistralVibeDiscoveryOptions = {}): Promise<ActiveAgentSession[]> {
   const now = options.now?.() ?? Date.now();
   const alive = options.isPidAlive ?? isPidAlive;
@@ -133,6 +171,7 @@ export async function discoverMistralVibeLocalSessions(options: MistralVibeDisco
     return [];
   }
 
+  const resolveOrchestrator = orchestratorResolver(unifiedDir, strict);
   const found = await mapLimit(ids, SCAN_CONCURRENCY, async (sessionId): Promise<ActiveAgentSession | null> => {
     const dir = path.join(unifiedDir, sessionId);
     const metaPath = path.join(dir, 'meta.json');
@@ -160,6 +199,8 @@ export async function discoverMistralVibeLocalSessions(options: MistralVibeDisco
 
     const env = (meta.environment ?? {}) as Record<string, unknown>;
     const cwd = typeof env.working_directory === 'string' ? env.working_directory : null;
+    const orchestratorId = orchestratorIdOf(meta);
+    const orchestrator = orchestratorId ? await resolveOrchestrator(orchestratorId) : null;
     return {
       key: `local:mistral-vibe:${sessionId}`,
       provider: 'mistral-vibe',
@@ -178,6 +219,7 @@ export async function discoverMistralVibeLocalSessions(options: MistralVibeDisco
       linkedPr: linkedPrOf(meta),
       sessionFile: null,
       entrypoint: 'vibe-desktop',
+      orchestrator,
     };
   });
   return found.filter((s): s is ActiveAgentSession => s !== null);

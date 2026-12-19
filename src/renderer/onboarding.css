@@ -6410,6 +6410,12 @@ h5.ec-heading { font-size: 0.9375rem; }
   color: #ff9a9a;
 }
 
+/* The prompt is on the clipboard and the user still has a step to take: keep the whole instruction readable. */
+.as-action-outcome--todo {
+  color: #f5c86b;
+  white-space: normal;
+}
+
 .as-pr-link {
   background: none;
   border: none;
