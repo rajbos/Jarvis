@@ -79,11 +79,13 @@ function setAccountBudget(db: SqlJsDatabase, accountId: string, isPrimary: boole
 function reconcileBudgetKeysOnPrimarySwitch(db: SqlJsDatabase, previousPrimaryId: string | null, newPrimaryId: string): void {
   const legacy = getConfigValue(db, LEGACY_BUDGET_KEY);
   if (previousPrimaryId && !sameId(previousPrimaryId, newPrimaryId)) {
+    // The legacy key is authoritative for the outgoing primary at switch time (the
+    // Copilot settings setter updates only it), so always sync its own per-account key
+    // to that value — or delete the key when the budget was cleared — and never keep a
+    // stale value that switching back would resurrect.
     const previousKey = BUDGET_KEY_PREFIX + previousPrimaryId.toLowerCase();
-    const previousOwn = getConfigValue(db, previousKey);
-    if (legacy !== null && legacy !== '' && (previousOwn === null || previousOwn === '')) {
-      setConfigValue(db, previousKey, legacy);
-    }
+    if (legacy !== null && legacy !== '') setConfigValue(db, previousKey, legacy);
+    else db.run('DELETE FROM config WHERE key = ?', [previousKey]);
   }
   const newOwn = getConfigValue(db, BUDGET_KEY_PREFIX + newPrimaryId.toLowerCase());
   if (newOwn !== null && newOwn !== '') setConfigValue(db, LEGACY_BUDGET_KEY, newOwn);
@@ -129,22 +131,32 @@ export async function checkAllAccountsUsage(
       return { account, usage };
     }),
   );
+  // Re-resolve the primary role and budget after the fetches: a primary switch while
+  // the fetches were pending must not combine a stale isPrimary flag with the new
+  // primary's budget when sending notifications.
+  const primaryLogin = getPrimaryGitHubLogin(db);
+  const resolved = results.map(({ account, usage }) => {
+    const isPrimary = account.host === DEFAULT_HOST && !!primaryLogin && sameId(account.id, primaryLogin);
+    return {
+      account: { ...account, isPrimary },
+      usage: isPrimary ? { ...usage, budgetCredits: getCopilotBudget(db) } : usage,
+    };
+  });
   // Every tracked account with a budget gets its own 80%/100% threshold alert, once
   // per month per account. The primary is alerted against the legacy single-account
   // budget — the Copilot settings setter updates only that key, so a per-account key
   // left over from the Accounts panel must not drive the primary's alerts here.
-  for (const { account, usage } of results) {
+  for (const { account, usage } of resolved) {
     if (!usage.error && usage.configured) {
-      const alertUsage = account.isPrimary ? { ...usage, budgetCredits: getCopilotBudget(db) } : usage;
-      notifyBudgetThreshold(db, alertUsage, { id: account.id, login: account.login, isPrimary: account.isPrimary });
+      notifyBudgetThreshold(db, usage, { id: account.id, login: account.login, isPrimary: account.isPrimary });
     }
   }
   // The primary account's credits are recorded by its own usage check.
   recordCopilotCredits(
-    results.filter((r) => !r.account.isPrimary).map((r) => ({ id: r.account.id, usage: r.usage })),
+    resolved.filter((r) => !r.account.isPrimary).map((r) => ({ id: r.account.id, usage: r.usage })),
     now.getTime(),
   );
-  return results;
+  return resolved;
 }
 
 /** Check a PAT against a GHE.com host and return the login and avatar it belongs to. */

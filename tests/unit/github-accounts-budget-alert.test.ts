@@ -352,4 +352,52 @@ describe('checkAllAccountsUsage budget alerts', () => {
     expect(notificationShow).toHaveBeenCalledTimes(1);
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:100');
   });
+
+  slowIt('re-resolves the primary role after pending fetches when a switch happens mid-flight', async () => {
+    usageByLogin.set('alice', 1200); // 120% of her 1000
+    usageByLogin.set('bob', 150); // 150% of his own 100
+    let switched = false;
+    mockFetch.mockImplementation(async (creds, budget, at) => {
+      if (!switched && creds.login.toLowerCase() === 'alice') {
+        switched = true;
+        // Primary switches (via the real handler, which reconciles the budget keys)
+        // while the usage fetches are still pending.
+        await call('github-accounts:set-primary', 'bob');
+      }
+      const used = usageByLogin.get(creds.login.toLowerCase()) ?? 0;
+      return makeUsage(creds.login, used, budget, at ?? new Date());
+    });
+
+    const results = await checkAllAccountsUsage(db, now);
+    const byLogin = new Map(results.map((r) => [r.account.login, r]));
+    expect(byLogin.get('bob')?.account.isPrimary).toBe(true);
+    expect(byLogin.get('alice')?.account.isPrimary).toBe(false);
+    // The new primary's budget is the reconciled legacy key (bob's own 100), not the
+    // outgoing primary's 1000 — so alice does not get a false 100% alert against 100.
+    expect(byLogin.get('bob')?.usage.budgetCredits).toBe(100);
+    expect(notificationShow).toHaveBeenCalledTimes(2);
+    expect(notificationBodies().some((b) => b.includes('for @alice') && b.includes('budget reached'))).toBe(true);
+    expect(notificationBodies().some((b) => !b.includes('@') && b.includes('budget reached'))).toBe(true);
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:100');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:100');
+  });
+
+  slowIt('does not resurrect a cleared primary budget when switching away and back', async () => {
+    setConfigValue(db, 'copilot_aic_monthly_budget:alice', '100');
+    setConfigValue(db, 'copilot_aic_monthly_budget', '100');
+    // Cleared via the Copilot settings setter, which updates only the legacy key.
+    db.run("DELETE FROM config WHERE key = 'copilot_aic_monthly_budget'");
+
+    expect(await call('github-accounts:set-primary', 'bob')).toEqual({ ok: true });
+    // The outgoing primary's own key is synced to the authoritative legacy value —
+    // deleted here because the budget was cleared — not left stale.
+    expect(getConfigValue(db, 'copilot_aic_monthly_budget:alice')).toBeNull();
+    expect(getConfigValue(db, 'copilot_aic_monthly_budget')).toBe('100'); // bob's own budget
+
+    // Switching back does not restore the cleared budget.
+    expect(await call('github-accounts:set-primary', 'alice')).toEqual({ ok: true });
+    expect(getConfigValue(db, 'copilot_aic_monthly_budget:alice')).toBeNull();
+    expect(getConfigValue(db, 'copilot_aic_monthly_budget')).toBeNull();
+    expect(getConfigValue(db, 'copilot_aic_monthly_budget:bob')).toBe('100'); // kept as bob's own
+  });
 });
