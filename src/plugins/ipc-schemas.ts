@@ -2,7 +2,6 @@
 // Zod schemas for validating renderer-supplied IPC arguments before they reach
 // handlers. Import these alongside `safeHandleValidated` from `./ipc-utils`.
 import { z } from 'zod';
-import path from 'node:path';
 
 // ── URLs ──────────────────────────────────────────────────────────────────────
 
@@ -36,13 +35,19 @@ export const openExternalUrlSchema = z
 
 // ── File paths ────────────────────────────────────────────────────────────────
 
-/** Non-empty absolute path string. */
+/**
+ * Non-empty absolute path string. Accepts Windows drive-letter paths
+ * (C:\..., C:/...), Windows UNC paths (\\server\share), and POSIX paths
+ * (/home/...). Platform-agnostic: validated on any OS regardless of the
+ * host platform, since the renderer may supply paths for the user's OS.
+ */
 export const absolutePathSchema = z
   .string()
   .min(1, 'Path must not be empty')
-  .refine((p) => path.isAbsolute(p), {
-    message: 'Path must be absolute',
-  });
+  .refine(
+    (p) => /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('/') || p.startsWith('\\\\'),
+    { message: 'Path must be absolute' },
+  );
 
 // ── Credentials ───────────────────────────────────────────────────────────────
 
