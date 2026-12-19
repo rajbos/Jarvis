@@ -276,6 +276,12 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
       } catch (err) {
         logger.warn('[IPC] Could not copy device code to clipboard:', err instanceof Error ? err.message : String(err));
       }
+      // Validate the URI before opening it externally — a compromised response
+      // could inject a file:// or custom-protocol URL.
+      if (!deviceCode.verification_uri.startsWith('https://github.com/')) {
+        logger.error('[OAuth] GitHub returned an unexpected verification_uri:', deviceCode.verification_uri);
+        return { error: 'GitHub returned an invalid sign-in URL. Please try again.' };
+      }
       shell.openExternal(deviceCode.verification_uri);
       startPollingLoop(flow, db, getWindow);
       return {
@@ -286,8 +292,18 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
         copied,
       };
     } catch (err) {
-      return { error: String(err) };
+      logger.error('[OAuth] Device flow failed:', err);
+      return { error: 'Failed to start GitHub sign-in. Check your connection and try again.' };
     }
+  });
+
+  safeHandle('github:cancel-oauth', () => {
+    if (activeDeviceFlow) {
+      activeDeviceFlow.aborted = true;
+      activeDeviceFlow = null;
+      logger.info('[OAuth] Device flow cancelled by user');
+    }
+    return { ok: true };
   });
   safeHandle('github:get-rate-limit', async () => {
     const auth = loadGitHubAuth(db);
