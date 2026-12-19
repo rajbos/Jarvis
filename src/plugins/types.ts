@@ -58,6 +58,12 @@ export interface OAuthStatus {
 
   avatarUrl?: string;
 
+  /** Not authenticated: the stored sign-in whose token can't be decrypted any more. */
+  unreadableLogin?: string | null;
+
+  /** Not authenticated: the credential single-account features use instead. */
+  fallback?: { login: string; source: 'oauth' | 'pat' | 'gh-cli' } | null;
+
 }
 
 export interface PatStatus {
