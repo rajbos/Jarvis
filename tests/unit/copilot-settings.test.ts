@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fetchCloudAgentConfig, parseJsonc, readLocalMemorySettings } from '../../src/services/copilot-settings';
-import { githubRemoteHost, repoCopilotSettingsUrl, userCopilotFeaturesUrl } from '../../src/plugins/shared/github-urls';
+import { parseGitHubRemoteUrl, repoCopilotSettingsUrl, userCopilotFeaturesUrl } from '../../src/plugins/shared/github-urls';
 
 describe('parseJsonc', () => {
   it('strips line and block comments and trailing commas', () => {
@@ -131,11 +131,14 @@ describe('fetchCloudAgentConfig', () => {
 });
 
 describe('Copilot settings URLs', () => {
-  it('extracts the host of GitHub remotes', () => {
-    expect(githubRemoteHost('https://github.com/example-org/widgets.git')).toBe('github.com');
-    expect(githubRemoteHost('git@acme.ghe.com:example-org/widgets.git')).toBe('acme.ghe.com');
-    expect(githubRemoteHost('ssh://git@github.com/example-org/widgets')).toBe('github.com');
-    expect(githubRemoteHost('https://gitlab.example.invalid/example-org/widgets.git')).toBeNull();
+  it('parses host and owner/repo of GitHub remotes in every form', () => {
+    const want = (host: string) => ({ host, fullName: 'example-org/widgets' });
+    expect(parseGitHubRemoteUrl('https://github.com/example-org/widgets.git')).toEqual(want('github.com'));
+    expect(parseGitHubRemoteUrl('https://user@GitHub.com/example-org/widgets')).toEqual(want('github.com'));
+    expect(parseGitHubRemoteUrl('git@acme.ghe.com:example-org/widgets.git')).toEqual(want('acme.ghe.com'));
+    expect(parseGitHubRemoteUrl('ssh://git@github.com/example-org/widgets.git')).toEqual(want('github.com'));
+    expect(parseGitHubRemoteUrl('ssh://git@acme.ghe.com/example-org/widgets')).toEqual(want('acme.ghe.com'));
+    expect(parseGitHubRemoteUrl('https://gitlab.example.invalid/example-org/widgets.git')).toBeNull();
   });
 
   it('builds settings links per host', () => {

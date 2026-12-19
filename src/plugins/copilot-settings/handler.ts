@@ -20,15 +20,18 @@ const hostSchema = z.string().refine((h) => isSupportedHost(normalizeHost(h)), {
 export async function getRepoSettings(db: SqlJsDatabase, repoFullName: string, hostArg?: string): Promise<CopilotRepoSettingsResult> {
   const host = (hostArg && normalizeHost(hostArg)) || hostOfRepo(db, repoFullName);
   const access = await accessForRepo(db, repoFullName, host);
-  const tokens = [...(access ? [access.token] : []), ...(await ghCliFallbacks(access, host)).map((t) => t.token)];
-  if (tokens.length === 0) return { ok: false, error: 'No GitHub account with a token for this repo.' };
   let result: CopilotRepoSettingsResult | null = null;
-  for (const token of tokens) {
-    result = await fetchCloudAgentConfig(token, host, repoFullName);
+  if (access) {
+    result = await fetchCloudAgentConfig(access.token, host, repoFullName);
     // Stop at the first real answer; a 403/404 note means "try another account".
     if (!result.ok || result.cloudAgent) return result;
   }
-  return result as CopilotRepoSettingsResult;
+  // GitHub CLI tokens are looked up (one `gh auth token` each) only when needed.
+  for (const fallback of await ghCliFallbacks(access, host)) {
+    result = await fetchCloudAgentConfig(fallback.token, host, repoFullName);
+    if (!result.ok || result.cloudAgent) return result;
+  }
+  return result ?? { ok: false, error: 'No GitHub account with a token for this repo.' };
 }
 
 export function registerHandlers(db: SqlJsDatabase): void {

@@ -22,11 +22,18 @@ export function apiUrlToWebUrl(url: string): string {
   return m ? `https://${m[1].toLowerCase()}/${m[2]}` : url;
 }
 
-/** Host of a GitHub remote URL (github.com or a GHE.com host); null for other remotes. */
-export function githubRemoteHost(url: string): string | null {
-  const m = url.match(/^(?:https?:\/\/(?:[^@/]+@)?|(?:ssh:\/\/)?git@)([^/:]+)[/:]/i);
-  const host = m?.[1].toLowerCase() ?? null;
-  return host && (host === 'github.com' || GHE_COM_RE.test(host)) ? host : null;
+/**
+ * Host and `owner/repo` of a GitHub remote (github.com or a GHE.com host) in any
+ * form local discovery accepts: HTTPS, `git@host:owner/repo` and
+ * `ssh://git@host/owner/repo`. Null for other remotes.
+ */
+export function parseGitHubRemoteUrl(url: string): { host: string; fullName: string } | null {
+  const m =
+    url.match(/^https?:\/\/(?:[^@/]+@)?([^/]+)\/([^/]+\/[^/]+?)(?:\.git)?\/?$/i) ??
+    url.match(/^(?:ssh:\/\/)?git@([^:/]+)[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/i);
+  if (!m) return null;
+  const host = m[1].toLowerCase();
+  return host === 'github.com' || GHE_COM_RE.test(host) ? { host, fullName: m[2] } : null;
 }
 
 // Copilot Memory and Dreaming have no API: these pages are where the user sees and changes them.

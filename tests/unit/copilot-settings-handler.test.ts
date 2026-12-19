@@ -42,6 +42,13 @@ describe('getRepoSettings', () => {
     expect(fetchCloudAgentConfig.mock.calls.map((c) => c[0])).toEqual(['a', 'b']);
   });
 
+  it('does not look up GitHub CLI tokens when the repo account answers', async () => {
+    accessForRepo.mockResolvedValue({ token: 'a' });
+    fetchCloudAgentConfig.mockResolvedValue({ ok: true, repoFullName: REPO, host: 'github.com', cloudAgent: config });
+    expect(await getRepoSettings(db, REPO)).toMatchObject({ ok: true, cloudAgent: config });
+    expect(ghCliFallbacks).not.toHaveBeenCalled();
+  });
+
   it('keeps the last note when no account can see the settings, and uses the given host', async () => {
     accessForRepo.mockResolvedValue({ token: 'a' });
     ghCliFallbacks.mockResolvedValue([]);

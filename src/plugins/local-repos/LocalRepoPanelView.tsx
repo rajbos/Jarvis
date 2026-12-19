@@ -111,7 +111,7 @@ export function LocalRepoPanelView({ title, repos, notifCounts, initialSortKey =
     </div>
     {/* Appended to the right of the repo list, never replacing it. */}
     {pruneRepo && <BranchPrunePanel repoName={pruneRepo.name} repoPath={pruneRepo.path} onClose={() => setPruneRepo(null)} />}
-    {copilotRepo && <CopilotRepoSettingsPanel repoFullName={copilotRepo.fullName} host={copilotRepo.host} onClose={() => setCopilotRepo(null)} />}
+    {copilotRepo && <CopilotRepoSettingsPanel key={`${copilotRepo.host ?? ''}/${copilotRepo.fullName}`} repoFullName={copilotRepo.fullName} host={copilotRepo.host} onClose={() => setCopilotRepo(null)} />}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { normalizeGitHubUrl } from '../shared/utils';
-import { githubRemoteHost } from '../shared/github-urls';
+import { parseGitHubRemoteUrl } from '../shared/github-urls';
 import type { LocalRepo } from '../types';
 
 interface LocalRepoCardProps {
@@ -19,10 +19,14 @@ interface LocalRepoCardProps {
 export function LocalRepoCard({ repo, notifCount, allLocalPaths, onOpenPath, onClick, onPrune, onCopilotSettings }: LocalRepoCardProps) {
   // Collect unique GitHub full-names from all remotes
   const githubRemotes = repo.remotes
-    .map((r) => ({ name: r.name, fullName: normalizeGitHubUrl(r.url), host: githubRemoteHost(r.url) }))
-    .filter((r): r is { name: string; fullName: string; host: string | null } => r.fullName !== null);
+    .map((r) => ({ name: r.name, fullName: normalizeGitHubUrl(r.url) }))
+    .filter((r): r is { name: string; fullName: string } => r.fullName !== null);
   // `origin` is the repo the user works in; another GitHub remote (e.g. `upstream`) otherwise.
-  const copilotRemote = githubRemotes.find((r) => r.name === 'origin') ?? githubRemotes[0];
+  // Parsed separately so every SSH form local discovery accepts counts.
+  const copilotRemotes = repo.remotes
+    .map((r) => ({ name: r.name, parsed: parseGitHubRemoteUrl(r.url) }))
+    .filter((r): r is { name: string; parsed: { host: string; fullName: string } } => r.parsed !== null);
+  const copilotRemote = (copilotRemotes.find((r) => r.name === 'origin') ?? copilotRemotes[0])?.parsed;
 
   const isMultiPath = allLocalPaths != null && allLocalPaths.length > 1;
 

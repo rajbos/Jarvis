@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { IconButton } from '../shared/IconButton';
 import { repoCopilotSettingsUrl, userCopilotFeaturesUrl } from '../shared/github-urls';
 import type { CopilotCloudAgentConfig, CopilotRepoSettingsResult } from '../types';
@@ -51,16 +51,21 @@ function CloudAgent({ config }: { config: CopilotCloudAgentConfig }) {
 export function CopilotRepoSettingsPanel({ repoFullName, host, onClose }: CopilotRepoSettingsPanelProps) {
   const [result, setResult] = useState<CopilotRepoSettingsResult | null>(null);
   const [loading, setLoading] = useState(true);
+  // Only the latest request may update the panel (repo switch or a second refresh).
+  const requestId = useRef(0);
 
   async function load() {
+    const id = ++requestId.current;
     setLoading(true);
+    let next: CopilotRepoSettingsResult;
     try {
-      setResult(await window.jarvis.getCopilotRepoSettings(repoFullName, host ?? undefined));
+      next = await window.jarvis.getCopilotRepoSettings(repoFullName, host ?? undefined);
     } catch (e) {
-      setResult({ ok: false, error: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setLoading(false);
+      next = { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
+    if (id !== requestId.current) return;
+    setResult(next);
+    setLoading(false);
   }
 
   useEffect(() => { void load(); }, [repoFullName, host]);
