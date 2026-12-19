@@ -34,6 +34,44 @@ const KEY_SUBSCRIPTION = 'claude_subscription_type';
 // Logged once per process: the poll loop would otherwise repeat it every minute.
 let warnedUndecryptable = false;
 
+// Tracks token validity transitions so we can log and notify when a previously
+// valid token becomes invalid (HTTP 401). null = unknown (first check).
+let wasTokenValid: boolean | null = null;
+
+/**
+ * Records the outcome of a token probe. Logs and notifies on transitions:
+ * - valid → invalid: warn log + user notification
+ * - invalid → valid: info log (recovered after re-auth)
+ * Returns the current validity state.
+ */
+function recordTokenValidity(probe: { status: number; error?: string }): boolean | null {
+  // status 0 = network error, not a validity signal — don't change state
+  if (probe.status === 0) return wasTokenValid;
+
+  const isValid = probe.status !== 401;
+  if (wasTokenValid === null) {
+    wasTokenValid = isValid;
+    logger.info(`[Claude] Initial token validity: ${isValid ? 'valid' : 'invalid (HTTP 401)'}`);
+    return wasTokenValid;
+  }
+  if (wasTokenValid && !isValid) {
+    logger.warn('[Claude] Token invalidated (HTTP 401) — re-authentication required');
+    showSafeNotification(
+      'Jarvis — Claude sign-in expired',
+      'Your Claude account connection is no longer valid. Open the Claude panel to sign in again.',
+      { tag: '[Claude]' },
+    );
+    wasTokenValid = false;
+    return wasTokenValid;
+  }
+  if (!wasTokenValid && isValid) {
+    logger.info('[Claude] Token valid again after re-authentication');
+    wasTokenValid = true;
+    return wasTokenValid;
+  }
+  return wasTokenValid;
+}
+
 function loadStoredCredentials(db: SqlJsDatabase): ClaudeCredentials | null {
   const encAccess = getConfigValue(db, KEY_ACCESS);
   if (!encAccess) return null;
@@ -164,6 +202,7 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
 
       let token = resolved.token;
       let probe = await checkClaudeRateLimit(token);
+      recordTokenValidity(probe);
 
       // An expired token can slip past the skew check (clock drift); refresh once and retry.
       if (probe.status === 401) {
@@ -172,6 +211,7 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
         if (retried && retried.token !== resolved.token) {
           token = retried.token;
           probe = await checkClaudeRateLimit(token);
+          recordTokenValidity(probe);
         }
       }
 
@@ -266,6 +306,29 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
     storeCredentials(db, creds);
     return { ok: true };
   });
+}
+
+/**
+ * Probes the Claude token and records validity transitions (logging + notification).
+ * Called by the background task scheduler for periodic token health checks.
+ * Returns a summary of the probe outcome.
+ */
+export async function checkClaudeTokenValidity(
+  db: SqlJsDatabase,
+): Promise<{ configured: boolean; valid: boolean | null; limited: boolean; error?: string }> {
+  const resolved = await resolveAccessToken(db);
+  if (!resolved) {
+    recordTokenValidity({ status: 401 });
+    return { configured: false, valid: false, limited: false, error: 'No usable token' };
+  }
+  const probe = await checkClaudeRateLimit(resolved.token);
+  const valid = recordTokenValidity(probe);
+  return {
+    configured: true,
+    valid,
+    limited: probe.limited,
+    error: probe.error,
+  };
 }
 
 /** Store the windows' utilization (as % used) for the status-bar history dialog. */

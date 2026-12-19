@@ -9,6 +9,7 @@ import { refreshRuddrProjectsInBackground, prewarmRuddrCache, hoursDiscoveryDeps
 import { runRuddrHoursDiscovery } from '../plugins/groups/ruddr-hours-discovery';
 import { checkCopilotUsage } from '../plugins/copilot-usage/handler';
 import { getLatestActiveSessionsSnapshot, runActiveSessionsSweep } from '../plugins/active-sessions/handler';
+import { checkClaudeTokenValidity } from '../plugins/claude/handler';
 import { getWebhookRelayConfig } from '../agent/config';
 import { listedPrsChanged, pollWebhookRelay, takeChangedPrs } from '../services/webhook-relay';
 import { runReadmeBatch } from '../services/github-repo-catalog';
@@ -49,6 +50,8 @@ export const GITHUB_API_SUMMARY_INITIAL_DELAY_MS = 10 * 60 * 1000;
 export const GITHUB_API_SUMMARY_INTERVAL_MS = 10 * 60 * 1000;
 export const WEBHOOK_RELAY_INITIAL_DELAY_MS = 15_000;
 export const WEBHOOK_RELAY_INTERVAL_MS = 30 * 1000;
+export const CLAUDE_TOKEN_CHECK_INITIAL_DELAY_MS = 30_000;
+export const CLAUDE_TOKEN_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
 let scheduler: TaskScheduler | null = null;
 
@@ -168,6 +171,18 @@ export function createBackgroundTaskScheduler(
       if (!usage.configured) return { skipped: true, reason: 'GitHub not connected' };
       if (usage.error) throw new Error(usage.error);
       return { creditsUsed: usage.creditsUsed, budgetCredits: usage.budgetCredits };
+    },
+  });
+
+  registerTask(taskScheduler, getWindow, {
+    id: 'claude-token-validity',
+    label: 'Claude token validity check',
+    initialDelayMs: CLAUDE_TOKEN_CHECK_INITIAL_DELAY_MS,
+    intervalMs: CLAUDE_TOKEN_CHECK_INTERVAL_MS,
+    run: async () => {
+      const result = await checkClaudeTokenValidity(db);
+      if (!result.configured) return { skipped: true, reason: 'Claude not connected' };
+      return { valid: result.valid, limited: result.limited };
     },
   });
 
