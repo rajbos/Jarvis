@@ -71,6 +71,26 @@ function setAccountBudget(db: SqlJsDatabase, accountId: string, isPrimary: boole
 }
 
 /**
+ * Keep the legacy single-account budget key in step with the primary account: the
+ * outgoing primary keeps the legacy budget under its own per-account key, and the
+ * legacy key takes the incoming primary's configured budget (or is cleared when it
+ * has none) — so primary alerts never check against the previous primary's budget.
+ */
+function reconcileBudgetKeysOnPrimarySwitch(db: SqlJsDatabase, previousPrimaryId: string | null, newPrimaryId: string): void {
+  const legacy = getConfigValue(db, LEGACY_BUDGET_KEY);
+  if (previousPrimaryId && !sameId(previousPrimaryId, newPrimaryId)) {
+    const previousKey = BUDGET_KEY_PREFIX + previousPrimaryId.toLowerCase();
+    const previousOwn = getConfigValue(db, previousKey);
+    if (legacy !== null && legacy !== '' && (previousOwn === null || previousOwn === '')) {
+      setConfigValue(db, previousKey, legacy);
+    }
+  }
+  const newOwn = getConfigValue(db, BUDGET_KEY_PREFIX + newPrimaryId.toLowerCase());
+  if (newOwn !== null && newOwn !== '') setConfigValue(db, LEGACY_BUDGET_KEY, newOwn);
+  else db.run('DELETE FROM config WHERE key = ?', [LEGACY_BUDGET_KEY]);
+}
+
+/**
  * Drop the data scoped to a removed account: its own budget, the assignments that
  * point at it and the repos it was seen on. The legacy single-account budget key
  * is shared config (it follows whichever account is primary) and is left alone.
@@ -235,14 +255,27 @@ export function registerHandlers(db: SqlJsDatabase): void {
     // Alert history is owned per account: hand any legacy single-account alert state
     // to the previous primary so the switch neither suppresses nor repeats alerts.
     migrateLegacyAlertKey(db, previousPrimary);
+    // Budgets follow the primary role too: the promoted account's own budget becomes
+    // the legacy key, so primary alerts are not checked against the previous primary's.
+    reconcileBudgetKeysOnPrimarySwitch(db, previousPrimary, login);
     saveDatabase();
     return { ok: true };
   });
 
   safeHandle('github-accounts:remove', async (_event, accountId: unknown) => {
     if (typeof accountId !== 'string' || !accountId) return { ok: false, error: 'Account is required' };
+    // A departing primary hands its legacy single-account alert history to its own
+    // account key before the sign-in is deleted, so the account that takes over the
+    // primary role does not adopt (and thereby lose) that history.
+    const wasPrimary = sameId(getPrimaryGitHubLogin(db) ?? '', accountId);
+    if (wasPrimary) migrateLegacyAlertKey(db, accountId);
     if (listHostAccounts(db).some((a) => sameId(a.id, accountId))) deleteHostAccount(db, accountId);
     else deleteGitHubAuthFor(db, accountId);
+    // Reconcile the budget keys for the account that takes over the primary role.
+    if (wasPrimary) {
+      const newPrimary = getPrimaryGitHubLogin(db);
+      if (newPrimary) reconcileBudgetKeysOnPrimarySwitch(db, accountId, newPrimary);
+    }
     // An account that is also logged in to the GitHub CLI is still listed — keep its settings.
     const stillListed = listAccounts(db, await listGhCliAccounts()).some((a) => sameId(a.id, accountId));
     if (!stillListed) purgeAccountData(db, accountId);

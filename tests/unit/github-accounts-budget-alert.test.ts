@@ -54,7 +54,9 @@ import type { CopilotUsage } from '../../src/plugins/types';
 const mockFetch = vi.mocked(fetchAccountCopilotUsage);
 
 // Each test spins up sql.js and seeds encrypted auth rows; give them room under full-suite worker load.
-const slowIt: typeof it = (name, fn, timeout = 20000) => it(name, fn, timeout);
+const slowIt = (name: string, fn: () => void | Promise<void>, timeout = 20000): void => {
+  it(name, fn, timeout);
+};
 
 const now = new Date('2026-09-16T00:00:00Z');
 const LEGACY_ALERTED = 'copilot_aic_budget_alerted';
@@ -308,6 +310,44 @@ describe('checkAllAccountsUsage budget alerts', () => {
     // The new primary is not suppressed by the old primary's history.
     await call('github-accounts:set-budget', 'bob', 100);
     usageByLogin.set('bob', 150);
+    await checkAllAccountsUsage(db, now);
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:100');
+  });
+
+  slowIt('alerts the promoted account against its own budget after a primary switch, without re-saving the budget', async () => {
+    // alice is primary with the legacy budget 1000; bob has his own budget of 100.
+    usageByLogin.set('alice', 10);
+    usageByLogin.set('bob', 90); // 90% of bob's own 100 — silent if checked against alice's 1000
+
+    expect(await call('github-accounts:set-primary', 'bob')).toEqual({ ok: true });
+    // The budget keys followed the switch: bob's own budget is now the legacy key and
+    // alice keeps 1000 under her own per-account key.
+    expect(getConfigValue(db, 'copilot_aic_monthly_budget')).toBe('100');
+    expect(getConfigValue(db, 'copilot_aic_monthly_budget:alice')).toBe('1000');
+
+    await checkAllAccountsUsage(db, now);
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+    expect(notificationBodies()[0]).toContain('90% of budget');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:80');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBeNull();
+  });
+
+  slowIt("migrates the departing primary's legacy alert history on remove, even when still listed via the gh CLI", async () => {
+    setConfigValue(db, LEGACY_ALERTED, '2026-09:100'); // unadopted legacy entry from an older version
+    ghAccounts.push({ host: 'github.com', login: 'alice', active: false }); // still listed via gh CLI
+
+    expect(await call('github-accounts:remove', 'alice')).toEqual({ ok: true });
+    // The history moved to alice's own account key and the legacy key is retired, so
+    // the account taking over the primary role does not adopt it.
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:100');
+    expect(getConfigValue(db, LEGACY_ALERTED)).toBeNull();
+    expect(getPrimaryGitHubLogin(db)).toBe('bob');
+    // Budget keys reconciled for the new primary: bob's own 100 is the legacy budget.
+    expect(getConfigValue(db, 'copilot_aic_monthly_budget')).toBe('100');
+    expect(getConfigValue(db, 'copilot_aic_monthly_budget:alice')).toBe('1000');
+
+    usageByLogin.set('bob', 150); // 150% of 100 — would stay silent if bob adopted '2026-09:100'
     await checkAllAccountsUsage(db, now);
     expect(notificationShow).toHaveBeenCalledTimes(1);
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:bob')).toBe('2026-09:100');
