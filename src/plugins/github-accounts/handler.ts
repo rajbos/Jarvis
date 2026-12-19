@@ -78,16 +78,18 @@ function setAccountBudget(db: SqlJsDatabase, accountId: string, isPrimary: boole
  * has none) — so primary alerts never check against the previous primary's budget.
  */
 function reconcileBudgetKeysOnPrimarySwitch(db: SqlJsDatabase, previousPrimaryId: string | null, newPrimaryId: string): void {
+  // Same account staying primary (e.g. its Jarvis sign-in removed while its active gh
+  // CLI login keeps it primary): the legacy key is still authoritative — don't replace
+  // it with an absent or stale per-account value.
+  if (!previousPrimaryId || sameId(previousPrimaryId, newPrimaryId)) return;
   const legacy = getConfigValue(db, LEGACY_BUDGET_KEY);
-  if (previousPrimaryId && !sameId(previousPrimaryId, newPrimaryId)) {
-    // The legacy key is authoritative for the outgoing primary at switch time (the
-    // Copilot settings setter updates only it), so always sync its own per-account key
-    // to that value — or delete the key when the budget was cleared — and never keep a
-    // stale value that switching back would resurrect.
-    const previousKey = BUDGET_KEY_PREFIX + previousPrimaryId.toLowerCase();
-    if (legacy !== null && legacy !== '') setConfigValue(db, previousKey, legacy);
-    else db.run('DELETE FROM config WHERE key = ?', [previousKey]);
-  }
+  // The legacy key is authoritative for the outgoing primary at switch time (the
+  // Copilot settings setter updates only it), so always sync its own per-account key
+  // to that value — or delete the key when the budget was cleared — and never keep a
+  // stale value that switching back would resurrect.
+  const previousKey = BUDGET_KEY_PREFIX + previousPrimaryId.toLowerCase();
+  if (legacy !== null && legacy !== '') setConfigValue(db, previousKey, legacy);
+  else db.run('DELETE FROM config WHERE key = ?', [previousKey]);
   const newOwn = getConfigValue(db, BUDGET_KEY_PREFIX + newPrimaryId.toLowerCase());
   if (newOwn !== null && newOwn !== '') setConfigValue(db, LEGACY_BUDGET_KEY, newOwn);
   else db.run('DELETE FROM config WHERE key = ?', [LEGACY_BUDGET_KEY]);

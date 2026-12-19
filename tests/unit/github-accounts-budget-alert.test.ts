@@ -419,4 +419,22 @@ describe('checkAllAccountsUsage budget alerts', () => {
     expect(notificationBodies()[0]).not.toContain('@');
     expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:80');
   });
+
+  slowIt('keeps the legacy budget when a removed sign-in leaves the same account primary via the gh CLI', async () => {
+    // The last Jarvis sign-in is removed; alice's active gh CLI login keeps her primary.
+    db.run("DELETE FROM github_auth WHERE login = 'bob'");
+    ghAccounts.push({ host: 'github.com', login: 'alice', active: true });
+    setConfigValue(db, 'copilot_aic_monthly_budget:alice', '100'); // stale per-account value
+    // legacy budget stays 1000 from beforeEach — it is authoritative for alice
+
+    expect(await call('github-accounts:remove', 'alice')).toEqual({ ok: true });
+    // The reconcile step must not replace the legacy budget with the stale per-account one.
+    expect(getConfigValue(db, 'copilot_aic_monthly_budget')).toBe('1000');
+
+    usageByLogin.set('alice', 900); // 90% of 1000
+    await checkAllAccountsUsage(db, now);
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+    expect(notificationBodies()[0]).not.toContain('@');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:80');
+  });
 });
