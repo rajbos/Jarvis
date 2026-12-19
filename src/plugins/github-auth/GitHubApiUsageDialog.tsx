@@ -107,7 +107,17 @@ export function GitHubApiUsageDialog({ rateLimit, onClose }: Props) {
   const [windowMs, setWindowMs] = useState<number>(WINDOWS[0].ms);
   const [stats, setStats] = useState<GitHubApiCallStats | null>(rateLimit.apiCalls ?? null);
   const [statsError, setStatsError] = useState<string | null>(null);
+  const [account, setAccount] = useState<string | null>(null);
   const now = Date.now();
+
+  // The signed-in account both tokens belong to (a PAT must match it), shown next to the title.
+  useEffect(() => {
+    let cancelled = false;
+    window.jarvis.getGitHubOAuthStatus()
+      .then((status) => { if (!cancelled && !isIpcError(status) && status.authenticated && status.login) setAccount(status.login); })
+      .catch(() => { /* title stays without the account */ });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -148,7 +158,10 @@ export function GitHubApiUsageDialog({ rateLimit, onClose }: Props) {
     <div class="bg-copilot-raw-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div class="bg-copilot-raw bg-apiu" role="dialog" aria-label="GitHub API usage">
         <div class="bg-copilot-raw-head">
-          <strong>GitHub API usage</strong>
+          <strong>
+            GitHub API usage
+            {account && <span class="bg-apiu-account" title="Signed-in GitHub account"> · @{account}</span>}
+          </strong>
           <div class="bg-rlh-ranges" role="group" aria-label="Calls window">
             {WINDOWS.map((w) => (
               <button

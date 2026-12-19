@@ -5172,6 +5172,11 @@ h5.ec-heading { font-size: 0.9375rem; }
   width: min(1480px, calc(100vw - 2rem));
 }
 
+.bg-apiu-account {
+  font-weight: normal;
+  color: #9aa4b2;
+}
+
 .bg-apiu-tokens {
   display: grid;
   grid-template-columns: 1fr 1fr;
