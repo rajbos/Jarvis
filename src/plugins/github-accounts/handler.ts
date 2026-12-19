@@ -20,6 +20,7 @@ import {
   listHostAccounts,
   listLocalReposForSync,
   loadHostAccountPat,
+  primaryAccountId,
   resolveAccountForRepo,
   saveHostAccountPat,
   setAssignment,
@@ -133,10 +134,11 @@ export async function checkAllAccountsUsage(
   );
   // Re-resolve the primary role and budget after the fetches: a primary switch while
   // the fetches were pending must not combine a stale isPrimary flag with the new
-  // primary's budget when sending notifications.
-  const primaryLogin = getPrimaryGitHubLogin(db);
+  // primary's budget when sending notifications. primaryAccountId() includes the
+  // active-CLI-account fallback, so a CLI-only primary is not demoted here.
+  const primaryId = primaryAccountId(db, ghAccounts);
   const resolved = results.map(({ account, usage }) => {
-    const isPrimary = account.host === DEFAULT_HOST && !!primaryLogin && sameId(account.id, primaryLogin);
+    const isPrimary = !!primaryId && sameId(account.id, primaryId);
     return {
       account: { ...account, isPrimary },
       usage: isPrimary ? { ...usage, budgetCredits: getCopilotBudget(db) } : usage,
@@ -256,11 +258,12 @@ export function registerHandlers(db: SqlJsDatabase): void {
     return { ok: true, account: existing.id, login: existing.login };
   });
 
-  safeHandle('github-accounts:set-primary', (_event, login: unknown) => {
+  safeHandle('github-accounts:set-primary', async (_event, login: unknown) => {
     if (typeof login !== 'string') {
       return { ok: false, error: 'Only github.com accounts signed in through Jarvis can be the primary account' };
     }
-    const previousPrimary = getPrimaryGitHubLogin(db);
+    // Include the active-CLI-account fallback so a CLI-only primary is migrated too.
+    const previousPrimary = primaryAccountId(db, await listGhCliAccounts());
     if (!setPrimaryGitHubLogin(db, login)) {
       return { ok: false, error: 'Only github.com accounts signed in through Jarvis can be the primary account' };
     }
@@ -276,20 +279,22 @@ export function registerHandlers(db: SqlJsDatabase): void {
 
   safeHandle('github-accounts:remove', async (_event, accountId: unknown) => {
     if (typeof accountId !== 'string' || !accountId) return { ok: false, error: 'Account is required' };
+    const ghAccounts = await listGhCliAccounts();
     // A departing primary hands its legacy single-account alert history to its own
     // account key before the sign-in is deleted, so the account that takes over the
-    // primary role does not adopt (and thereby lose) that history.
-    const wasPrimary = sameId(getPrimaryGitHubLogin(db) ?? '', accountId);
+    // primary role does not adopt (and thereby lose) that history. primaryAccountId()
+    // includes the active-CLI-account fallback, so a CLI-only primary migrates too.
+    const wasPrimary = sameId(primaryAccountId(db, ghAccounts) ?? '', accountId);
     if (wasPrimary) migrateLegacyAlertKey(db, accountId);
     if (listHostAccounts(db).some((a) => sameId(a.id, accountId))) deleteHostAccount(db, accountId);
     else deleteGitHubAuthFor(db, accountId);
     // Reconcile the budget keys for the account that takes over the primary role.
     if (wasPrimary) {
-      const newPrimary = getPrimaryGitHubLogin(db);
+      const newPrimary = primaryAccountId(db, ghAccounts);
       if (newPrimary) reconcileBudgetKeysOnPrimarySwitch(db, accountId, newPrimary);
     }
     // An account that is also logged in to the GitHub CLI is still listed — keep its settings.
-    const stillListed = listAccounts(db, await listGhCliAccounts()).some((a) => sameId(a.id, accountId));
+    const stillListed = listAccounts(db, ghAccounts).some((a) => sameId(a.id, accountId));
     if (!stillListed) purgeAccountData(db, accountId);
     saveDatabase();
     return { ok: true };

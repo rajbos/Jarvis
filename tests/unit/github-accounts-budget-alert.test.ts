@@ -400,4 +400,23 @@ describe('checkAllAccountsUsage budget alerts', () => {
     expect(getConfigValue(db, 'copilot_aic_monthly_budget')).toBeNull();
     expect(getConfigValue(db, 'copilot_aic_monthly_budget:bob')).toBe('100'); // kept as bob's own
   });
+
+  slowIt('keeps the active CLI account as primary when there is no Jarvis sign-in', async () => {
+    // No signed-in accounts: the primary is the active github.com CLI account.
+    db.run('DELETE FROM github_auth');
+    db.run("DELETE FROM config WHERE key = 'github_primary_login'");
+    ghAccounts.push({ host: 'github.com', login: 'alice', active: true });
+    ghAccounts.push({ host: 'github.com', login: 'bob', active: false });
+    usageByLogin.set('alice', 900); // 90% of the legacy budget 1000
+    usageByLogin.set('bob', 10);
+
+    const results = await checkAllAccountsUsage(db, now);
+    const byLogin = new Map(results.map((r) => [r.account.login, r]));
+    expect(byLogin.get('alice')?.account.isPrimary).toBe(true);
+    // Not demoted: alerted as primary against the legacy budget, text names no account.
+    expect(byLogin.get('alice')?.usage.budgetCredits).toBe(1000);
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+    expect(notificationBodies()[0]).not.toContain('@');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:alice')).toBe('2026-09:80');
+  });
 });
