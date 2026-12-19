@@ -281,8 +281,8 @@ export interface CopilotLocalMemorySetting {
   settingKey: string;
   /** Settings file read (or where it would be). */
   file: string;
-  /** The settings file exists. */
-  installed: boolean;
+  /** The settings file exists (the client may be installed without one). */
+  hasSettingsFile: boolean;
   /** Explicit value in the file; null when unset. */
   value: boolean | null;
   defaultValue: boolean;

@@ -943,8 +943,8 @@ export function createFixtures(now: number) {
     },
   };
   const copilotLocalMemorySettings: CopilotLocalMemorySetting[] = [
-    { client: 'copilot-cli', label: 'GitHub Copilot CLI', settingKey: 'memory', file: 'C:\\Users\\test-user\\.copilot\\settings.json', installed: true, value: null, defaultValue: true, effective: true, note: 'Applies to interactive sessions; "copilot -p" runs need --enable-memory.' },
-    { client: 'vscode', label: 'VS Code', settingKey: 'chat.copilot.memory.enabled', file: 'C:\\Users\\test-user\\AppData\\Roaming\\Code\\User\\settings.json', installed: true, value: true, defaultValue: false, effective: true },
+    { client: 'copilot-cli', label: 'GitHub Copilot CLI', settingKey: 'memory', file: 'C:\\Users\\test-user\\.copilot\\settings.json', hasSettingsFile: true, value: null, defaultValue: true, effective: true, note: 'Applies to interactive sessions; "copilot -p" runs need --enable-memory.' },
+    { client: 'vscode', label: 'VS Code', settingKey: 'chat.copilot.memory.enabled', file: 'C:\\Users\\test-user\\AppData\\Roaming\\Code\\User\\settings.json', hasSettingsFile: true, value: true, defaultValue: false, effective: true },
   ];
 
   return {

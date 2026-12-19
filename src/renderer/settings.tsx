@@ -370,7 +370,7 @@ function CopilotUsageSection() {
 
 function memorySourceText(s: CopilotLocalMemorySetting): string {
   if (s.error) return s.error;
-  if (!s.installed) return 'not installed — default';
+  if (!s.hasSettingsFile) return 'no settings file — default';
   return s.value === null ? 'not set — default' : 'set in settings';
 }
 

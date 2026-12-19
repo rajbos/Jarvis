@@ -88,7 +88,7 @@ function boolOrNull(value: unknown): boolean | null {
 
 /**
  * The memory setting of each Copilot client found on this machine. A client
- * whose settings file is missing is reported with `installed: false` and its
+ * whose settings file is missing is reported with `hasSettingsFile: false` and its
  * default, so the user still sees what applies when they start using it.
  */
 export async function readLocalMemorySettings(options: LocalMemoryOptions = {}): Promise<CopilotLocalMemorySetting[]> {
@@ -114,7 +114,7 @@ export async function readLocalMemorySettings(options: LocalMemoryOptions = {}):
   const cliValue = boolOrNull(read.data?.memory);
   results.push({
     client: 'copilot-cli', label: 'GitHub Copilot CLI', settingKey: 'memory',
-    file: cliFile, installed: read.found, value: cliValue, defaultValue: true, effective: cliValue ?? true,
+    file: cliFile, hasSettingsFile: read.found, value: cliValue, defaultValue: true, effective: cliValue ?? true,
     note: 'Applies to interactive sessions; "copilot -p" runs need --enable-memory.',
     ...(read.error ? { error: read.error } : {}),
   });
@@ -128,7 +128,7 @@ export async function readLocalMemorySettings(options: LocalMemoryOptions = {}):
       const value = boolOrNull(read.data?.['chat.copilot.memory.enabled']);
       results.push({
         client: flavor === 'Code' ? 'vscode' : 'vscode-insiders', label, settingKey: 'chat.copilot.memory.enabled',
-        file, installed: read.found, value, defaultValue: false, effective: value ?? false,
+        file, hasSettingsFile: read.found, value, defaultValue: false, effective: value ?? false,
         ...(read.error ? { error: read.error } : {}),
       });
     }
