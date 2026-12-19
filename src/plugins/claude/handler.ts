@@ -198,33 +198,44 @@ type ResolveResult =
 // claude:rate-limit and the background check can all need a refresh at the
 // same moment; exchanging one refresh token twice can rotate it under the
 // second exchange, which then looks like a rejection.
-const refreshInFlight = new Map<string, Promise<ClaudeTokenRefreshResult>>();
+type RefreshExchange = {
+  promise: Promise<ClaudeTokenRefreshResult>;
+  /** Connection generation the refreshed tokens were stored under, if any. */
+  storedInGeneration: number | null;
+};
+const refreshInFlight = new Map<string, RefreshExchange>();
 
 /**
  * Exchanges a refresh token, sharing the exchange with any caller already
- * exchanging the same token. A successful exchange is stored once, and only
- * while `generation` is still current.
+ * exchanging the same token. Each caller decides on its own whether to store
+ * the result: only a caller whose `generation` is still current stores it,
+ * and the first such caller does so once. A caller on the current connection
+ * that joined an exchange started before a disconnect therefore still keeps
+ * the rotated refresh token.
  */
-function exchangeRefreshToken(
+async function exchangeRefreshToken(
   db: SqlJsDatabase,
   refreshToken: string,
   subscriptionType: string | undefined,
   generation: number,
 ): Promise<ClaudeTokenRefreshResult> {
-  const pending = refreshInFlight.get(refreshToken);
-  if (pending) return pending;
-  const exchange = refreshClaudeToken(refreshToken)
-    .then((result) => {
-      if (result.outcome === 'refreshed' && generation === connectionGeneration) {
-        storeCredentials(db, { ...result.token, subscriptionType });
-      }
-      return result;
-    })
-    .finally(() => {
-      if (refreshInFlight.get(refreshToken) === exchange) refreshInFlight.delete(refreshToken);
-    });
-  refreshInFlight.set(refreshToken, exchange);
-  return exchange;
+  let exchange = refreshInFlight.get(refreshToken);
+  if (!exchange) {
+    const created: RefreshExchange = {
+      promise: refreshClaudeToken(refreshToken).finally(() => {
+        if (refreshInFlight.get(refreshToken) === created) refreshInFlight.delete(refreshToken);
+      }),
+      storedInGeneration: null,
+    };
+    refreshInFlight.set(refreshToken, created);
+    exchange = created;
+  }
+  const result = await exchange.promise;
+  if (result.outcome === 'refreshed' && generation === connectionGeneration && exchange.storedInGeneration !== generation) {
+    exchange.storedInGeneration = generation;
+    storeCredentials(db, { ...result.token, subscriptionType });
+  }
+  return result;
 }
 
 /**
@@ -325,38 +336,46 @@ async function probeTokenWithRetry(db: SqlJsDatabase, generation: number): Promi
     return refreshed.outcome === 'refreshed' ? tryAccess(refreshed.token.accessToken) : null;
   };
 
-  // 1. An expired token can slip past the skew check (clock drift): refresh it.
-  if (first.refreshToken) {
-    const recovered = await tryRefresh(first.refreshToken, first.resolved.subscriptionType);
-    if (recovered) return recovered;
-  }
+  // Drop the cached copy once it is confirmed dead — its access token and its
+  // refresh token (if any) were both rejected — so the resolver stops trying
+  // it first. Keep it while its refresh token may still work. Runs on every
+  // outcome, including a recovery through the credentials file.
+  const clearDeadStoredCredentials = (): void => {
+    if (generation !== connectionGeneration) return;
+    const stored = loadStoredCredentials(db);
+    if (
+      stored &&
+      rejectedAccess.has(stored.accessToken) &&
+      (!stored.refreshToken || rejectedRefresh.has(stored.refreshToken))
+    ) {
+      clearStoredCredentials(db);
+    }
+  };
 
-  // 2. Credentials replaced meanwhile, or a file refresh token not tried yet.
-  for (const creds of [loadStoredCredentials(db), loadClaudeCodeCredentials()]) {
-    if (!creds) continue;
-    if (isTokenPotentiallyUsable(creds.expiresAt)) {
-      const recovered = await tryAccess(creds.accessToken);
+  const recover = async (): Promise<ProbeResult | null> => {
+    // 1. An expired token can slip past the skew check (clock drift): refresh it.
+    if (first.refreshToken) {
+      const recovered = await tryRefresh(first.refreshToken, first.resolved.subscriptionType);
       if (recovered) return recovered;
     }
-    if (creds.refreshToken) {
-      const recovered = await tryRefresh(creds.refreshToken, creds.subscriptionType);
-      if (recovered) return recovered;
+    // 2. Credentials replaced meanwhile, or a file refresh token not tried yet.
+    for (const creds of [loadStoredCredentials(db), loadClaudeCodeCredentials()]) {
+      if (!creds) continue;
+      if (isTokenPotentiallyUsable(creds.expiresAt)) {
+        const recovered = await tryAccess(creds.accessToken);
+        if (recovered) return recovered;
+      }
+      if (creds.refreshToken) {
+        const recovered = await tryRefresh(creds.refreshToken, creds.subscriptionType);
+        if (recovered) return recovered;
+      }
     }
-  }
+    return null;
+  };
 
-  // Nothing worked. Drop the cached copy only if it is confirmed dead, so the
-  // credentials file is used next; keep it while its refresh token may work.
-  const stored = loadStoredCredentials(db);
-  if (
-    stored &&
-    rejectedAccess.has(stored.accessToken) &&
-    (!stored.refreshToken || rejectedRefresh.has(stored.refreshToken)) &&
-    generation === connectionGeneration
-  ) {
-    clearStoredCredentials(db);
-  }
-
-  return { kind: 'probed', token: firstToken, probe };
+  const recovered = await recover();
+  clearDeadStoredCredentials();
+  return recovered ?? { kind: 'probed', token: firstToken, probe };
 }
 
 type TokenCheck = ProbeResult & {

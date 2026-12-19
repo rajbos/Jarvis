@@ -332,6 +332,38 @@ describe('Claude plugin — IPC handlers', () => {
       expect(mockCheckClaudeRateLimit).toHaveBeenCalledWith('file-token');
       expect(result.valid).toBe(true);
       expect(expiryNotifications()).toBe(0);
+
+      // The dead cached copy was dropped: the next check goes straight to the file token.
+      mockCheckClaudeRateLimit.mockClear();
+      mockRefreshClaudeToken.mockClear();
+      await checkClaudeTokenValidity(db);
+      expect(mockCheckClaudeRateLimit.mock.calls).toEqual([['file-token']]);
+      expect(mockRefreshClaudeToken).not.toHaveBeenCalled();
+    });
+
+    it('keeps the rotated refresh token when a check after a disconnect joins an older exchange', async () => {
+      // Only expired Claude Code credentials: every check has to exchange the file refresh token.
+      mockLoadClaudeCodeCredentials.mockReturnValue({ accessToken: 'file-token', refreshToken: 'file-refresh', expiresAt: Date.now() - 60_000 });
+      mockIsTokenPotentiallyUsable.mockImplementation((expiresAt?: number) => expiresAt === undefined || expiresAt > Date.now());
+      const exchange = deferred<Awaited<ReturnType<typeof refreshClaudeToken>>>();
+      mockRefreshClaudeToken.mockReturnValueOnce(exchange.promise).mockResolvedValue({ outcome: 'rejected' });
+      mockCheckClaudeRateLimit.mockResolvedValue(probe(200));
+
+      const before = checkClaudeTokenValidity(db);
+      await Promise.resolve();
+      callHandler('claude:disconnect');
+      const after = checkClaudeTokenValidity(db);
+      exchange.resolve({
+        outcome: 'refreshed',
+        token: { accessToken: 'rotated-token', refreshToken: 'rotated-refresh', expiresAt: Date.now() + 3_600_000 },
+      });
+      await Promise.all([before, after]);
+
+      // One exchange, and its result was stored for the current connection.
+      expect(mockRefreshClaudeToken).toHaveBeenCalledTimes(1);
+      const status = await callHandler('claude:status') as Record<string, unknown>;
+      expect(status).toMatchObject({ connected: true, source: 'stored' });
+      expect(mockRefreshClaudeToken).toHaveBeenCalledTimes(1);
     });
 
     it('keeps the stored refresh token when the refresh fails transiently', async () => {
