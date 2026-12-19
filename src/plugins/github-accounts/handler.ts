@@ -20,6 +20,7 @@ import {
   listHostAccounts,
   listLocalReposForSync,
   loadHostAccountPat,
+  primaryAccountId,
   resolveAccountForRepo,
   saveHostAccountPat,
   setAssignment,
@@ -38,6 +39,7 @@ import { getGhCliToken } from '../../services/copilot-usage';
 import { isProbeSource, parseProbeRequest, probeEndpoint, summarizeProbeResponse } from '../../services/copilot-probe';
 import { getConfigValue, saveDatabase, setConfigValue } from '../../storage/database';
 import { fetchAccountCopilotUsage } from '../copilot-usage/account-usage';
+import { budgetAlertKey, migrateLegacyAlertKey, notifyBudgetThreshold } from '../copilot-usage/budget-alert';
 import { getCopilotBudget } from '../copilot-usage/handler';
 import type { GitHubAccountUsage } from '../types';
 import { githubRequest } from '../../services/github-api';
@@ -70,12 +72,37 @@ function setAccountBudget(db: SqlJsDatabase, accountId: string, isPrimary: boole
 }
 
 /**
+ * Keep the legacy single-account budget key in step with the primary account: the
+ * outgoing primary keeps the legacy budget under its own per-account key, and the
+ * legacy key takes the incoming primary's configured budget (or is cleared when it
+ * has none) — so primary alerts never check against the previous primary's budget.
+ */
+function reconcileBudgetKeysOnPrimarySwitch(db: SqlJsDatabase, previousPrimaryId: string | null, newPrimaryId: string): void {
+  // Same account staying primary (e.g. its Jarvis sign-in removed while its active gh
+  // CLI login keeps it primary): the legacy key is still authoritative — don't replace
+  // it with an absent or stale per-account value.
+  if (!previousPrimaryId || sameId(previousPrimaryId, newPrimaryId)) return;
+  const legacy = getConfigValue(db, LEGACY_BUDGET_KEY);
+  // The legacy key is authoritative for the outgoing primary at switch time (the
+  // Copilot settings setter updates only it), so always sync its own per-account key
+  // to that value — or delete the key when the budget was cleared — and never keep a
+  // stale value that switching back would resurrect.
+  const previousKey = BUDGET_KEY_PREFIX + previousPrimaryId.toLowerCase();
+  if (legacy !== null && legacy !== '') setConfigValue(db, previousKey, legacy);
+  else db.run('DELETE FROM config WHERE key = ?', [previousKey]);
+  const newOwn = getConfigValue(db, BUDGET_KEY_PREFIX + newPrimaryId.toLowerCase());
+  if (newOwn !== null && newOwn !== '') setConfigValue(db, LEGACY_BUDGET_KEY, newOwn);
+  else db.run('DELETE FROM config WHERE key = ?', [LEGACY_BUDGET_KEY]);
+}
+
+/**
  * Drop the data scoped to a removed account: its own budget, the assignments that
  * point at it and the repos it was seen on. The legacy single-account budget key
  * is shared config (it follows whichever account is primary) and is left alone.
  */
 export function purgeAccountData(db: SqlJsDatabase, accountId: string): void {
   db.run('DELETE FROM config WHERE key = ?', [BUDGET_KEY_PREFIX + accountId.toLowerCase()]);
+  db.run('DELETE FROM config WHERE key = ?', [budgetAlertKey({ id: accountId, isPrimary: false })]);
   clearAssignmentsFor(db, accountId);
   deleteRepoVisibilityFor(db, accountId);
 }
@@ -107,12 +134,33 @@ export async function checkAllAccountsUsage(
       return { account, usage };
     }),
   );
+  // Re-resolve the primary role and budget after the fetches: a primary switch while
+  // the fetches were pending must not combine a stale isPrimary flag with the new
+  // primary's budget when sending notifications. primaryAccountId() includes the
+  // active-CLI-account fallback, so a CLI-only primary is not demoted here.
+  const primaryId = primaryAccountId(db, ghAccounts);
+  const resolved = results.map(({ account, usage }) => {
+    const isPrimary = !!primaryId && sameId(account.id, primaryId);
+    return {
+      account: { ...account, isPrimary },
+      usage: isPrimary ? { ...usage, budgetCredits: getCopilotBudget(db) } : usage,
+    };
+  });
+  // Every tracked account with a budget gets its own 80%/100% threshold alert, once
+  // per month per account. The primary is alerted against the legacy single-account
+  // budget — the Copilot settings setter updates only that key, so a per-account key
+  // left over from the Accounts panel must not drive the primary's alerts here.
+  for (const { account, usage } of resolved) {
+    if (!usage.error && usage.configured) {
+      notifyBudgetThreshold(db, usage, { id: account.id, login: account.login, isPrimary: account.isPrimary });
+    }
+  }
   // The primary account's credits are recorded by its own usage check.
   recordCopilotCredits(
-    results.filter((r) => !r.account.isPrimary).map((r) => ({ id: r.account.id, usage: r.usage })),
+    resolved.filter((r) => !r.account.isPrimary).map((r) => ({ id: r.account.id, usage: r.usage })),
     now.getTime(),
   );
-  return results;
+  return resolved;
 }
 
 /** Check a PAT against a GHE.com host and return the login and avatar it belongs to. */
@@ -212,20 +260,43 @@ export function registerHandlers(db: SqlJsDatabase): void {
     return { ok: true, account: existing.id, login: existing.login };
   });
 
-  safeHandle('github-accounts:set-primary', (_event, login: unknown) => {
-    if (typeof login !== 'string' || !setPrimaryGitHubLogin(db, login)) {
+  safeHandle('github-accounts:set-primary', async (_event, login: unknown) => {
+    if (typeof login !== 'string') {
       return { ok: false, error: 'Only github.com accounts signed in through Jarvis can be the primary account' };
     }
+    // Include the active-CLI-account fallback so a CLI-only primary is migrated too.
+    const previousPrimary = primaryAccountId(db, await listGhCliAccounts());
+    if (!setPrimaryGitHubLogin(db, login)) {
+      return { ok: false, error: 'Only github.com accounts signed in through Jarvis can be the primary account' };
+    }
+    // Alert history is owned per account: hand any legacy single-account alert state
+    // to the previous primary so the switch neither suppresses nor repeats alerts.
+    migrateLegacyAlertKey(db, previousPrimary);
+    // Budgets follow the primary role too: the promoted account's own budget becomes
+    // the legacy key, so primary alerts are not checked against the previous primary's.
+    reconcileBudgetKeysOnPrimarySwitch(db, previousPrimary, login);
     saveDatabase();
     return { ok: true };
   });
 
   safeHandle('github-accounts:remove', async (_event, accountId: unknown) => {
     if (typeof accountId !== 'string' || !accountId) return { ok: false, error: 'Account is required' };
+    const ghAccounts = await listGhCliAccounts();
+    // A departing primary hands its legacy single-account alert history to its own
+    // account key before the sign-in is deleted, so the account that takes over the
+    // primary role does not adopt (and thereby lose) that history. primaryAccountId()
+    // includes the active-CLI-account fallback, so a CLI-only primary migrates too.
+    const wasPrimary = sameId(primaryAccountId(db, ghAccounts) ?? '', accountId);
+    if (wasPrimary) migrateLegacyAlertKey(db, accountId);
     if (listHostAccounts(db).some((a) => sameId(a.id, accountId))) deleteHostAccount(db, accountId);
     else deleteGitHubAuthFor(db, accountId);
+    // Reconcile the budget keys for the account that takes over the primary role.
+    if (wasPrimary) {
+      const newPrimary = primaryAccountId(db, ghAccounts);
+      if (newPrimary) reconcileBudgetKeysOnPrimarySwitch(db, accountId, newPrimary);
+    }
     // An account that is also logged in to the GitHub CLI is still listed — keep its settings.
-    const stillListed = listAccounts(db, await listGhCliAccounts()).some((a) => sameId(a.id, accountId));
+    const stillListed = listAccounts(db, ghAccounts).some((a) => sameId(a.id, accountId));
     if (!stillListed) purgeAccountData(db, accountId);
     saveDatabase();
     return { ok: true };

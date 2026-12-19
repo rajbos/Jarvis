@@ -42,6 +42,7 @@ vi.mock('../../src/services/copilot-usage', async (importOriginal) => {
 import { registerHandlers, checkCopilotUsage, _resetCopilotUsageState } from '../../src/plugins/copilot-usage/handler';
 import { loadGitHubAuth, loadGitHubPat, fetchGitHubUser, getPrimaryGitHubLogin } from '../../src/services/github-oauth';
 import { fetchAiCreditUsage, fetchCopilotQuota, getGhCliToken } from '../../src/services/copilot-usage';
+import { getConfigValue, setConfigValue } from '../../src/storage/database';
 import type { CopilotUsage } from '../../src/plugins/types';
 
 const mockAuth = vi.mocked(loadGitHubAuth);
@@ -234,6 +235,29 @@ describe('Copilot usage plugin', () => {
     // New month → alerts re-arm.
     await checkCopilotUsage(db, () => null, new Date('2026-10-20T00:00:00Z'));
     expect(notificationShow).toHaveBeenCalledTimes(3);
+  });
+
+  it('records the primary alert under its own account-owned dedupe key', async () => {
+    mockAuth.mockReturnValue({ login: 'me', accessToken: 'oauth', scopes: 'user', avatarUrl: null });
+    await call('copilot-usage:set-budget', 1000);
+
+    mockFetch.mockResolvedValue({ ok: true, summary: summary(850) });
+    await checkCopilotUsage(db, () => null, now);
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:me')).toBe('2026-09:80');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted')).toBeNull();
+  });
+
+  it('adopts the legacy alert state once instead of re-alerting', async () => {
+    mockAuth.mockReturnValue({ login: 'me', accessToken: 'oauth', scopes: 'user', avatarUrl: null });
+    await call('copilot-usage:set-budget', 1000);
+    setConfigValue(db, 'copilot_aic_budget_alerted', '2026-09:80'); // written by an older version
+
+    mockFetch.mockResolvedValue({ ok: true, summary: summary(850) });
+    await checkCopilotUsage(db, () => null, now);
+    expect(notificationShow).not.toHaveBeenCalled();
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted:me')).toBe('2026-09:80');
+    expect(getConfigValue(db, 'copilot_aic_budget_alerted')).toBeNull();
   });
 
   it('pushes updates to the main window', async () => {

@@ -3,7 +3,6 @@ import { BrowserWindow } from 'electron';
 import type { Database as SqlJsDatabase } from 'sql.js';
 import { safeHandle, safeSend } from '../ipc-utils';
 import { logger } from '../../services/logger';
-import { showSafeNotification } from '../../services/notifications';
 import { recordCopilotCredits } from './credit-history';
 import { fetchGitHubUser, getPrimaryGitHubLogin, loadGitHubAuth, loadGitHubPat } from '../../services/github-oauth';
 import {
@@ -15,13 +14,11 @@ import {
   type AiCreditFetchResult,
 } from '../../services/copilot-usage';
 import { fetchModelBreakdown, quotaToUsage } from './account-usage';
+import { notifyBudgetThreshold, type BudgetAlertAccount } from './budget-alert';
 import { getConfigValue, setConfigValue, saveDatabase } from '../../storage/database';
 import type { CopilotRawResponse, CopilotUsage } from '../types';
 
 const KEY_BUDGET = 'copilot_aic_monthly_budget';
-/** `YYYY-MM:<threshold>` of the last budget alert, so each alert fires once per month. */
-const KEY_ALERTED = 'copilot_aic_budget_alerted';
-const ALERT_THRESHOLDS = [100, 80];
 
 let lastUsage: CopilotUsage | null = null;
 let patLogin: { pat: string; login: string } | null = null;
@@ -52,26 +49,14 @@ function hasUserScope(scopes: string | undefined): boolean {
   return (scopes ?? '').split(/[\s,]+/).includes('user');
 }
 
-function notifyBudgetThreshold(db: SqlJsDatabase, usage: CopilotUsage): void {
-  if (usage.budgetCredits === null || usage.budgetCredits <= 0) return;
-  const pct = (usage.creditsUsed / usage.budgetCredits) * 100;
-  const threshold = ALERT_THRESHOLDS.find((t) => pct >= t);
-  if (threshold === undefined) return;
-
-  const monthKey = `${usage.year}-${String(usage.month).padStart(2, '0')}`;
-  const last = getConfigValue(db, KEY_ALERTED);
-  const [lastMonth, lastThreshold] = (last ?? '').split(':');
-  if (lastMonth === monthKey && Number(lastThreshold) >= threshold) return;
-
-  setConfigValue(db, KEY_ALERTED, `${monthKey}:${threshold}`);
-  saveDatabase();
-  showSafeNotification(
-    'Jarvis',
-    threshold >= 100
-      ? `GitHub Copilot budget reached — ${Math.round(usage.creditsUsed)} of ${usage.budgetCredits} AI credits used this month.`
-      : `GitHub Copilot at ${Math.round(pct)}% of budget — ${Math.round(usage.creditsUsed)} of ${usage.budgetCredits} AI credits used this month.`,
-    { tag: '[copilot-usage]' },
-  );
+/**
+ * Alert dedupe identity for the single-account flow: the primary account when its
+ * login is known, so its alerts land under the same per-account key as the
+ * all-accounts check. Falls back to the legacy key when no login is known.
+ */
+function primaryAlertAccount(login: string | undefined, primaryLogin: string | null): BudgetAlertAccount {
+  const id = login ?? primaryLogin ?? '';
+  return { id, login: id || undefined, isPrimary: true };
 }
 
 /** Push usage to every open window — the status-bar badge and the Settings window both show it. */
@@ -235,7 +220,7 @@ export async function checkCopilotUsage(
   if (rawResponses.length > 0) usage = { ...usage, rawResponses };
   lastUsage = usage;
   if (!usage.error && usage.configured) {
-    notifyBudgetThreshold(db, usage);
+    notifyBudgetThreshold(db, usage, primaryAlertAccount(usage.login, primaryLogin));
     if (usage.login) recordCopilotCredits([{ id: usage.login, usage }], now.getTime());
   }
   broadcast(getWindow, usage);
@@ -258,7 +243,9 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
     // Re-apply the new budget to the cached usage so the badge updates immediately.
     if (lastUsage) {
       lastUsage = { ...lastUsage, budgetCredits: budget };
-      if (!lastUsage.error && lastUsage.configured) notifyBudgetThreshold(db, lastUsage);
+      if (!lastUsage.error && lastUsage.configured) {
+        notifyBudgetThreshold(db, lastUsage, primaryAlertAccount(lastUsage.login, getPrimaryGitHubLogin(db)));
+      }
       broadcast(getWindow, lastUsage);
     }
     return { ok: true, budgetCredits: budget };
