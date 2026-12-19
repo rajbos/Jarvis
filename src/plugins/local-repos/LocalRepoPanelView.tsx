@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { LocalRepoCard } from './LocalRepoCard';
 import { BranchPrunePanel } from './BranchPrunePanel';
+import { CopilotRepoSettingsPanel } from './CopilotRepoSettingsPanel';
 import { IconButton } from '../shared/IconButton';
 import { deduplicateLocalRepos, formatNumber } from '../shared/utils';
 import type { LocalRepo, NotificationCounts } from '../types';
@@ -20,7 +21,9 @@ interface LocalRepoPanelViewProps {
 
 export function LocalRepoPanelView({ title, repos, notifCounts, initialSortKey = 'name', onOpenRepoNotif, onClearNotif, onSortChange, onClose }: LocalRepoPanelViewProps) {
   const [sortKey, setSortKey] = useState<LocalSortKey>(initialSortKey);
+  // One side panel at a time, appended to the right of the list.
   const [pruneRepo, setPruneRepo] = useState<{ name: string; path: string } | null>(null);
+  const [copilotRepo, setCopilotRepo] = useState<{ fullName: string; host: string | null } | null>(null);
 
   const deduped = deduplicateLocalRepos(repos);
 
@@ -99,7 +102,8 @@ export function LocalRepoPanelView({ title, repos, notifCounts, initialSortKey =
               allLocalPaths={isDuplicate ? allLocalPaths : undefined}
               onOpenPath={(p) => { onClearNotif(); void window.jarvis.localOpenFolder(p); }}
               onClick={handleClick}
-              onPrune={() => setPruneRepo({ name: primaryRepo.name, path: primaryRepo.localPath })}
+              onPrune={() => { setCopilotRepo(null); setPruneRepo({ name: primaryRepo.name, path: primaryRepo.localPath }); }}
+              onCopilotSettings={(fullName, host) => { setPruneRepo(null); setCopilotRepo({ fullName, host }); }}
             />
           );
         })
@@ -107,6 +111,7 @@ export function LocalRepoPanelView({ title, repos, notifCounts, initialSortKey =
     </div>
     {/* Appended to the right of the repo list, never replacing it. */}
     {pruneRepo && <BranchPrunePanel repoName={pruneRepo.name} repoPath={pruneRepo.path} onClose={() => setPruneRepo(null)} />}
+    {copilotRepo && <CopilotRepoSettingsPanel repoFullName={copilotRepo.fullName} host={copilotRepo.host} onClose={() => setCopilotRepo(null)} />}
     </>
   );
 }

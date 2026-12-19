@@ -181,6 +181,30 @@ describe('main window — Setup tab panels', () => {
     await expectCleanRender(view);
   });
 
+  it('opens Copilot settings of a repo to the right of the repo list', async () => {
+    const view = await openSetup();
+    const { page } = view;
+    await page.locator('#local-repos-step').click();
+    await page.getByText(ORG_ACME, { exact: true }).first().click();
+    await page.getByText('Copilot settings…').first().click();
+    const panel = page.locator('#copilot-repo-settings-panel');
+    await expect.poll(() => panel.innerText()).toContain('Agent firewall');
+    expect(await panel.innerText()).toContain('no API');
+    expect(await page.locator('.repo-panel').count()).toBe(3);
+    const call = (await view.calls('getCopilotRepoSettings'))[0];
+    expect(call.args[0]).toMatch(new RegExp(`^${ORG_ACME}/`));
+
+    // Opening branch cleanup replaces it rather than stacking a fourth panel.
+    await page.getByText('Clean up branches…').first().click();
+    await expect.poll(() => page.locator('#branch-prune-panel').count()).toBe(1);
+    expect(await panel.count()).toBe(0);
+
+    await page.getByText('Copilot settings…').first().click();
+    await panel.getByRole('button', { name: 'Repo Copilot settings' }).click();
+    await expect.poll(async () => (await view.calls('openUrl')).map((c) => c.args[0])).toContainEqual(expect.stringMatching(/\/settings\/copilot$/));
+    await expectCleanRender(view);
+  });
+
   it('lists scanned secrets', async () => {
     const view = await openSetup();
     await view.page.locator('.secrets-layout .step').click();

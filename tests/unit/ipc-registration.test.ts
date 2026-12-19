@@ -94,6 +94,9 @@ const EXPECTED_CHANNELS = [
   'copilot-usage:refresh',
   'copilot-usage:get-budget',
   'copilot-usage:set-budget',
+  // copilot-settings plugin
+  'copilot-settings:repo',
+  'copilot-settings:local-memory',
   // github-accounts plugin
   'github-accounts:list',
   'github-accounts:usage',

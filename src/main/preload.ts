@@ -389,6 +389,9 @@ contextBridge.exposeInMainWorld('jarvis', {
   refreshCopilotUsage: () => ipcRenderer.invoke('copilot-usage:refresh'),
   getCopilotBudget: () => ipcRenderer.invoke('copilot-usage:get-budget'),
   setCopilotBudget: (credits: number | null) => ipcRenderer.invoke('copilot-usage:set-budget', credits),
+  // Copilot settings
+  getCopilotRepoSettings: (repoFullName: string, host?: string) => ipcRenderer.invoke('copilot-settings:repo', repoFullName, host),
+  getCopilotLocalMemorySettings: () => ipcRenderer.invoke('copilot-settings:local-memory'),
   // Multiple GitHub accounts
   listGitHubAccounts: () => ipcRenderer.invoke('github-accounts:list'),
   getGitHubAccountsUsage: () => ipcRenderer.invoke('github-accounts:usage'),

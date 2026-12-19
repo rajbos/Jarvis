@@ -6997,3 +6997,13 @@ h5.ec-heading { font-size: 0.9375rem; }
   padding: 0.05rem 0.5rem; font-size: 0.75rem;
 }
 .fire-brief-open:hover { background: #1a2a4e; color: var(--text-primary); }
+
+/* Copilot settings side panel (local repos) */
+.repo-card-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.3rem; }
+.repo-card-actions button { padding: 0.25rem 0.6rem; font-size: 0.78rem; white-space: nowrap; }
+.copilot-settings-heading {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #e0e0e0;
+  margin: 0.6rem 0 0.3rem;
+}

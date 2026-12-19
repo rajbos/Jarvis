@@ -100,6 +100,14 @@ const SHOTS: Shot[] = [
     },
   },
   {
+    name: 'setup-local-copilot-settings', view: 'index', tab: /Setup/, waitFor: ['Memory & Dreaming', 'Agent firewall', 'Secret scanning'],
+    prepare: async (page) => {
+      await page.locator('#local-repos-step').click();
+      await page.getByText('acme-labs', { exact: true }).first().click();
+      await page.getByText('Copilot settings…').first().click();
+    },
+  },
+  {
     name: 'setup-groups', view: 'index', tab: /Setup/, waitFor: ['Acme Retainer', 'Add local repo to group'],
     prepare: async (page) => {
       await page.locator('#groups-step').getByRole('button').click();

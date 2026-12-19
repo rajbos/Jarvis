@@ -24,6 +24,8 @@ describe('settings window', () => {
       '@test-user-work',
       '4,200 AI credits used this month of 5,000 budget',
       'GitHub Copilot AI Credits',
+      'GitHub Copilot Memory',
+      'chat.copilot.memory.enabled',
       'C:\\fixtures\\OneDrive - Acme Labs',
       'ruddr.io/app/fixture-workspace/',
       'MCP Server',

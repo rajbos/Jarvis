@@ -5,7 +5,8 @@ import { ErrorBoundary, installGlobalErrorHandlers } from '../plugins/shared/Err
 import { GitHubAccountsSection } from './github-accounts-section';
 import { DeviceCodePrompt } from './device-code-prompt';
 import { McpServerSection, type McpSectionApi } from './mcp-settings-section';
-import { isIpcError, type IpcErrorResponse, type CopilotUsage } from '../plugins/types';
+import { isIpcError, type IpcErrorResponse, type CopilotUsage, type CopilotLocalMemorySetting } from '../plugins/types';
+import { userCopilotFeaturesUrl } from '../plugins/shared/github-urls';
 
 // ── Types (from preload API) ─────────────────────────────────────────────────
 
@@ -363,6 +364,67 @@ function CopilotUsageSection() {
     </div>
   );
 }
+// ── Copilot Memory section ───────────────────────────────────────────────────
+// The GitHub side (Copilot Memory, Dreaming) has no API, so only the local
+// client switches are read; GitHub's settings page is one click away.
+
+function memorySourceText(s: CopilotLocalMemorySetting): string {
+  if (s.error) return s.error;
+  if (!s.installed) return 'not installed — default';
+  return s.value === null ? 'not set — default' : 'set in settings';
+}
+
+function CopilotMemorySection() {
+  const [settings, setSettings] = useState<CopilotLocalMemorySetting[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = () => {
+    window.jarvis.getCopilotLocalMemorySettings()
+      .then((res) => {
+        if (isIpcError(res)) { setError(res.error); return; }
+        setError(null);
+        setSettings(res.settings);
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  };
+  useEffect(load, []);
+
+  return (
+    <div class="section">
+      <h2>GitHub Copilot Memory</h2>
+      <p class="hint">
+        Copilot Memory lets Copilot keep facts about you and your repositories between sessions; Copilot Dreaming
+        tidies those memories in the background (off by default, uses AI credits). GitHub has no API for either, so
+        your account choice lives on GitHub. Per-repository settings are under <strong>Copilot settings…</strong> on a
+        local repository card. Below are the memory switches of the Copilot clients on this machine.
+      </p>
+      {error && <p class="hint" style={{ color: '#ff8080' }}>{error}</p>}
+      {settings && (
+        <table class="copilot-memory-table">
+          <thead><tr><th>Client</th><th>Memory</th><th>Source</th></tr></thead>
+          <tbody>
+            {settings.map((s) => (
+              <tr key={s.client} title={`${s.settingKey} in ${s.file}`}>
+                <td>{s.label}</td>
+                <td style={{ color: s.effective ? '#69db7c' : '#ffb74d' }}>{s.effective ? 'on' : 'off'}</td>
+                <td class="hint" style={{ margin: 0 }}>
+                  {memorySourceText(s)} <code>{s.settingKey}</code>{s.note ? <> · {s.note}</> : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div class="btn-row">
+        <button class="btn-secondary" onClick={() => void window.jarvis.openUrl(userCopilotFeaturesUrl())}>
+          Open my Copilot features on GitHub
+        </button>
+        <button class="btn-secondary" onClick={load}>Re-read local settings</button>
+      </div>
+    </div>
+  );
+}
+
 // ── PAT section ──────────────────────────────────────────────────────────────
 
 function PatSection() {
@@ -919,6 +981,7 @@ function App() {
       <ErrorBoundary label="Personal Access Token"><PatSection /></ErrorBoundary>
       <ErrorBoundary label="GitHub Accounts"><GitHubAccountsSection /></ErrorBoundary>
       <ErrorBoundary label="Copilot AI Credits"><CopilotUsageSection /></ErrorBoundary>
+      <ErrorBoundary label="Copilot Memory"><CopilotMemorySection /></ErrorBoundary>
       <ErrorBoundary label="OneDrive"><OneDriveSection /></ErrorBoundary>
       <ErrorBoundary label="Ruddr"><RuddrSection /></ErrorBoundary>
       <ErrorBoundary label="MCP Server"><McpServerSection api={window.jarvis as unknown as McpSectionApi} /></ErrorBoundary>

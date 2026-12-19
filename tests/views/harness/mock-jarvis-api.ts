@@ -271,6 +271,8 @@ function defaultResponses(f: Fixtures): Responses {
     refreshCopilotUsage: f.copilotUsage,
     getCopilotBudget: { ok: true, budgetCredits: null },
     setCopilotBudget: { ok: true, budgetCredits: null },
+    getCopilotRepoSettings: f.copilotRepoSettings,
+    getCopilotLocalMemorySettings: { ok: true, settings: f.copilotLocalMemorySettings },
     listGitHubAccounts: f.githubAccounts,
     getGitHubAccountsUsage: f.githubAccountsUsage,
     probeCopilotEndpoint: (_accountId, _source, endpoint) => ({

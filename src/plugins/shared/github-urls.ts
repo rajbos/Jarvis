@@ -21,3 +21,22 @@ export function apiUrlToWebUrl(url: string): string {
   const m = url.match(/^https:\/\/api\.(github\.com|[a-z0-9-]+\.ghe\.com)\/repos\/(.*)$/i);
   return m ? `https://${m[1].toLowerCase()}/${m[2]}` : url;
 }
+
+/** Host of a GitHub remote URL (github.com or a GHE.com host); null for other remotes. */
+export function githubRemoteHost(url: string): string | null {
+  const m = url.match(/^(?:https?:\/\/(?:[^@/]+@)?|(?:ssh:\/\/)?git@)([^/:]+)[/:]/i);
+  const host = m?.[1].toLowerCase() ?? null;
+  return host && (host === 'github.com' || GHE_COM_RE.test(host)) ? host : null;
+}
+
+// Copilot Memory and Dreaming have no API: these pages are where the user sees and changes them.
+
+/** The repo's Copilot settings (Memory, Dreaming, cloud agent are sub-pages of it). Needs repo admin. */
+export function repoCopilotSettingsUrl(fullName: string, host?: string | null): string {
+  return `${repoWebUrl(fullName, host)}/settings/copilot`;
+}
+
+/** The user's personal Copilot feature settings (Copilot Memory and Dreaming dropdowns). */
+export function userCopilotFeaturesUrl(host?: string | null): string {
+  return `${webBase(host)}/settings/copilot/features`;
+}

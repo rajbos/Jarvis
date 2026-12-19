@@ -248,6 +248,49 @@ export interface PruneSkipped {
   reason: string;
 }
 
+// ── Copilot settings (repo cloud agent + local memory switches) ──────────────
+
+/** The parts of GET /repos/{o}/{r}/copilot/cloud-agent/configuration shown to the user. */
+export interface CopilotCloudAgentConfig {
+  hasMcpConfiguration: boolean;
+  /** e.g. codeql, copilot_code_review, secret_scanning, dependency_vulnerability_checks. */
+  enabledTools: Record<string, boolean>;
+  requireActionsWorkflowApproval: boolean | null;
+  firewallEnabled: boolean | null;
+  firewallRecommendedAllowlist: boolean | null;
+  customAllowlistCount: number;
+  automationsEnabled: boolean | null;
+  requireWriteAccessForAutomationTriggers: boolean | null;
+}
+
+export type CopilotRepoSettingsResult =
+  | {
+      ok: true;
+      repoFullName: string;
+      host: string;
+      /** Null when GitHub would not return it; `cloudAgentNote` says why. */
+      cloudAgent: CopilotCloudAgentConfig | null;
+      cloudAgentNote?: string;
+    }
+  | IpcErrorResponse;
+
+/** The memory switch of one Copilot client on this machine. */
+export interface CopilotLocalMemorySetting {
+  client: 'copilot-cli' | 'vscode' | 'vscode-insiders';
+  label: string;
+  settingKey: string;
+  /** Settings file read (or where it would be). */
+  file: string;
+  /** The settings file exists. */
+  installed: boolean;
+  /** Explicit value in the file; null when unset. */
+  value: boolean | null;
+  defaultValue: boolean;
+  effective: boolean;
+  note?: string;
+  error?: string;
+}
+
 export interface PruneCandidates {
   repoPath: string;
   candidates: PruneCandidate[];
@@ -2060,6 +2103,9 @@ export interface JarvisApi {
   refreshCopilotUsage(): Promise<CopilotUsage | IpcErrorResponse>;
   getCopilotBudget(): Promise<{ ok: true; budgetCredits: number | null } | IpcErrorResponse>;
   setCopilotBudget(credits: number | null): Promise<{ ok: true; budgetCredits: number | null } | IpcErrorResponse>;
+  // Copilot settings: repo cloud agent config (Memory/Dreaming have no API) and local memory switches
+  getCopilotRepoSettings(repoFullName: string, host?: string): Promise<CopilotRepoSettingsResult>;
+  getCopilotLocalMemorySettings(): Promise<{ ok: true; settings: CopilotLocalMemorySetting[] } | IpcErrorResponse>;
   onCopilotUsageUpdated(cb: (usage: CopilotUsage) => void): () => void;
   // Multiple GitHub accounts
   listGitHubAccounts(): Promise<{ ok: true; accounts: GitHubAccountInfo[]; assignments: GitHubAccountAssignment[] } | IpcErrorResponse>;

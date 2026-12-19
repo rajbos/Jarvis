@@ -1,4 +1,5 @@
 import { normalizeGitHubUrl } from '../shared/utils';
+import { githubRemoteHost } from '../shared/github-urls';
 import type { LocalRepo } from '../types';
 
 interface LocalRepoCardProps {
@@ -11,13 +12,17 @@ interface LocalRepoCardProps {
   onClick: () => void;
   /** Opens the branch cleanup panel for this repo. */
   onPrune?: () => void;
+  /** Opens the Copilot settings panel for a GitHub remote of this repo. */
+  onCopilotSettings?: (repoFullName: string, host: string | null) => void;
 }
 
-export function LocalRepoCard({ repo, notifCount, allLocalPaths, onOpenPath, onClick, onPrune }: LocalRepoCardProps) {
+export function LocalRepoCard({ repo, notifCount, allLocalPaths, onOpenPath, onClick, onPrune, onCopilotSettings }: LocalRepoCardProps) {
   // Collect unique GitHub full-names from all remotes
   const githubRemotes = repo.remotes
-    .map((r) => ({ name: r.name, fullName: normalizeGitHubUrl(r.url) }))
-    .filter((r): r is { name: string; fullName: string } => r.fullName !== null);
+    .map((r) => ({ name: r.name, fullName: normalizeGitHubUrl(r.url), host: githubRemoteHost(r.url) }))
+    .filter((r): r is { name: string; fullName: string; host: string | null } => r.fullName !== null);
+  // `origin` is the repo the user works in; another GitHub remote (e.g. `upstream`) otherwise.
+  const copilotRemote = githubRemotes.find((r) => r.name === 'origin') ?? githubRemotes[0];
 
   const isMultiPath = allLocalPaths != null && allLocalPaths.length > 1;
 
@@ -71,15 +76,26 @@ export function LocalRepoCard({ repo, notifCount, allLocalPaths, onOpenPath, onC
           </span>
         )}
       </div>
-      {onPrune && (
-        <div style={{ marginTop: '0.3rem' }}>
-          <button
-            class="btn-link"
-            title="Find merged branches and idle worktrees to delete"
-            onClick={(e: Event) => { e.stopPropagation(); onPrune(); }}
-          >
-            Clean up branches…
-          </button>
+      {(onPrune || (onCopilotSettings && copilotRemote)) && (
+        <div class="repo-card-actions">
+          {onPrune && (
+            <button
+              class="btn-link"
+              title="Find merged branches and idle worktrees to delete"
+              onClick={(e: Event) => { e.stopPropagation(); onPrune(); }}
+            >
+              Clean up branches…
+            </button>
+          )}
+          {onCopilotSettings && copilotRemote && (
+            <button
+              class="btn-link"
+              title={`Copilot cloud agent, Memory and Dreaming settings of ${copilotRemote.fullName}`}
+              onClick={(e: Event) => { e.stopPropagation(); onCopilotSettings(copilotRemote.fullName, copilotRemote.host); }}
+            >
+              Copilot settings…
+            </button>
+          )}
         </div>
       )}
       {githubRemotes.length > 0 && (

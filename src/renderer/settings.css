@@ -338,3 +338,7 @@ code {
   padding: 0.25rem 0.4rem;
   font-size: 0.9375rem;
 }
+
+.copilot-memory-table { border-collapse: collapse; margin: 0.4rem 0 0.6rem; font-size: 0.85rem; }
+.copilot-memory-table th { text-align: left; color: #8899aa; font-weight: 500; padding: 0.2rem 0.8rem 0.2rem 0; }
+.copilot-memory-table td { padding: 0.2rem 0.8rem 0.2rem 0; vertical-align: top; }

@@ -20,6 +20,8 @@ import type {
   ClaudeRateLimit,
   ClaudeStatus,
   CopilotUsage,
+  CopilotLocalMemorySetting,
+  CopilotRepoSettingsResult,
   DashboardSummary,
   CiHealthReport,
   GitHubRateLimit,
@@ -925,13 +927,33 @@ export function createFixtures(now: number) {
     ],
   };
 
+  const copilotRepoSettings: CopilotRepoSettingsResult = {
+    ok: true,
+    repoFullName: REPO_ROCKET,
+    host: 'github.com',
+    cloudAgent: {
+      hasMcpConfiguration: false,
+      enabledTools: { codeql: true, copilot_code_review: true, secret_scanning: true, dependency_vulnerability_checks: false },
+      requireActionsWorkflowApproval: true,
+      firewallEnabled: true,
+      firewallRecommendedAllowlist: true,
+      customAllowlistCount: 2,
+      automationsEnabled: false,
+      requireWriteAccessForAutomationTriggers: true,
+    },
+  };
+  const copilotLocalMemorySettings: CopilotLocalMemorySetting[] = [
+    { client: 'copilot-cli', label: 'GitHub Copilot CLI', settingKey: 'memory', file: 'C:\\Users\\test-user\\.copilot\\settings.json', installed: true, value: null, defaultValue: true, effective: true, note: 'Applies to interactive sessions; "copilot -p" runs need --enable-memory.' },
+    { client: 'vscode', label: 'VS Code', settingKey: 'chat.copilot.memory.enabled', file: 'C:\\Users\\test-user\\AppData\\Roaming\\Code\\User\\settings.json', installed: true, value: true, defaultValue: false, effective: true },
+  ];
+
   return {
     fireBrief,
     ruddrHoursWeek, ruddrHoursSummary,
     localRepos, pruneCandidates, notifications, notificationCounts, digest, localSemanticSearch, localFileSearch,
     orgs, reposByOrg, scanFolders, dashboard, ciHealth,
     workflowSummary, groups, groupDetails, ruddrBudget, secrets, ollama, rateLimit, usageStored, claudeStatus,
-    claudeRateLimit, copilotUsage, githubAccounts, githubAccountsUsage, activeSessions, autoDismissLog, autoDismissStats, backgroundTasks,
+    claudeRateLimit, copilotUsage, copilotRepoSettings, copilotLocalMemorySettings, githubAccounts, githubAccountsUsage, activeSessions, autoDismissLog, autoDismissStats, backgroundTasks,
     browserSkills, browserRuns, agents, onedriveRoots, localIndexStatus, mcpConfig,
   };
 }
