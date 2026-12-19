@@ -112,6 +112,7 @@ function defaultResponses(f: Fixtures): Responses {
     clipboardWriteText: ok,
     // GitHub auth + discovery
     startGitHubOAuth: { login: FIXTURE_USER },
+    cancelGitHubOAuth: ok,
     getGitHubOAuthStatus: { authenticated: true, login: FIXTURE_USER },
     getDiscoveryStatus: { running: false, progress: { phase: 'done', orgsFound: 2, reposFound: 3 } },
     startPatDiscovery: { started: true },
