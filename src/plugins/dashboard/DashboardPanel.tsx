@@ -985,10 +985,7 @@ function filterRepos(
     case 'healthy':
       return repos.filter((r) => (warningMap.get(r.localRepoId)?.length ?? 0) === 0);
     case 'warnings':
-      return repos.filter((r) => {
-        const w = warningMap.get(r.localRepoId) ?? [];
-        return w.some((h) => h.kind === 'branch-no-upstream' || h.kind === 'no-remote');
-      });
+      return repos.filter((r) => (warningMap.get(r.localRepoId)?.length ?? 0) > 0);
     case 'notifications':
       return repos.filter((r) => r.notificationCount > 0);
     case 'human-notifications':
@@ -1301,7 +1298,7 @@ export function DashboardPanel({ dismissedNotifIds, onOpenHistory, onOpenTab }: 
         ...prev,
         repos,
         warnings,
-        reposWithWarnings: warnings.filter((w) => w.warnings.some(isDismissableWarning)).length,
+        reposWithWarnings: warnings.length,
       };
     });
     if (expandedId === status.localRepoId) setExpandedId(null);

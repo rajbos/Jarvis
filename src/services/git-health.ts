@@ -243,23 +243,23 @@ export function checkRepoHealth(
 export function deriveWarnings(status: RepoHealthStatus): HealthWarning[] {
   const warnings: HealthWarning[] = [];
 
-  if (!status.exists) {
-    // Don't produce branch/remote warnings for missing repos
-    return warnings;
+  // Branch/remote warnings only make sense when the local .git dir exists.
+  if (status.exists) {
+    if (status.noRemote) {
+      warnings.push({
+        kind: 'no-remote',
+        message: `No remote configured — local-only repository`,
+      });
+    } else if (status.currentBranch && !status.hasUpstream) {
+      warnings.push({
+        kind: 'branch-no-upstream',
+        message: `Branch "${status.currentBranch}" has no upstream — unfinished/unpushed work?`,
+      });
+    }
   }
 
-  if (status.noRemote) {
-    warnings.push({
-      kind: 'no-remote',
-      message: `No remote configured — local-only repository`,
-    });
-  } else if (status.currentBranch && !status.hasUpstream) {
-    warnings.push({
-      kind: 'branch-no-upstream',
-      message: `Branch "${status.currentBranch}" has no upstream — unfinished/unpushed work?`,
-    });
-  }
-
+  // Notification and failed-run counts come from the GitHub side, so they
+  // stay meaningful even when the local clone is deleted or moved away.
   if (status.notificationCount > 0) {
     warnings.push({
       kind: 'has-notifications',
