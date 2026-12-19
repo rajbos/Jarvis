@@ -110,11 +110,16 @@ export function GitHubApiUsageDialog({ rateLimit, onClose }: Props) {
   const [account, setAccount] = useState<string | null>(null);
   const now = Date.now();
 
-  // The signed-in account both tokens belong to (a PAT must match it), shown next to the title.
+  // The account both tokens belong to (a PAT must match it), shown next to the title. Without a
+  // usable OAuth token, fall back to the account the PAT/CLI credential or stored sign-in names.
   useEffect(() => {
     let cancelled = false;
     window.jarvis.getGitHubOAuthStatus()
-      .then((status) => { if (!cancelled && !isIpcError(status) && status.authenticated && status.login) setAccount(status.login); })
+      .then((status) => {
+        if (cancelled || isIpcError(status)) return;
+        const login = status.authenticated ? status.login : status.fallback?.login ?? status.unreadableLogin;
+        if (login) setAccount(login);
+      })
       .catch(() => { /* title stays without the account */ });
     return () => { cancelled = true; };
   }, []);
@@ -156,7 +161,7 @@ export function GitHubApiUsageDialog({ rateLimit, onClose }: Props) {
 
   return createPortal(
     <div class="bg-copilot-raw-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div class="bg-copilot-raw bg-apiu" role="dialog" aria-label="GitHub API usage">
+      <div class="bg-copilot-raw bg-apiu" role="dialog" aria-label={account ? `GitHub API usage · @${account}` : 'GitHub API usage'}>
         <div class="bg-copilot-raw-head">
           <strong>
             GitHub API usage
