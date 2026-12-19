@@ -45,6 +45,19 @@ vi.mock('../../src/services/claude', () => ({
   exchangeCodeForToken: vi.fn(),
 }));
 
+// The env-var key path runs scryptSync on every encrypt/decrypt, and the token
+// recovery path reads stored credentials several times per check. Derive the
+// key once so these tests stay well inside the timeout on a busy machine.
+vi.mock('../../src/storage/encryption', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/storage/encryption')>();
+  const key = actual.deriveKey('test-encryption-key-claude-handler');
+  return {
+    ...actual,
+    getEncryptionKey: () => key,
+    decryptSecret: (value: string) => ({ value: actual.decrypt(value, key), stale: false }),
+  };
+});
+
 vi.mock('../../src/services/notifications', () => ({
   showSafeNotification: vi.fn(() => true),
 }));
@@ -97,10 +110,10 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 }
 
 /** Completes a Jarvis OAuth sign-in that stores the given tokens. */
-async function signIn(accessToken: string, refreshToken: string): Promise<void> {
+async function signIn(accessToken: string, refreshToken: string, expiresAt = Date.now() + 3_600_000): Promise<void> {
   await callHandler('claude:begin-oauth');
   mockParseAuthorizationCode.mockReturnValue({ code: 'code', state: 's' });
-  mockExchangeCodeForToken.mockResolvedValue({ accessToken, refreshToken, expiresAt: Date.now() + 3_600_000 });
+  mockExchangeCodeForToken.mockResolvedValue({ accessToken, refreshToken, expiresAt });
   const result = await callHandler('claude:complete-oauth', 'pasted-code');
   expect(result).toEqual({ ok: true });
 }
@@ -331,6 +344,65 @@ describe('Claude plugin — IPC handlers', () => {
       mockRefreshClaudeToken.mockClear();
       await checkClaudeTokenValidity(db);
       expect(mockRefreshClaudeToken).toHaveBeenCalledWith('stored-refresh-token');
+    });
+
+    it('shares one refresh exchange between claude:status and the token check', async () => {
+      // Jarvis-stored credentials that have expired; no credentials file.
+      mockLoadClaudeCodeCredentials.mockReturnValue(null);
+      await signIn('old-token', 'r1', Date.now() - 60_000);
+      mockIsTokenPotentiallyUsable.mockImplementation((expiresAt?: number) => expiresAt === undefined || expiresAt > Date.now());
+
+      const exchange = deferred<Awaited<ReturnType<typeof refreshClaudeToken>>>();
+      mockRefreshClaudeToken.mockReturnValueOnce(exchange.promise).mockResolvedValue({ outcome: 'rejected' });
+      mockCheckClaudeRateLimit.mockResolvedValue(probe(200));
+
+      const status = callHandler('claude:status') as Promise<Record<string, unknown>>;
+      const check = checkClaudeTokenValidity(db);
+      exchange.resolve({
+        outcome: 'refreshed',
+        token: { accessToken: 'new-token', refreshToken: 'r2', expiresAt: Date.now() + 3_600_000 },
+      });
+
+      expect(await status).toMatchObject({ connected: true });
+      expect((await check).valid).toBe(true);
+      expect(mockRefreshClaudeToken).toHaveBeenCalledTimes(1);
+      expect(mockCheckClaudeRateLimit).toHaveBeenCalledWith('new-token');
+      expect(expiryNotifications()).toBe(0);
+    });
+
+    it('refreshes expired file credentials before reporting a rejected cached token', async () => {
+      await signIn('cached-token', '');
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      // The file's access token has expired, but its refresh token still works.
+      mockLoadClaudeCodeCredentials.mockReturnValue({ accessToken: 'file-token', refreshToken: 'file-refresh', expiresAt: Date.now() - 60_000 });
+      mockIsTokenPotentiallyUsable.mockImplementation((expiresAt?: number) => expiresAt === undefined || expiresAt > Date.now());
+      mockRefreshClaudeToken.mockResolvedValue({
+        outcome: 'refreshed',
+        token: { accessToken: 'file-fresh', refreshToken: 'file-refresh-2', expiresAt: Date.now() + 3_600_000 },
+      });
+      mockCheckClaudeRateLimit.mockImplementation(async (token: string) => probe(token === 'cached-token' ? 401 : 200));
+
+      const result = await checkClaudeTokenValidity(db);
+      expect(mockRefreshClaudeToken).toHaveBeenCalledWith('file-refresh');
+      expect(mockCheckClaudeRateLimit).toHaveBeenCalledWith('file-fresh');
+      expect(result.valid).toBe(true);
+      expect(expiryNotifications()).toBe(0);
+    });
+
+    it('uses credentials Claude Code replaced during the probe of a rejected file token', async () => {
+      mockCheckClaudeRateLimit.mockResolvedValueOnce(probe(200));
+      await checkClaudeTokenValidity(db);
+
+      // The lookup sees the old file token; by the time it is rejected the file has a new one.
+      mockLoadClaudeCodeCredentials.mockReturnValueOnce(fileCreds('file-token')).mockReturnValue(fileCreds('replaced-token'));
+      mockCheckClaudeRateLimit.mockImplementation(async (token: string) => probe(token === 'file-token' ? 401 : 200));
+
+      const result = await checkClaudeTokenValidity(db);
+      expect(mockCheckClaudeRateLimit).toHaveBeenCalledWith('replaced-token');
+      expect(result.valid).toBe(true);
+      expect(expiryNotifications()).toBe(0);
     });
 
     it('shares one probe between overlapping checks', async () => {
