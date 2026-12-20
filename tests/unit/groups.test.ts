@@ -366,6 +366,48 @@ describe('Groups service', () => {
     expect(count).toBe(0);
   });
 
+  it('deleteGroup cascades to OneDrive customer folders, files and OneNote cache', () => {
+    db.run("INSERT INTO onedrive_roots (path, label) VALUES ('C:/OD/Acme', 'Acme')");
+    const rootId = db.exec('SELECT id FROM onedrive_roots')[0].values[0][0] as number;
+    const doomed = createGroup(db, 'Acme Corp');
+    const kept = createGroup(db, 'Northwind');
+
+    const addFolderWithData = (groupId: number, name: string): number => {
+      db.run(
+        `INSERT INTO onedrive_customer_folders (group_id, root_id, folder_path, status)
+         VALUES (?, ?, ?, 'found')`,
+        [groupId, rootId, `C:/OD/Acme/${name}`],
+      );
+      const folderId = db.exec('SELECT last_insert_rowid()')[0].values[0][0] as number;
+      db.run(
+        "INSERT INTO onedrive_files (folder_id, name, relative_path) VALUES (?, 'notes.one', 'notes.one')",
+        [folderId],
+      );
+      db.run(
+        `INSERT INTO onedrive_onenote_cache (folder_id, relative_path, page_index, page_title, page_content)
+         VALUES (?, 'notes.one', 0, 'Kickoff', 'synthetic page text')`,
+        [folderId],
+      );
+      return folderId;
+    };
+    const doomedFolder = addFolderWithData(doomed, 'Acme Corp');
+    const keptFolder = addFolderWithData(kept, 'Northwind');
+
+    deleteGroup(db, doomed);
+
+    const count = (sql: string, id: number): number =>
+      db.exec(sql, [id])[0].values[0][0] as number;
+    expect(count('SELECT COUNT(*) FROM onedrive_customer_folders WHERE group_id = ?', doomed)).toBe(0);
+    expect(count('SELECT COUNT(*) FROM onedrive_files WHERE folder_id = ?', doomedFolder)).toBe(0);
+    expect(count('SELECT COUNT(*) FROM onedrive_onenote_cache WHERE folder_id = ?', doomedFolder)).toBe(0);
+
+    // Another group's OneDrive data and the shared root are untouched.
+    expect(count('SELECT COUNT(*) FROM onedrive_customer_folders WHERE group_id = ?', kept)).toBe(1);
+    expect(count('SELECT COUNT(*) FROM onedrive_files WHERE folder_id = ?', keptFolder)).toBe(1);
+    expect(count('SELECT COUNT(*) FROM onedrive_onenote_cache WHERE folder_id = ?', keptFolder)).toBe(1);
+    expect(count('SELECT COUNT(*) FROM onedrive_roots WHERE id = ?', rootId)).toBe(1);
+  });
+
   // ── Mixed membership ───────────────────────────────────────────────────────
 
   it('a group can hold both local and github repos', () => {

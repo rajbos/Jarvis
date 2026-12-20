@@ -119,13 +119,19 @@ describe('OneDrive service', () => {
       `INSERT INTO onedrive_files (folder_id, name, relative_path) VALUES (?, 'file.pdf', 'file.pdf')`,
       [cf],
     );
+    db.run(
+      `INSERT INTO onedrive_onenote_cache (folder_id, relative_path, page_index) VALUES (?, 'notes.one', 0)`,
+      [cf],
+    );
 
     removeOnedriveRoot(db, root.id);
 
     const cfCount = db.exec('SELECT COUNT(*) FROM onedrive_customer_folders')[0].values[0][0] as number;
     const fCount = db.exec('SELECT COUNT(*) FROM onedrive_files')[0].values[0][0] as number;
+    const nCount = db.exec('SELECT COUNT(*) FROM onedrive_onenote_cache')[0].values[0][0] as number;
     expect(cfCount).toBe(0);
     expect(fCount).toBe(0);
+    expect(nCount).toBe(0);
   });
 
   // ── Folder discovery ─────────────────────────────────────────────────────────
