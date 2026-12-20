@@ -80,7 +80,6 @@ const EVENT_METHODS: Record<EventMethod, true> = {
   onRuddrHoursUpdated: true,
   onCopilotUsageUpdated: true,
   onActiveSessionsUpdated: true,
-  onFireBrief: true,
   onBackgroundTaskComplete: true,
   onNotificationCountsUpdated: true,
   onAutoDismissComplete: true,
@@ -206,9 +205,6 @@ function defaultResponses(f: Fixtures): Responses {
     githubGetCachedWorkflowInfo: { fetchedAt: new Date(now).toISOString(), runCount: 1 },
     dashboardGetSummary: f.dashboard,
     dashboardGetCiHealth: f.ciHealth,
-    getFireBrief: f.fireBrief,
-    refreshFireBrief: f.fireBrief,
-    acknowledgeFireBrief: { ...f.fireBrief, sections: [], totalItems: 0, allClear: true },
     dashboardPushBranchUpstream: ok,
     dashboardSetRepoDismissed: ok,
     // Groups + Ruddr

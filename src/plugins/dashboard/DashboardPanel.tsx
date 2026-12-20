@@ -9,7 +9,6 @@ import {
   type CiWorkflowHealth,
 } from '../types';
 import { AgentSelector } from '../agents/AgentSelector';
-import { FireBriefCard } from './FireBriefCard';
 import { apiUrlToWebUrl, repoWebUrl } from '../shared/github-urls';
 import { useTimeouts } from '../shared/timeouts';
 // ── Failure hint helpers ──────────────────────────────────────────────────────────
@@ -1126,7 +1125,7 @@ function CiHealthPanel({ onClose, focus, onFocus }: { onClose: () => void; focus
   );
 }
 
-export function DashboardPanel({ dismissedNotifIds, onOpenHistory, onOpenTab }: { dismissedNotifIds?: ReadonlySet<string>; onOpenHistory?: () => void; onOpenTab?: (tab: 'agent-sessions' | 'dashboard' | 'setup') => void }) {
+export function DashboardPanel({ dismissedNotifIds, onOpenHistory }: { dismissedNotifIds?: ReadonlySet<string>; onOpenHistory?: () => void }) {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [cardFilter, setCardFilter] = useState<CardFilter>('all');
@@ -1440,8 +1439,6 @@ export function DashboardPanel({ dismissedNotifIds, onOpenHistory, onOpenTab }: 
           </button>
         </div>
       </div>
-
-      <FireBriefCard onOpenTab={onOpenTab} />
 
       <SummaryCards
         summary={summary}
