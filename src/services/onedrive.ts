@@ -36,17 +36,25 @@ export function addOnedriveRoot(db: SqlJsDatabase, folderPath: string, label: st
 }
 
 export function removeOnedriveRoot(db: SqlJsDatabase, rootId: number): void {
-  // Manually cascade — sql.js does not enforce FK cascades without PRAGMA
-  const folders = db.exec(`SELECT id FROM onedrive_customer_folders WHERE root_id = ${rootId}`);
-  if (folders.length > 0 && folders[0].values.length > 0) {
-    for (const row of folders[0].values) {
-      const folderId = row[0] as number;
-      db.run('DELETE FROM onedrive_onenote_cache WHERE folder_id = ?', [folderId]);
-      db.run('DELETE FROM onedrive_files WHERE folder_id = ?', [folderId]);
-    }
-  }
-  db.run('DELETE FROM onedrive_customer_folders WHERE root_id = ?', [rootId]);
+  deleteCustomerFolders(db, 'root_id', rootId);
   db.run('DELETE FROM onedrive_roots WHERE id = ?', [rootId]);
+}
+
+/**
+ * Delete the customer folders whose `column` equals `value`, together with
+ * their indexed files and cached OneNote pages. sql.js does not enforce FK
+ * cascades without PRAGMA foreign_keys, so the cascade is done by hand.
+ * `column` is restricted to a fixed set so no caller-provided text reaches the SQL.
+ */
+export function deleteCustomerFolders(
+  db: SqlJsDatabase,
+  column: 'root_id' | 'group_id',
+  value: number,
+): void {
+  const folderIds = `SELECT id FROM onedrive_customer_folders WHERE ${column} = ?`;
+  db.run(`DELETE FROM onedrive_onenote_cache WHERE folder_id IN (${folderIds})`, [value]);
+  db.run(`DELETE FROM onedrive_files WHERE folder_id IN (${folderIds})`, [value]);
+  db.run(`DELETE FROM onedrive_customer_folders WHERE ${column} = ?`, [value]);
 }
 
 // ── Folder discovery ──────────────────────────────────────────────────────────

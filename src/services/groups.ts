@@ -2,7 +2,7 @@
 // CRUD operations and membership management for source groups.
 import type { Database as SqlJsDatabase } from 'sql.js';
 import type { Group, GroupDetail, GroupLocalRepoMember, GroupGithubRepoMember } from '../plugins/types';
-import { getCustomerFolderInfo } from './onedrive';
+import { getCustomerFolderInfo, deleteCustomerFolders } from './onedrive';
 
 /** Parse ruddr_project_name column: JSON array, single string (legacy), or null → string[] */
 export function parseRuddrNames(raw: string | null): string[] {
@@ -346,10 +346,18 @@ export function renameGroup(db: SqlJsDatabase, groupId: number, newName: string)
 
 // ── Delete ────────────────────────────────────────────────────────────────────
 
-/** Delete a group and its membership rows. */
+/**
+ * Delete a group and every row that belongs to it.
+ *
+ * sql.js does not enforce ON DELETE CASCADE unless PRAGMA foreign_keys is
+ * enabled, which the app does not set, so the cascade is done by hand here.
+ * Any new table that is scoped to a group (directly through `group_id`, or
+ * through a group-scoped parent such as `onedrive_customer_folders`) must be
+ * added to this cascade.
+ */
 export function deleteGroup(db: SqlJsDatabase, groupId: number): void {
-  // Manually delete join rows — sql.js does not enforce ON DELETE CASCADE
-  // unless PRAGMA foreign_keys is enabled, which the app does not set.
+  // OneDrive customer folders, their file index and their OneNote page cache.
+  deleteCustomerFolders(db, 'group_id', groupId);
   db.run('DELETE FROM group_local_repos  WHERE group_id = ?', [groupId]);
   db.run('DELETE FROM group_github_repos WHERE group_id = ?', [groupId]);
   db.run('DELETE FROM groups WHERE id = ?', [groupId]);
