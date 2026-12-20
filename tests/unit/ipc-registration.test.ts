@@ -174,9 +174,6 @@ const EXPECTED_CHANNELS = [
   'dashboard:get-summary',
   'dashboard:get-ci-health',
   'dashboard:set-repo-dismissed',
-  'fire-brief:get',
-  'fire-brief:refresh',
-  'fire-brief:acknowledge',
   'dashboard:push-branch-upstream',
   // groups plugin
   'groups:list',

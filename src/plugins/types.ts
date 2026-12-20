@@ -1611,7 +1611,6 @@ export interface GroupDetail {
 // type-checking on window.jarvis calls without re-declaring it everywhere.
 
 import type { DiagnosticReport as DiagnosticReportPayload } from '../types/ipc-payloads';
-import type { FireBrief } from '../services/fire-brief';
 import type { FileSearchHit } from '../services/local-file-index';
 import type { SemanticHit } from '../services/semantic-search';
 import type { NotificationDigest, DigestRepoGroup, DigestPrRow, PrCheckStatus, CheckLight } from '../services/notification-digest';
@@ -1932,10 +1931,6 @@ export interface JarvisApi {
   // Dashboard
 
   dashboardGetSummary(): Promise<DashboardSummary>;
-  getFireBrief(): Promise<FireBrief | IpcErrorResponse>;
-  refreshFireBrief(): Promise<FireBrief | IpcErrorResponse>;
-  acknowledgeFireBrief(): Promise<FireBrief | IpcErrorResponse>;
-  onFireBrief(cb: (payload: { brief: FireBrief; show: boolean }) => void): () => void;
 
   dashboardGetCiHealth(): Promise<import('../services/ci-health').CiHealthReport>;
 
