@@ -46,7 +46,7 @@ export function LocalFolderConfigPanel({
               </span>
               <button
                 class="local-folder-remove"
-                title="Remove folder" aria-label="Remove folder"
+                title="Remove folder (Jarvis forgets its repos; nothing on disk is deleted)" aria-label="Remove folder"
                 onClick={() => onRemove(f.path)}
               >
                 &times;

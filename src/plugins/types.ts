@@ -414,6 +414,9 @@ export interface LocalScanProgress {
 
   reposFound: number;
 
+  /** Repos dropped because their `.git` is gone from disk. Absent on progress from older builds. */
+  removed?: number;
+
   currentFolder?: string;
 
 }
@@ -1831,7 +1834,7 @@ export interface JarvisApi {
 
   localAddFolder(folderPath?: string): Promise<{ ok?: boolean; path?: string; canceled?: boolean; error?: string }>;
 
-  localRemoveFolder(folderPath: string): Promise<{ ok: boolean }>;
+  localRemoveFolder(folderPath: string): Promise<{ ok: boolean; removedRepos?: number }>;
 
   localGetScanStatus(): Promise<{ running: boolean; progress: LocalScanProgress | null }>;
   localGetIndexStatus(): Promise<LocalIndexStatus>;

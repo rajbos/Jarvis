@@ -32,6 +32,8 @@ export interface ScanProgress {
   phase: 'scanning' | 'done';
   foldersScanned: number;
   reposFound: number;
+  /** Repos dropped this scan because their `.git` is no longer on disk. */
+  removed: number;
   currentFolder?: string;
 }
 
@@ -190,9 +192,39 @@ export function addScanFolder(db: SqlJsDatabase, folderPath: string): void {
   );
 }
 
-/** Remove a scan folder. */
-export function removeScanFolder(db: SqlJsDatabase, folderPath: string): void {
+/** True when `repoPath` lies at or under `folderPath`. */
+function isUnderFolder(repoPath: string, folderPath: string): boolean {
+  const r = path.normalize(repoPath);
+  const f = path.normalize(folderPath);
+  return r === f || r.startsWith(f.endsWith(path.sep) ? f : f + path.sep);
+}
+
+/**
+ * Remove a scan folder, and forget the repos discovered under it that no
+ * remaining scan folder still covers. Nothing on disk is touched; adding the
+ * folder again rediscovers them. Returns how many repo rows were removed.
+ */
+export function removeScanFolder(db: SqlJsDatabase, folderPath: string): number {
   db.run('DELETE FROM local_scan_folders WHERE path = ?', [folderPath]);
+  const remaining = getScanFolders(db).map((f) => f.path);
+  let removed = 0;
+  for (const repo of listLocalReposForFolder(db, folderPath)) {
+    if (remaining.some((f) => isUnderFolder(repo.localPath, f))) continue;
+    removeLocalRepo(db, repo.id);
+    removed++;
+  }
+  return removed;
+}
+
+/**
+ * Delete a local repo row and every row keyed on it. The schema declares
+ * ON DELETE CASCADE, but sql.js only enforces it with PRAGMA foreign_keys,
+ * which the app does not set, so the child rows are removed by hand.
+ */
+export function removeLocalRepo(db: SqlJsDatabase, localRepoId: number): void {
+  db.run('DELETE FROM local_repo_remotes WHERE local_repo_id = ?', [localRepoId]);
+  db.run('DELETE FROM group_local_repos WHERE local_repo_id = ?', [localRepoId]);
+  db.run('DELETE FROM local_repos WHERE id = ?', [localRepoId]);
 }
 
 /** Upsert a single local repo and its remotes. Returns the row id. */
@@ -336,12 +368,25 @@ export function listLocalRepos(db: SqlJsDatabase): LocalRepo[] {
 /** List local repos that live under a specific scan folder. */
 export function listLocalReposForFolder(db: SqlJsDatabase, folderPath: string): LocalRepo[] {
   const all = listLocalRepos(db);
-  const sep = path.sep;
-  const normalised = path.normalize(folderPath);
-  return all.filter((r) => {
-    const rNorm = path.normalize(r.localPath);
-    return rNorm === normalised || rNorm.startsWith(normalised + sep);
-  });
+  return all.filter((r) => isUnderFolder(r.localPath, folderPath));
+}
+
+/**
+ * Forget repos known under `folderPath` that this scan did not find and whose
+ * `.git` is gone from disk. A repo that still has its `.git` (deeper than the
+ * scan depth, say) is kept. Skipped entirely when the folder itself is not
+ * reachable (an unplugged drive), so a missing mount does not wipe its repos.
+ */
+function pruneMissingRepos(db: SqlJsDatabase, folderPath: string, foundPaths: Set<string>): number {
+  if (!fs.existsSync(folderPath)) return 0;
+  let removed = 0;
+  for (const repo of listLocalReposForFolder(db, folderPath)) {
+    if (foundPaths.has(path.normalize(repo.localPath))) continue;
+    if (fs.existsSync(path.join(repo.localPath, '.git'))) continue;
+    removeLocalRepo(db, repo.id);
+    removed++;
+  }
+  return removed;
 }
 
 // ── Discovery orchestration ───────────────────────────────────────────────────
@@ -357,12 +402,13 @@ export async function runLocalDiscovery(
   const folders = getScanFolders(db);
   let foldersScanned = 0;
   let reposFound = 0;
+  let removed = 0;
 
   for (const folder of folders) {
-    onProgress?.({ phase: 'scanning', foldersScanned, reposFound, currentFolder: folder.path });
+    onProgress?.({ phase: 'scanning', foldersScanned, reposFound, removed, currentFolder: folder.path });
 
     const found = findGitRepos(folder.path, 3, (cur) => {
-      onProgress?.({ phase: 'scanning', foldersScanned, reposFound, currentFolder: cur });
+      onProgress?.({ phase: 'scanning', foldersScanned, reposFound, removed, currentFolder: cur });
     });
 
     for (const repo of found) {
@@ -370,12 +416,14 @@ export async function runLocalDiscovery(
       reposFound++;
     }
 
+    removed += pruneMissingRepos(db, folder.path, new Set(found.map((r) => path.normalize(r.localPath))));
+
     foldersScanned++;
   }
 
   autoLinkLocalRepos(db);
 
-  const done: ScanProgress = { phase: 'done', foldersScanned, reposFound };
+  const done: ScanProgress = { phase: 'done', foldersScanned, reposFound, removed };
   onProgress?.(done);
   return done;
 }

@@ -49,7 +49,7 @@ vi.mock('../../src/storage/database', async (importOriginal) => {
 vi.mock('../../src/services/local-discovery', () => ({
   getScanFolders: vi.fn().mockReturnValue([]),
   addScanFolder: vi.fn(),
-  removeScanFolder: vi.fn(),
+  removeScanFolder: vi.fn().mockReturnValue(0),
   listLocalRepos: vi.fn().mockReturnValue([]),
   listLocalReposForFolder: vi.fn().mockReturnValue([]),
   linkLocalRepo: vi.fn(),
@@ -183,8 +183,14 @@ describe('Local-repos plugin — IPC handlers', () => {
 
     it('removes folder and returns ok:true for valid path', () => {
       const result = callHandler('local:remove-folder', '/my/repos');
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual({ ok: true, removedRepos: 0 });
       expect(removeScanFolder).toHaveBeenCalledWith(db, '/my/repos');
+    });
+
+    it('reports how many repos were forgotten with the folder', () => {
+      vi.mocked(removeScanFolder).mockReturnValueOnce(3);
+      const result = callHandler('local:remove-folder', '/my/repos');
+      expect(result).toEqual({ ok: true, removedRepos: 3 });
     });
 
     it('returns error when service throws', () => {
