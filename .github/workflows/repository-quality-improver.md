@@ -37,6 +37,8 @@ safe-outputs:
     max: 1
   add-comment:
     max: 1
+    # Scheduled runs have no triggering issue; "*" lets the agent pass item_number.
+    target: "*"
 
 timeout-minutes: 20
 ---
@@ -57,18 +59,18 @@ If execution cannot start because the configured Copilot model is unsupported or
 
 - **Repository**: ${{ github.repository }}
 - **Run Date**: $(date +%Y-%m-%d)
-- **Cache Location**: `/tmp/gh-aw/cache-memory/focus-areas/`
+- **Cache Location**: `/tmp/gh-aw/cache-memory-focus-areas/`
 - **Strategy Distribution**: ~60% custom areas, ~30% standard categories, ~10% reuse for consistency
 
 ## Phase 0: Setup and Focus Area Selection
 
 ### 0.1 Load Focus Area History
 
-Check the cache memory folder `/tmp/gh-aw/cache-memory/focus-areas/` for previous focus area selections:
+Check the cache memory folder `/tmp/gh-aw/cache-memory-focus-areas/` for previous focus area selections:
 
 ```bash
-if [ -f /tmp/gh-aw/cache-memory/focus-areas/history.json ]; then
-  cat /tmp/gh-aw/cache-memory/focus-areas/history.json
+if [ -f /tmp/gh-aw/cache-memory-focus-areas/history.json ]; then
+  cat /tmp/gh-aw/cache-memory-focus-areas/history.json
 fi
 ```
 
@@ -99,18 +101,21 @@ Before selecting a focus area, check both the open issues (to avoid duplicates) 
 
 ### 0.5.1 Search for Existing Open Issues
 
-Use the GitHub CLI to search for open issues with the `quality` and `automated-analysis` labels:
+> **Do not use the `gh` CLI in this workflow.** The agent's shell has no `GH_TOKEN`, so every `gh issue ...` call fails with an authentication error. Read issues with the GitHub MCP tools (`list_issues`, `search_issues`, `issue_read`), which are already configured and authenticated, and write issues or comments only through the safe-output tools (`create_issue`, `add_comment`).
+
+Use the GitHub MCP `list_issues` tool to find open issues with both the `quality` and `automated-analysis` labels:
+
+- `owner` / `repo`: from `${{ github.repository }}`
+- `labels`: `["quality", "automated-analysis"]`
+- `state`: `OPEN`
+- `orderBy`: `CREATED_AT`, `direction`: `DESC` (most recent first)
+- `perPage`: `10`
+
+(If `list_issues` is unavailable, `search_issues` with the query `repo:${{ github.repository }} is:issue is:open label:quality label:automated-analysis sort:created-desc` gives the same result.)
+
+Write the results with your file tools to `/tmp/gh-aw/agent/existing_quality_issues.json` as a JSON array, most recent first, one object per issue with `number`, `title`, `body`, `createdAt` and `labels`. Write `[]` when there are none. Then report what you found:
 
 ```bash
-gh issue list \
-  --repo "${{ github.repository }}" \
-  --label "quality" \
-  --label "automated-analysis" \
-  --state open \
-  --json number,title,body,createdAt,labels \
-  --limit 10 \
-  > /tmp/gh-aw/agent/existing_quality_issues.json
-
 EXISTING_COUNT=$(jq length /tmp/gh-aw/agent/existing_quality_issues.json)
 echo "Found $EXISTING_COUNT existing open quality improvement issue(s)"
 
@@ -122,22 +127,19 @@ fi
 
 ### 0.5.2 Load Durable Issue History (Any State)
 
-Open-issue search alone misses topics whose issue was already closed (e.g. expired or resolved). Fetch the last ~50 `quality` + `automated-analysis` issues in any state as the durable record of previously reported topics:
+Open-issue search alone misses topics whose issue was already closed (e.g. expired or resolved). Use the GitHub MCP `list_issues` tool again to fetch the last ~50 `quality` + `automated-analysis` issues in any state as the durable record of previously reported topics:
+
+- `labels`: `["quality", "automated-analysis"]`
+- no `state` filter (or `search_issues` with `repo:${{ github.repository }} is:issue label:quality label:automated-analysis sort:created-desc`)
+- `orderBy`: `CREATED_AT`, `direction`: `DESC`, `perPage`: `50`
+
+Write the results with your file tools to `/tmp/gh-aw/agent/quality_issues_history.json` as a JSON array, one object per issue with `number`, `title`, `state`, `stateReason` and `closedAt`. Then:
 
 ```bash
-gh issue list \
-  --repo "${{ github.repository }}" \
-  --label "quality" \
-  --label "automated-analysis" \
-  --state all \
-  --json number,title,state,stateReason,closedAt \
-  --limit 50 \
-  > /tmp/gh-aw/agent/quality_issues_history.json
-
 echo "Loaded $(jq length /tmp/gh-aw/agent/quality_issues_history.json) historical quality issue(s) for topic-overlap checks"
 ```
 
-When you need to judge whether a specific past issue's findings overlap your candidate focus area, fetch its body on demand: `gh issue view <number> --repo "${{ github.repository }}" --json body -q .body`. This file is the source of truth for "has this topic been reported before" — treat it as authoritative over `/tmp/gh-aw/cache-memory/focus-areas/history.json` whenever the cache-memory history is missing or covers fewer runs than this issue history.
+When you need to judge whether a specific past issue's findings overlap your candidate focus area, fetch its body on demand with the GitHub MCP `issue_read` tool (`method: get`, `issue_number: <number>`). This file is the source of truth for "has this topic been reported before" — treat it as authoritative over `/tmp/gh-aw/cache-memory-focus-areas/history.json` whenever the cache-memory history is missing or covers fewer runs than this issue history.
 
 ### 0.5.3 Determine Action Mode
 
@@ -503,15 +505,12 @@ When an existing open issue was found, compare your new analysis findings agains
 *Updated by Repository Quality Improvement Agent — $(date +%Y-%m-%d)*
 ```
 
-Use the GitHub CLI to add the comment:
+Publish the comment with the `add_comment` safe-output tool (never `gh issue comment`: the shell has no `GH_TOKEN`, and direct writes would bypass the safe-outputs guardrail):
 
-```bash
-source /tmp/gh-aw/agent/quality_action_mode.env
-gh issue comment "$EXISTING_ISSUE_NUMBER" \
-  --repo "${{ github.repository }}" \
-  --body-file /tmp/gh-aw/agent/quality_update_comment.md
-echo "Commented on existing issue #$EXISTING_ISSUE_NUMBER with new findings"
-```
+- `item_number`: the `EXISTING_ISSUE_NUMBER` from `/tmp/gh-aw/agent/quality_action_mode.env`
+- `body`: the full markdown update text itself, written out inline
+
+As with `create_issue`, `body` must never be a file path, shell command, or command substitution like `$(cat /tmp/gh-aw/agent/quality_update_comment.md)` — safe outputs do not run a shell. If you drafted the comment in a file, read it and paste the actual text into `body`. Replace the `$(date +%Y-%m-%d)` in the template footer with the actual date. Before emitting, self-check: the `body` must start with the `### 🔄 Quality Update` heading and must not contain the characters `$(`.
 
 4. **If there are no meaningful new findings**, skip creating a comment and log that the existing issue already covers the current state:
 
@@ -528,10 +527,10 @@ When you reach this point, you must still emit a safe output:
 After generating the report, update the focus area history using `jq` to construct the JSON safely (no heredoc):
 
 ```bash
-mkdir -p /tmp/gh-aw/cache-memory/focus-areas/
+mkdir -p /tmp/gh-aw/cache-memory-focus-areas/
 
 # Load existing history or start fresh
-HISTORY_FILE="/tmp/gh-aw/cache-memory/focus-areas/history.json"
+HISTORY_FILE="/tmp/gh-aw/cache-memory-focus-areas/history.json"
 if [ -f "$HISTORY_FILE" ]; then
   EXISTING=$(cat "$HISTORY_FILE")
 else
