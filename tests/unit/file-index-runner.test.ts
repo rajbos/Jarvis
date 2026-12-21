@@ -108,6 +108,24 @@ describe('file index runner', () => {
     idx.close();
   });
 
+  it('clears an existing index once the last repo is removed', async () => {
+    expect(startFileIndexIfNeeded({} as never, getWindow)).toBe(true);
+    await waitFor(async () => !(await getFileIndexState()).running);
+    expect((await getFileIndexState()).status?.repoCount).toBe(1);
+
+    state.repos = [];
+    expect(startFileIndexIfNeeded({} as never, getWindow)).toBe(true);
+    await waitFor(async () => !(await getFileIndexState()).running);
+
+    expect((await getFileIndexState()).status?.repoCount).toBe(0);
+    const idx = await openIndexDatabase(path.join(tmp, INDEX_DB_FILENAME));
+    try {
+      expect(searchLocalFiles(idx, 'pipeline minutes').hits).toHaveLength(0);
+    } finally {
+      idx.close();
+    }
+  }, 20_000);
+
   it('builds the index file, emits progress, and refuses to run twice concurrently', async () => {
     expect(startFileIndexIfNeeded({} as never, getWindow)).toBe(true);
     expect(startFileIndexIfNeeded({} as never, getWindow)).toBe(false);

@@ -169,7 +169,7 @@ function defaultResponses(f: Fixtures): Responses {
     localGetFolders: f.scanFolders,
     localAddFolder: { canceled: true },
     localRemoveFolder: ok,
-    localGetScanStatus: { running: false, progress: { phase: 'done', foldersScanned: 5, reposFound: f.localRepos.length } },
+    localGetScanStatus: { running: false, progress: { phase: 'done', foldersScanned: 5, reposFound: f.localRepos.length, removed: 2 } },
     localGetIndexStatus: f.localIndexStatus,
     mcpGetClientConfig: f.mcpConfig,
     localStartIndex: { started: true },

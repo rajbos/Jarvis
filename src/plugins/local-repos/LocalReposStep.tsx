@@ -30,6 +30,8 @@ export function LocalReposStep({
     badgeStatus = 'completed';
     badgeLabel = 'Ready';
     detail = `${formatNumber(totalRepos)} local repo${totalRepos !== 1 ? 's' : ''} found`;
+    const removed = scanProgress?.removed ?? 0;
+    if (removed > 0) detail += ` · ${formatNumber(removed)} removed (no longer on disk)`;
   } else if (configured && scanning) {
     badgeStatus = 'in-progress';
     badgeLabel = 'Scanning';

@@ -10,6 +10,7 @@ import {
   getScanFolders,
   addScanFolder,
   removeScanFolder,
+  removeLocalRepo,
   upsertLocalRepo,
   autoLinkLocalRepos,
   linkLocalRepo,
@@ -18,6 +19,7 @@ import {
   runLocalDiscovery,
 } from '../../src/services/local-discovery';
 import * as fs from 'fs';
+import fsDefault from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
@@ -495,6 +497,103 @@ describe('Local discovery DB operations', () => {
   });
 });
 
+// ── Repo row removal ──────────────────────────────────────────────────────────
+
+function countRows(db: SqlJsDatabase, sql: string, params: (string | number)[] = []): number {
+  const stmt = db.prepare(sql);
+  stmt.bind(params);
+  stmt.step();
+  const n = (Object.values(stmt.getAsObject())[0] as number) ?? 0;
+  stmt.free();
+  return n;
+}
+
+function addToGroup(db: SqlJsDatabase, localRepoId: number): void {
+  db.run("INSERT OR IGNORE INTO groups (name) VALUES ('Acme Corp')");
+  db.run(
+    "INSERT INTO group_local_repos (group_id, local_repo_id) SELECT id, ? FROM groups WHERE name = 'Acme Corp'",
+    [localRepoId],
+  );
+}
+
+describe('removeLocalRepo / removeScanFolder cascade', () => {
+  let db: SqlJsDatabase;
+
+  beforeEach(async () => {
+    const SQL = await initSqlJs();
+    db = new SQL.Database();
+    db.run(getSchema());
+  });
+
+  afterEach(() => {
+    db.close();
+  });
+
+  it('removeLocalRepo deletes the row with its remotes and group memberships', () => {
+    const id = upsertLocalRepo(db, path.normalize('/home/user/repos/a'), 'a', [
+      { name: 'origin', url: 'https://github.com/example-org/a.git' },
+    ]);
+    const keep = upsertLocalRepo(db, path.normalize('/home/user/repos/b'), 'b', [
+      { name: 'origin', url: 'https://github.com/example-org/b.git' },
+    ]);
+    addToGroup(db, id);
+    addToGroup(db, keep);
+
+    removeLocalRepo(db, id);
+
+    expect(listLocalRepos(db).map((r) => r.name)).toEqual(['b']);
+    expect(countRows(db, 'SELECT COUNT(*) FROM local_repo_remotes WHERE local_repo_id = ?', [id])).toBe(0);
+    expect(countRows(db, 'SELECT COUNT(*) FROM group_local_repos WHERE local_repo_id = ?', [id])).toBe(0);
+    expect(countRows(db, 'SELECT COUNT(*) FROM local_repo_remotes WHERE local_repo_id = ?', [keep])).toBe(1);
+    expect(countRows(db, 'SELECT COUNT(*) FROM group_local_repos WHERE local_repo_id = ?', [keep])).toBe(1);
+  });
+
+  it('removeScanFolder forgets the repos under the removed folder', () => {
+    addScanFolder(db, '/home/user/repos');
+    addScanFolder(db, '/home/user/work');
+    const gone = upsertLocalRepo(db, path.normalize('/home/user/repos/a'), 'a', [
+      { name: 'origin', url: 'https://github.com/example-org/a.git' },
+    ]);
+    addToGroup(db, gone);
+    upsertLocalRepo(db, path.normalize('/home/user/work/b'), 'b', []);
+
+    const removed = removeScanFolder(db, path.normalize('/home/user/repos'));
+
+    expect(removed).toBe(1);
+    expect(listLocalRepos(db).map((r) => r.name)).toEqual(['b']);
+    expect(countRows(db, 'SELECT COUNT(*) FROM local_repo_remotes')).toBe(0);
+    expect(countRows(db, 'SELECT COUNT(*) FROM group_local_repos')).toBe(0);
+  });
+
+  it('removeScanFolder keeps repos another remaining folder still covers', () => {
+    addScanFolder(db, '/home/user');
+    addScanFolder(db, '/home/user/repos');
+    upsertLocalRepo(db, path.normalize('/home/user/repos/a'), 'a', []);
+
+    const removed = removeScanFolder(db, path.normalize('/home/user/repos'));
+
+    expect(removed).toBe(0);
+    expect(listLocalRepos(db).map((r) => r.name)).toEqual(['a']);
+  });
+
+  it.runIf(process.platform === 'win32')('removeScanFolder treats folder paths case-insensitively on Windows', () => {
+    addScanFolder(db, 'C:\\Work\\Repos');
+    addScanFolder(db, 'c:\\work');
+    upsertLocalRepo(db, 'C:\\Work\\Repos\\a', 'a', []);
+
+    expect(removeScanFolder(db, 'C:\\Work\\Repos')).toBe(0);
+    expect(listLocalRepos(db)).toHaveLength(1);
+  });
+
+  it('removeScanFolder does not match a sibling folder sharing a name prefix', () => {
+    addScanFolder(db, '/home/user/repos');
+    upsertLocalRepo(db, path.normalize('/home/user/repos-old/a'), 'a', []);
+
+    expect(removeScanFolder(db, path.normalize('/home/user/repos'))).toBe(0);
+    expect(listLocalRepos(db)).toHaveLength(1);
+  });
+});
+
 // ── runLocalDiscovery ─────────────────────────────────────────────────────────
 
 describe('runLocalDiscovery', () => {
@@ -543,7 +642,72 @@ describe('runLocalDiscovery', () => {
 
   it('returns zero counts when no scan folders configured', async () => {
     const result = await runLocalDiscovery(db);
-    expect(result).toEqual({ phase: 'done', foldersScanned: 0, reposFound: 0 });
+    expect(result).toEqual({ phase: 'done', foldersScanned: 0, reposFound: 0, removed: 0 });
+  });
+
+  it('prunes a known repo whose .git is gone, with its remotes and group rows', async () => {
+    const kept = path.join(tmpDir, 'kept');
+    const deleted = path.join(tmpDir, 'deleted');
+    createFakeRepo(kept);
+    createFakeRepo(deleted, [{ name: 'origin', url: 'https://github.com/example-org/deleted.git' }]);
+    addScanFolder(db, tmpDir);
+    await runLocalDiscovery(db);
+    const deletedId = listLocalRepos(db).find((r) => r.name === 'deleted')!.id;
+    addToGroup(db, deletedId);
+
+    removeDir(deleted);
+    const result = await runLocalDiscovery(db);
+
+    expect(result.reposFound).toBe(1);
+    expect(result.removed).toBe(1);
+    expect(listLocalRepos(db).map((r) => r.name)).toEqual(['kept']);
+    expect(countRows(db, 'SELECT COUNT(*) FROM local_repo_remotes WHERE local_repo_id = ?', [deletedId])).toBe(0);
+    expect(countRows(db, 'SELECT COUNT(*) FROM group_local_repos WHERE local_repo_id = ?', [deletedId])).toBe(0);
+  });
+
+  it('keeps a known repo that was not found but still has its .git on disk', async () => {
+    // Deeper than the scan depth (3), so findGitRepos never reaches it.
+    const deep = path.join(tmpDir, 'a', 'b', 'c', 'd', 'deep');
+    createFakeRepo(deep);
+    addScanFolder(db, tmpDir);
+    upsertLocalRepo(db, deep, 'deep', []);
+
+    const result = await runLocalDiscovery(db);
+
+    expect(result.reposFound).toBe(0);
+    expect(result.removed).toBe(0);
+    expect(listLocalRepos(db).map((r) => r.name)).toEqual(['deep']);
+  });
+
+  it('keeps a repo whose .git cannot be checked for a reason other than being missing', async () => {
+    const locked = path.join(tmpDir, 'locked');
+    addScanFolder(db, tmpDir);
+    upsertLocalRepo(db, locked, 'locked', []);
+    const realStat = fsDefault.statSync;
+    const spy = vi.spyOn(fsDefault, 'statSync').mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
+      if (String(p) === path.join(locked, '.git')) {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      }
+      return (realStat as (...a: unknown[]) => unknown)(p, ...rest);
+    }) as typeof fsDefault.statSync);
+    try {
+      const result = await runLocalDiscovery(db);
+      expect(result.removed).toBe(0);
+      expect(listLocalRepos(db).map((r) => r.name)).toEqual(['locked']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not prune anything when the scan folder itself is unreachable', async () => {
+    const missingFolder = path.join(tmpDir, 'unplugged-drive');
+    addScanFolder(db, missingFolder);
+    upsertLocalRepo(db, path.join(missingFolder, 'repo'), 'repo', []);
+
+    const result = await runLocalDiscovery(db);
+
+    expect(result.removed).toBe(0);
+    expect(listLocalRepos(db)).toHaveLength(1);
   });
 
   it('auto-links repos to github_repos after scanning', async () => {

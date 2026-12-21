@@ -141,9 +141,14 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
 
   safeHandle('local:remove-folder', (_event, folderPath: string) => {
     if (typeof folderPath !== 'string' || folderPath.length === 0) return { ok: false, error: 'Invalid folderPath' };
-    removeScanFolder(db, folderPath);
+    const removedRepos = removeScanFolder(db, folderPath);
     saveDatabase();
-    return { ok: true };
+    if (removedRepos > 0) {
+      logger.info('[LocalScan] Removed folder and', removedRepos, 'repo(s) under it');
+      // Drop the forgotten repos' content from the file index too.
+      startFileIndexIfNeeded(db, getWindow);
+    }
+    return { ok: true, removedRepos };
   });
 
   safeHandle('local:get-scan-status', () => {
@@ -277,7 +282,7 @@ export function startLocalScanIfNeeded(
     localScanRunning = false;
     lastLocalScanProgress = done;
     saveDatabase();
-    logger.info('[LocalScan] Finished —', done.reposFound, 'repo(s) found');
+    logger.info('[LocalScan] Finished —', done.reposFound, 'repo(s) found,', done.removed, 'removed');
     safeSend(getWindow(), 'local:scan-complete', done);
     // Refresh the file content index now that the repo list is current.
     startFileIndexIfNeeded(db, getWindow);
