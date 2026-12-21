@@ -192,11 +192,27 @@ export function addScanFolder(db: SqlJsDatabase, folderPath: string): void {
   );
 }
 
-/** True when `repoPath` lies at or under `folderPath`. */
+/**
+ * True when `repoPath` lies at or under `folderPath`. Uses `path.relative()`,
+ * which ignores case on Windows, so `C:\Work\Repos\a` sits under `c:\work`.
+ */
 function isUnderFolder(repoPath: string, folderPath: string): boolean {
-  const r = path.normalize(repoPath);
-  const f = path.normalize(folderPath);
-  return r === f || r.startsWith(f.endsWith(path.sep) ? f : f + path.sep);
+  const rel = path.relative(folderPath, repoPath);
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+}
+
+/**
+ * True only when `repoPath/.git` is confirmed gone (ENOENT / ENOTDIR). Any other
+ * error (access denied, I/O) counts as "maybe still there", so the row is kept.
+ */
+function isGitDirMissing(repoPath: string): boolean {
+  try {
+    fs.statSync(path.join(repoPath, '.git'));
+    return false;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR';
+  }
 }
 
 /**
@@ -373,8 +389,8 @@ export function listLocalReposForFolder(db: SqlJsDatabase, folderPath: string): 
 
 /**
  * Forget repos known under `folderPath` that this scan did not find and whose
- * `.git` is gone from disk. A repo that still has its `.git` (deeper than the
- * scan depth, say) is kept. Skipped entirely when the folder itself is not
+ * `.git` is confirmed gone from disk. A repo that still has its `.git` (deeper
+ * than the scan depth, say), or whose `.git` can't be checked, is kept. Skipped entirely when the folder itself is not
  * reachable (an unplugged drive), so a missing mount does not wipe its repos.
  */
 function pruneMissingRepos(db: SqlJsDatabase, folderPath: string, foundPaths: Set<string>): number {
@@ -382,7 +398,7 @@ function pruneMissingRepos(db: SqlJsDatabase, folderPath: string, foundPaths: Se
   let removed = 0;
   for (const repo of listLocalReposForFolder(db, folderPath)) {
     if (foundPaths.has(path.normalize(repo.localPath))) continue;
-    if (fs.existsSync(path.join(repo.localPath, '.git'))) continue;
+    if (!isGitDirMissing(repo.localPath)) continue;
     removeLocalRepo(db, repo.id);
     removed++;
   }

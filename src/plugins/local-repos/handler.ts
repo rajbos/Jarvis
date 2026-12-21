@@ -143,7 +143,11 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
     if (typeof folderPath !== 'string' || folderPath.length === 0) return { ok: false, error: 'Invalid folderPath' };
     const removedRepos = removeScanFolder(db, folderPath);
     saveDatabase();
-    if (removedRepos > 0) logger.info('[LocalScan] Removed folder and', removedRepos, 'repo(s) under it');
+    if (removedRepos > 0) {
+      logger.info('[LocalScan] Removed folder and', removedRepos, 'repo(s) under it');
+      // Drop the forgotten repos' content from the file index too.
+      startFileIndexIfNeeded(db, getWindow);
+    }
     return { ok: true, removedRepos };
   });
 

@@ -19,6 +19,7 @@ import {
   runLocalDiscovery,
 } from '../../src/services/local-discovery';
 import * as fs from 'fs';
+import fsDefault from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
@@ -575,6 +576,15 @@ describe('removeLocalRepo / removeScanFolder cascade', () => {
     expect(listLocalRepos(db).map((r) => r.name)).toEqual(['a']);
   });
 
+  it.runIf(process.platform === 'win32')('removeScanFolder treats folder paths case-insensitively on Windows', () => {
+    addScanFolder(db, 'C:\\Work\\Repos');
+    addScanFolder(db, 'c:\\work');
+    upsertLocalRepo(db, 'C:\\Work\\Repos\\a', 'a', []);
+
+    expect(removeScanFolder(db, 'C:\\Work\\Repos')).toBe(0);
+    expect(listLocalRepos(db)).toHaveLength(1);
+  });
+
   it('removeScanFolder does not match a sibling folder sharing a name prefix', () => {
     addScanFolder(db, '/home/user/repos');
     upsertLocalRepo(db, path.normalize('/home/user/repos-old/a'), 'a', []);
@@ -667,6 +677,26 @@ describe('runLocalDiscovery', () => {
     expect(result.reposFound).toBe(0);
     expect(result.removed).toBe(0);
     expect(listLocalRepos(db).map((r) => r.name)).toEqual(['deep']);
+  });
+
+  it('keeps a repo whose .git cannot be checked for a reason other than being missing', async () => {
+    const locked = path.join(tmpDir, 'locked');
+    addScanFolder(db, tmpDir);
+    upsertLocalRepo(db, locked, 'locked', []);
+    const realStat = fsDefault.statSync;
+    const spy = vi.spyOn(fsDefault, 'statSync').mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
+      if (String(p) === path.join(locked, '.git')) {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      }
+      return (realStat as (...a: unknown[]) => unknown)(p, ...rest);
+    }) as typeof fsDefault.statSync);
+    try {
+      const result = await runLocalDiscovery(db);
+      expect(result.removed).toBe(0);
+      expect(listLocalRepos(db).map((r) => r.name)).toEqual(['locked']);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('does not prune anything when the scan folder itself is unreachable', async () => {

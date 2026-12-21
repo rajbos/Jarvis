@@ -4,6 +4,7 @@
 // on demand; emits progress to the renderer. Kept separate from the IPC
 // handler so it can be tested without Electron.
 
+import fs from 'node:fs';
 import type { BrowserWindow } from 'electron';
 import type { Database as SqlJsDatabase } from 'sql.js';
 import { getDatabasePath } from '../../storage/database';
@@ -101,7 +102,9 @@ export function startFileIndexIfNeeded(
     return false;
   }
   const repos = listLocalRepos(db).map((r) => ({ localPath: r.localPath, name: r.name }));
-  if (repos.length === 0) {
+  // With no repos left, a run is still needed when an index exists: it drops
+  // the content of repos that were removed (the last one included).
+  if (repos.length === 0 && !fs.existsSync(indexPath)) {
     logger.debug('[FileIndex] No local repos discovered yet, skipping');
     return false;
   }
