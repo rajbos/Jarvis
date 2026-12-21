@@ -32,6 +32,22 @@ function shellBlocks(md: string): string[] {
   return [...md.matchAll(/```(?:bash|sh|shell)\r?\n([\s\S]*?)```/g)].map((m) => m[1]);
 }
 
+/**
+ * A `gh` invocation in a command position: at the start of a line, after a
+ * command separator (`;`, `&&`, `||`, `|`, `&`), opening a subshell, group or
+ * command substitution (`(`, `{`, `$(`, a backtick), or after a shell keyword
+ * that starts a command (`if`, `then`, `else`, `elif`, `do`, `while`, `until`,
+ * `!`). `gh-aw` paths and words like `ghost` don't match.
+ */
+const GH_COMMAND = /(?:^|[;&|({`]|\$\(|\b(?:if|then|else|elif|do|while|until)\s|!\s)\s*gh(?=\s|$)/m;
+
+/** Lines in the markdown's shell blocks that run the gh CLI. */
+function ghCommandLines(md: string): string[] {
+  return shellBlocks(md)
+    .flatMap((block) => block.split(/\r?\n/))
+    .filter((line) => GH_COMMAND.test(line));
+}
+
 describe('gh-aw workflow prompts match their compiled lock files', () => {
   it('finds at least one compiled prompt to check', () => {
     expect(prompts.length).toBeGreaterThan(0);
@@ -51,10 +67,41 @@ describe('gh-aw workflow prompts match their compiled lock files', () => {
     });
 
     it('does not tell the agent to run the gh CLI (its shell has no GH_TOKEN)', () => {
-      const ghCalls = shellBlocks(md)
-        .flatMap((block) => block.split(/\r?\n/))
-        .filter((line) => /^\s*gh\s+/.test(line));
-      expect(ghCalls).toEqual([]);
+      expect(ghCommandLines(md)).toEqual([]);
     });
+  });
+});
+
+describe('ghCommandLines', () => {
+  const fence = (body: string) => '```bash\n' + body + '\n```\n';
+
+  it.each([
+    ['at the start of a line', 'gh issue list --repo x'],
+    ['indented, as a continuation', '  gh issue view 1'],
+    ['inside a command substitution', 'ISSUES=$(gh issue list --json number)'],
+    ['inside backticks', 'N=`gh issue list | wc -l`'],
+    ['as an if condition', 'if gh issue view 123; then echo ok; fi'],
+    ['after a negated condition', 'if ! gh auth status; then exit 1; fi'],
+    ['after then', 'if true; then gh issue comment 1 --body x; fi'],
+    ['after &&', 'cd repo && gh pr list'],
+    ['after ||', 'false || gh api /user'],
+    ['after a pipe', 'echo 1 | gh issue comment 1 --body-file -'],
+    ['after a semicolon', 'echo start; gh issue list'],
+    ['in a subshell', '(gh issue list)'],
+    ['in a loop body', 'for i in 1 2; do gh issue view "$i"; done'],
+  ])('catches gh %s', (_label, line) => {
+    expect(ghCommandLines(fence(line))).toEqual([line]);
+  });
+
+  it.each([
+    ['a gh-aw path', 'mkdir -p /tmp/gh-aw/agent'],
+    ['a word that starts with gh', 'echo ghost'],
+    ['gh only as an argument', 'echo "use the gh CLI"'],
+  ])('ignores %s', (_label, line) => {
+    expect(ghCommandLines(fence(line))).toEqual([]);
+  });
+
+  it('ignores gh outside shell blocks', () => {
+    expect(ghCommandLines('Do not run `gh issue list` here.\n' + fence('echo ok'))).toEqual([]);
   });
 });

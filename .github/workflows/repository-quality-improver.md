@@ -101,19 +101,19 @@ Before selecting a focus area, check both the open issues (to avoid duplicates) 
 
 ### 0.5.1 Search for Existing Open Issues
 
-> **Do not use the `gh` CLI in this workflow.** The agent's shell has no `GH_TOKEN`, so every `gh issue ...` call fails with an authentication error. Read issues with the GitHub MCP tools (`list_issues`, `search_issues`, `issue_read`), which are already configured and authenticated, and write issues or comments only through the safe-output tools (`create_issue`, `add_comment`).
+> **Do not use the `gh` CLI in this workflow.** The agent's shell has no `GH_TOKEN`, so every `gh issue ...` call fails with an authentication error. Read issues with the GitHub MCP tools (`search_issues`, `issue_read`), which are already configured and authenticated, and write issues or comments only through the safe-output tools (`create_issue`, `add_comment`).
+>
+> Use `search_issues`, not `list_issues`, for the label lookups below. `list_issues` matches issues that carry *any* of the given labels, so an issue with only one of them could become the update target. Two `label:` qualifiers in a search query match only issues that carry *both*.
 
-Use the GitHub MCP `list_issues` tool to find open issues with both the `quality` and `automated-analysis` labels:
+Use the GitHub MCP `search_issues` tool to find open issues with both the `quality` and `automated-analysis` labels:
 
 - `owner` / `repo`: from `${{ github.repository }}`
-- `labels`: `["quality", "automated-analysis"]`
-- `state`: `OPEN`
-- `orderBy`: `CREATED_AT`, `direction`: `DESC` (most recent first)
+- `query`: `is:issue is:open label:quality label:automated-analysis`
+- `sort`: `created`, `order`: `desc` (most recent first)
 - `perPage`: `10`
+- `fields`: `["number", "title", "body", "created_at", "labels"]`
 
-(If `list_issues` is unavailable, `search_issues` with the query `repo:${{ github.repository }} is:issue is:open label:quality label:automated-analysis sort:created-desc` gives the same result.)
-
-Write the results with your file tools to `/tmp/gh-aw/agent/existing_quality_issues.json` as a JSON array, most recent first, one object per issue with `number`, `title`, `body`, `createdAt` and `labels`. Write `[]` when there are none. Then report what you found:
+Write the results with your file tools to `/tmp/gh-aw/agent/existing_quality_issues.json` as a JSON array, most recent first, one object per issue with `number`, `title`, `body`, `createdAt` (from `created_at`) and `labels`. Write `[]` when there are none. Then report what you found:
 
 ```bash
 EXISTING_COUNT=$(jq length /tmp/gh-aw/agent/existing_quality_issues.json)
@@ -127,13 +127,14 @@ fi
 
 ### 0.5.2 Load Durable Issue History (Any State)
 
-Open-issue search alone misses topics whose issue was already closed (e.g. expired or resolved). Use the GitHub MCP `list_issues` tool again to fetch the last ~50 `quality` + `automated-analysis` issues in any state as the durable record of previously reported topics:
+Open-issue search alone misses topics whose issue was already closed (e.g. expired or resolved). Use the GitHub MCP `search_issues` tool again to fetch the last ~50 `quality` + `automated-analysis` issues in any state as the durable record of previously reported topics. This step needs metadata only, so leave the report bodies out:
 
-- `labels`: `["quality", "automated-analysis"]`
-- no `state` filter (or `search_issues` with `repo:${{ github.repository }} is:issue label:quality label:automated-analysis sort:created-desc`)
-- `orderBy`: `CREATED_AT`, `direction`: `DESC`, `perPage`: `50`
+- `owner` / `repo`: from `${{ github.repository }}`
+- `query`: `is:issue label:quality label:automated-analysis` (no `is:open`/`is:closed`, so both states are included)
+- `sort`: `created`, `order`: `desc`, `perPage`: `50`
+- `fields`: `["number", "title", "state", "state_reason", "closed_at"]`
 
-Write the results with your file tools to `/tmp/gh-aw/agent/quality_issues_history.json` as a JSON array, one object per issue with `number`, `title`, `state`, `stateReason` and `closedAt`. Then:
+Write the results with your file tools to `/tmp/gh-aw/agent/quality_issues_history.json` as a JSON array, one object per issue with `number`, `title`, `state`, `stateReason` (from `state_reason`) and `closedAt` (from `closed_at`). Then:
 
 ```bash
 echo "Loaded $(jq length /tmp/gh-aw/agent/quality_issues_history.json) historical quality issue(s) for topic-overlap checks"
