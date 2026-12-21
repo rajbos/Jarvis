@@ -502,7 +502,7 @@ function countRows(db: SqlJsDatabase, sql: string, params: (string | number)[] =
   const stmt = db.prepare(sql);
   stmt.bind(params);
   stmt.step();
-  const n = (stmt.get()[0] as number) ?? 0;
+  const n = (Object.values(stmt.getAsObject())[0] as number) ?? 0;
   stmt.free();
   return n;
 }
