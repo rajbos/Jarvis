@@ -1061,8 +1061,11 @@ export interface LocalSessionUsage {
   totalTokens: number;
   /** Exact GitHub Copilot billing in AI credits; null when the log has none (e.g. Claude Code). */
   credits: number | null;
-  /** Estimated USD at the provider's API rates (Copilot rates for Copilot sessions). */
-  estimatedUsd: number;
+  /**
+   * Estimated USD at the provider's API rates (Copilot rates for Copilot sessions); null when
+   * the parser has no price for the session's models (e.g. a model newer than its price table).
+   */
+  estimatedUsd: number | null;
 }
 export interface ReadinessStage {
   light: ReadinessLight;

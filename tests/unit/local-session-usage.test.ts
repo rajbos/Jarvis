@@ -52,6 +52,17 @@ describe('toLocalSessionUsage', () => {
     expect(usage.estimatedUsd).toBe(0.9);
   });
 
+  it('has no estimate, rather than $0, when the parser has no price for the model', () => {
+    const unpriced = parsed({ estimatedCostUsd: { provider: 0, copilot: 0 } });
+    expect(toLocalSessionUsage('claude', unpriced).estimatedUsd).toBeNull();
+    expect(toLocalSessionUsage('copilot', unpriced).estimatedUsd).toBeNull();
+  });
+
+  it('keeps a $0 estimate for a session without tokens', () => {
+    const empty = parsed({ models: [], modelUsage: {}, totalTokens: 0, estimatedCostUsd: { provider: 0, copilot: 0 } });
+    expect(toLocalSessionUsage('claude', empty).estimatedUsd).toBe(0);
+  });
+
   it('has no primary model when the parser saw none', () => {
     expect(toLocalSessionUsage('claude', parsed({ models: [], modelUsage: {} })).primaryModel).toBeNull();
   });
