@@ -57,7 +57,7 @@
     "yaml": "^2.9.1"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@rajbos/ai-engineering-fluency": "^0.9.0",
     "@sigstore/bundle": "^5.0.1",
     "@sigstore/tuf": "^5.0.2",
@@ -65,7 +65,7 @@
     "electron-updater": "^6.8.11",
     "preact": "^11.3.0",
     "sql.js": "^1.17.0",
-    "ws": "^8.23.2",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "allowScripts": {
