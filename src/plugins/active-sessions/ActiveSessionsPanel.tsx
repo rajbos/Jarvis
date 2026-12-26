@@ -73,7 +73,7 @@ function formatTokens(tokens: number): string {
   return String(tokens);
 }
 
-/** Chip text for a local session: exact Copilot credits, otherwise an estimated dollar cost. */
+/** Chip text for a local session: exact Copilot credits, an estimated dollar cost, or tokens when no price is known. */
 function formatLocalUsage(usage: LocalSessionUsage): { label: string; title: string } {
   const model = usage.primaryModel ?? 'session';
   const more = usage.models.length > 1 ? ` +${usage.models.length - 1}` : '';
@@ -83,6 +83,13 @@ function formatLocalUsage(usage: LocalSessionUsage): { label: string; title: str
     return {
       label: `${model}${more} · ${formatCreditAmount(usage.credits)}`,
       title: `Billed so far (from the local session log): ${formatCreditAmount(usage.credits)}, ${tokens}
+Models: ${models}`,
+    };
+  }
+  if (usage.estimatedUsd === null) {
+    return {
+      label: `${model}${more} · ${tokens}`,
+      title: `No cost estimate: no price known for this model yet
 Models: ${models}`,
     };
   }

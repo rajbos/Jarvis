@@ -739,6 +739,8 @@ export function createFixtures(now: number) {
           cwd: `${LOCAL_ROOT}\\acme-labs\\rocket-sled`,
           repoFullName: REPO_ROCKET, branch: 'claude/telemetry-spike', activity: 'waiting_for_user',
           startedAt: iso(now, -40 * 60 * 1000), updatedAt: iso(now, -5 * 60 * 1000), pid: 4444, branchPushed: false,
+          // A model the session parser has no price for yet.
+          localUsage: { primaryModel: 'claude-fixture-next', models: ['claude-fixture-next'], totalTokens: 2_400_000, credits: null, estimatedUsd: null },
         },
         agent: { light: 'amber', label: 'Needs input', detail: 'The agent asked a question and is waiting for you', blocking: false },
         pr: null,

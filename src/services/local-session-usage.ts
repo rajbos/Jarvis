@@ -90,12 +90,15 @@ export function toLocalSessionUsage(provider: ActiveAgentSession['provider'], us
       primaryModel = model;
     }
   }
+  const estimate = provider === 'copilot' ? usage.estimatedCostUsd.copilot : usage.estimatedCostUsd.provider;
   return {
     primaryModel,
     models: [...usage.models],
     totalTokens: usage.totalTokens,
     credits: usage.copilotCredits,
-    estimatedUsd: provider === 'copilot' ? usage.estimatedCostUsd.copilot : usage.estimatedCostUsd.provider,
+    // The parser counts a model missing from its price table as $0, so tokens
+    // without any cost mean "no price known", not "free".
+    estimatedUsd: estimate === 0 && usage.totalTokens > 0 ? null : estimate,
   };
 }
 

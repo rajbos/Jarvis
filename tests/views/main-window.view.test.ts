@@ -432,6 +432,17 @@ describe('main window — driving the fake API', () => {
     await expectCleanRender(view);
   });
 
+  it('shows tokens instead of a $0.00 cost when a session model has no known price', async () => {
+    const view = await harness.open('index');
+    const { page } = view;
+    await tab(page, /Agent Sessions/).click();
+    const list = page.locator('.as-list');
+    await expect.poll(() => list.innerText()).toContain('claude-fixture-next · 2.4M tokens');
+    expect(await list.innerText()).toContain('~$3.47');
+    expect(await list.innerText()).not.toContain('$0.00');
+    await expectCleanRender(view);
+  });
+
   it('reacts to push events from the main process', async () => {
     const view = await harness.open('index');
     const { page } = view;
