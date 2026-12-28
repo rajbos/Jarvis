@@ -19,6 +19,8 @@
 //   Claude desktop   No per-session link exists; claude://code/new?folder&q opens
 //                    a new Claude Code session in the same folder with the prompt
 //                    prefilled (the user presses Enter).
+//   Agent of Empires The prompt goes to the session through its API
+//                    (services/aoe-sessions.ts); there is no link to a session.
 //   Mistral Vibe     No link or command reaches a session; the prompt goes on the
 //                    clipboard. A session started by another one (an orchestrator)
 //                    gets a prompt for that orchestrator instead, so it steers its
@@ -37,6 +39,7 @@ export const NUDGE_PROMPT = 'Where are we?';
 export type AgentActionPlan =
   | { kind: 'deep-link'; url: string; description: string; prompt: string | null; copyPrompt: boolean }
   | { kind: 'session-message'; sessionId: string; content: string; description: string; prompt: string }
+  | { kind: 'aoe-message'; sessionId: string; content: string; description: string; prompt: string }
   | { kind: 'terminal'; file: string; args: string[]; cwd: string | null; description: string; prompt: string | null; copyPrompt: boolean }
   | { kind: 'pr-comment'; repoFullName: string; prNumber: number; body: string; description: string; prompt: string }
   | { kind: 'clipboard'; description: string; prompt: string }
@@ -147,6 +150,19 @@ export function planAgentAction(kind: AgentActionKind, entry: ActiveSessionEntry
   const prompt = buildAgentPrompt(kind, entry);
   if (kind !== 'open' && !prompt) {
     return unsupported(actionUnavailableReason(kind, pr) ?? 'Action not available.', null);
+  }
+
+  // ── Agent of Empires ───────────────────────────────────────────────────────
+  if (session.origin === 'aoe') {
+    if (!prompt) return unsupported('Open this session in Agent of Empires.', null);
+    if (session.offline) return unsupported('Agent of Empires is not reachable — is the machine on and the VPN connected?', prompt);
+    return {
+      kind: 'aoe-message',
+      sessionId: session.sessionId,
+      content: prompt,
+      description: 'Sent the prompt to the Agent of Empires session',
+      prompt,
+    };
   }
 
   // ── Running Copilot CLI session that accepts messages ──────────────────────

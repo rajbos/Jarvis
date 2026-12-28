@@ -19,6 +19,7 @@ import {
   type LocalSessionDiscoveryOptions,
 } from './local-agent-sessions';
 import { discoverMistralVibeLocalSessions } from './mistral-vibe-sessions';
+import type { AoeDiscovery } from './aoe-sessions';
 import { attachLocalSessionUsage, type AnalyzeSessionFile } from './local-session-usage';
 import {
   cloudStateToActivity,
@@ -65,6 +66,8 @@ export interface CollectActiveSessionsOptions extends LocalSessionDiscoveryOptio
   cloudFullListIntervalMs?: number;
   /** Idle cloud tasks without a branch/PR older than this are marked stale. */
   cloudStaleAfterMs?: number;
+  /** Reads the Agent of Empires sessions; without it that source is skipped. */
+  discoverAoe?: (() => Promise<AoeDiscovery>) | null;
 }
 
 /** Branches that never carry an agent's PR — skip the lookup to save API calls. */
@@ -81,6 +84,13 @@ export function describeAgentActivity(activity: AgentActivity): ReadinessStage {
     default: return { light: 'grey', label: 'Unknown', detail: 'Could not determine what the agent is doing.', blocking: false };
   }
 }
+
+const OFFLINE_STAGE: ReadinessStage = {
+  light: 'grey',
+  label: 'Not connected',
+  detail: 'The machine this agent runs on did not answer: it is off or the VPN is down. This is the last known session.',
+  blocking: false,
+};
 
 function verdictFor(pr: PrReadiness | null): Pick<ActiveSessionEntry, 'verdict' | 'verdictLabel'> {
   if (!pr) return { verdict: 'no_pr', verdictLabel: 'No PR yet' };
@@ -269,7 +279,7 @@ async function fetchWithAccounts(
  * PRs matched by branch name; a PR the session reported itself is always its own.
  */
 function finishedBeforeSession(pr: RawPullRequest, session: ActiveAgentSession): boolean {
-  if (session.origin !== 'local' || pr.state === 'OPEN' || !pr.closedAt || !session.startedAt) return false;
+  if (session.origin === 'cloud' || pr.state === 'OPEN' || !pr.closedAt || !session.startedAt) return false;
   const closedAt = Date.parse(pr.closedAt);
   const startedAt = Date.parse(session.startedAt);
   return Number.isFinite(closedAt) && Number.isFinite(startedAt) && startedAt > closedAt;
@@ -285,6 +295,7 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
     claudeLocal: { ok: true, count: 0 },
     mistralVibeLocal: { ok: true, count: 0 },
     copilotCloud: { ok: true, count: 0 },
+    aoe: { ok: true, count: 0, skipped: true },
   };
   const fail = (err: unknown): ActiveSessionSourceStatus => ({ ok: false, count: 0, error: err instanceof Error ? err.message : String(err) });
 
@@ -341,6 +352,25 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
       }
     }
     links.push({ session, lookups, noLookupLabel: noLookupLabel(git) });
+  }
+
+  // ── Agent of Empires sessions ───────────────────────────────────────────────
+  // Their folders are on another machine, which reports the repository and branch itself.
+  if (options.discoverAoe) {
+    const discover = options.discoverAoe;
+    try {
+      const found = await timer.time('aoe', discover);
+      sources.aoe = found.status;
+      for (const session of found.sessions) {
+        const { repoFullName, branch, linkedPr } = session;
+        const lookups: PrLookup[] = [];
+        if (linkedPr) lookups.push({ kind: 'number', repoFullName: linkedPr.repoFullName, number: linkedPr.number });
+        if (repoFullName && branch && !DEFAULT_BRANCHES.has(branch)) lookups.push({ kind: 'branch', repoFullName, branch });
+        links.push({ session, lookups });
+      }
+    } catch (err) {
+      sources.aoe = fail(err);
+    }
   }
 
   // ── Cloud sessions ──────────────────────────────────────────────────────────
@@ -459,7 +489,7 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
     const stale = pr ? null : staleDescription(session, lookups.length > 0, now, options.cloudStaleAfterMs ?? DEFAULT_CLOUD_STALE_AFTER_MS);
     entries.push({
       session,
-      agent: describeAgentActivity(session.activity),
+      agent: session.offline ? OFFLINE_STAGE : describeAgentActivity(session.activity),
       pr,
       prError,
       prAccount,

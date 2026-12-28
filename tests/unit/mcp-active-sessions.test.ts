@@ -30,6 +30,7 @@ function snapshot(checks = [check()]): ActiveSessionsSnapshot {
       claudeLocal: { ok: true, count: 1 },
       mistralVibeLocal: { ok: true, count: 0 },
       copilotCloud: { ok: true, count: 0 },
+      aoe: { ok: true, count: 0, skipped: true },
     },
     entries: [{
       session: {
@@ -64,6 +65,13 @@ describe('MCP active-session snapshot', () => {
     if (!result.ok) throw new Error(result.error);
     return result.value;
   }
+
+  it('leaves Agent of Empires sessions out: readers act on local editor sessions', () => {
+    const value = snapshot();
+    value.entries.push({ ...value.entries[0], session: { ...value.entries[0].session, key: 'aoe:0123456789abcdef', origin: 'aoe' } });
+    recordActiveSessionSnapshot(db, value);
+    expect(read().items.map((i) => i.session.origin)).toEqual(['local']);
+  });
 
   it('round-trips an allowlisted snapshot to a separate read-only database reader', async () => {
     const value = snapshot();

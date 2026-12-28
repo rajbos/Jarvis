@@ -485,3 +485,48 @@ describe('collectActiveSessions', () => {
     expect(snap.entries.map((e) => e.session.key)).toEqual(['c', 'b', 'a']);
   });
 });
+
+describe('Agent of Empires sessions', () => {
+  const session = (overrides: Partial<ActiveAgentSession> = {}): ActiveAgentSession => localSession({
+    key: 'aoe:0123456789abcdef', provider: 'claude', origin: 'aoe', client: 'Agent of Empires · claude', sessionId: '0123456789abcdef',
+    cwd: '/home/dev/code/widget', repoFullName: 'example-org/widget', branch: 'fix/brakes', activity: 'idle', ...overrides,
+  });
+  const collect = (found: ActiveAgentSession[]) => {
+    vi.mocked(discoverClaudeLocalSessions).mockResolvedValue([]);
+    vi.mocked(discoverCopilotLocalSessions).mockResolvedValue({ sessions: [], mirroredTasks: new Map() });
+    vi.mocked(listCopilotAgentTasks).mockResolvedValue({ ok: true, tasks: [] });
+    vi.mocked(fetchPullRequests).mockReset().mockResolvedValue(new Map());
+    return collectActiveSessions({
+      accessToken: 'token', now: () => NOW, analyzeSessionFile: null,
+      discoverAoe: async () => ({ sessions: found, status: { ok: true, count: found.length } }),
+    });
+  };
+  const lookups = (): PrLookup[] => vi.mocked(fetchPullRequests).mock.calls.flatMap(([, l]) => l);
+
+  it('looks the PR up by the reported number and branch, without reading the remote folder here', async () => {
+    vi.mocked(resolveGitContext).mockClear();
+    const snapshot = await collect([session({ linkedPr: { repoFullName: 'example-org/widget', number: 7 } })]);
+    expect(lookups()).toEqual([
+      { kind: 'number', repoFullName: 'example-org/widget', number: 7 },
+      { kind: 'branch', repoFullName: 'example-org/widget', branch: 'fix/brakes' },
+    ]);
+    expect(resolveGitContext).not.toHaveBeenCalled();
+    expect(snapshot.sources.aoe).toEqual({ ok: true, count: 1 });
+  });
+
+  it('skips the lookup on a default branch', async () => {
+    const snapshot = await collect([session({ branch: 'main' })]);
+    expect(lookups()).toEqual([]);
+    expect(snapshot.entries).toHaveLength(1);
+  });
+
+  it('shows an offline session as not connected', async () => {
+    const snapshot = await collect([session({ offline: true, activity: 'unknown' })]);
+    expect(snapshot.entries[0].agent).toMatchObject({ light: 'grey', label: 'Not connected' });
+  });
+
+  it('is skipped when it is not configured', async () => {
+    const snapshot = await collectActiveSessions({ accessToken: null, now: () => NOW, analyzeSessionFile: null });
+    expect(snapshot.sources.aoe).toEqual({ ok: true, count: 0, skipped: true });
+  });
+});

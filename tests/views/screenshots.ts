@@ -85,6 +85,19 @@ const SHOTS: Shot[] = [
       },
     },
   },
+  {
+    // Agent of Empires sessions only, after sending one a prompt.
+    name: 'agent-sessions-aoe', view: 'index', tab: /Agent Sessions/, waitFor: ['Grease the wheel bearings', 'Sent the prompt'],
+    prepare: async (page) => {
+      await page.getByRole('button', { name: /^AoE/ }).click();
+      await page.getByRole('button', { name: /Where are we/ }).click();
+    },
+    open: {
+      responses: {
+        runAgentSessionAction: { ok: true, kind: 'session-message', message: 'Sent the prompt to the Agent of Empires session', prompt: 'Where are we?' },
+      },
+    },
+  },
   { name: 'browser', view: 'index', tab: /Browser/, waitFor: ['Browser Skills', 'Fixture weather check'] },
   { name: 'setup', view: 'index', tab: /Setup/, waitFor: ['GitHub Account', 'Local Repositories', 'Groups', 'Ollama AI', 'Claude AI'] },
   {

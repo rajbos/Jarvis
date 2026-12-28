@@ -34,6 +34,9 @@ function ProviderIcon({ provider }: { provider: AgentProvider }) {
       </span>
     );
   }
+  if (provider === 'other') {
+    return <span class="as-provider as-provider--other" title="Another agent" aria-label="Another agent">🤖</span>;
+  }
   return (
     <span class="as-provider as-provider--copilot" title="GitHub Copilot">
       <CopilotIcon size={18} />
@@ -136,6 +139,7 @@ function promptHint(kind: 'fix_checks' | 'resolve_conflicts', entry: ActiveSessi
   const s = entry.session;
   const what = kind === 'fix_checks' ? 'fix the failing checks' : 'resolve the merge conflicts';
   if (s.origin === 'cloud') return `Comment on the PR asking @copilot to ${what}`;
+  if (s.origin === 'aoe') return `Send a prompt to this Agent of Empires session to ${what}`;
   if (s.provider === 'copilot') {
     if (s.steerable) return `Send a prompt into the running Copilot session to ${what}`;
     return s.client.startsWith('Copilot app')
@@ -157,8 +161,9 @@ function SessionActions({ entry }: { entry: ActiveSessionEntry }) {
   const [outcome, setOutcome] = useState<AgentActionResult | null>(null);
   const pr = entry.pr;
   const open = pr?.state === 'OPEN';
-  const canFixChecks = open && pr.checks.pending === 0 && pr.checks.failed > 0;
-  const canResolve = open && pr.mergeable === 'CONFLICTING';
+  const reachable = !entry.session.offline;
+  const canFixChecks = reachable && open && pr.checks.pending === 0 && pr.checks.failed > 0;
+  const canResolve = reachable && open && pr.mergeable === 'CONFLICTING';
 
   const run = async (kind: AgentActionKind) => {
     setBusy(kind);
@@ -175,14 +180,16 @@ function SessionActions({ entry }: { entry: ActiveSessionEntry }) {
 
   return (
     <div class="as-actions">
-      <button class="as-action" disabled={busy !== null} title={openHint(entry)} onClick={() => void run('open')}>
-        {busy === 'open' ? 'Opening…' : '↗ Open session'}
-      </button>
+      {entry.session.origin !== 'aoe' && (
+        <button class="as-action" disabled={busy !== null} title={openHint(entry)} onClick={() => void run('open')}>
+          {busy === 'open' ? 'Opening…' : '↗ Open session'}
+        </button>
+      )}
       {entry.session.steerable && (
         <button
           class="as-action"
           disabled={busy !== null}
-          title="Send “Where are we?” into the running Copilot session — it answers in its own window"
+          title={`Send “Where are we?” to the session — it answers in ${entry.session.origin === 'aoe' ? 'Agent of Empires' : 'its own window'}`}
           onClick={() => void run('nudge')}
         >
           {busy === 'nudge' ? 'Sending…' : '💬 Where are we?'}
@@ -210,6 +217,8 @@ function SessionActions({ entry }: { entry: ActiveSessionEntry }) {
   );
 }
 
+const ORIGIN_LABELS: Record<ActiveSessionEntry['session']['origin'], string> = { local: '🖥 Local', cloud: '☁ Cloud', aoe: '🏰 AoE' };
+
 function SessionRow({ entry }: { entry: ActiveSessionEntry }) {
   const { session, pr } = entry;
   const folder = session.cwd?.split(/[\\/]/).filter(Boolean).pop() ?? null;
@@ -221,7 +230,7 @@ function SessionRow({ entry }: { entry: ActiveSessionEntry }) {
       <div class="as-row-main">
         <div class="as-row-title" title={title}>{title}</div>
         <div class="as-row-meta">
-          <span class={`as-chip as-chip--${session.origin}`}>{session.origin === 'cloud' ? '☁ Cloud' : '🖥 Local'}</span>
+          <span class={`as-chip as-chip--${session.origin}`}>{ORIGIN_LABELS[session.origin]}</span>
           <span class="as-row-client">{session.client}</span>
           {session.repoFullName && <span class="as-row-repo">{session.repoFullName}</span>}
           {session.branch && <span class="as-row-branch" title="Branch">⎇ {session.branch}</span>}
@@ -287,9 +296,11 @@ const SOURCES: Array<{ key: SourceKey; label: string; description: string }> = [
   { key: 'claudeLocal', label: 'Claude local', description: 'Running Claude Code sessions on this machine (~/.claude/sessions).' },
   { key: 'mistralVibeLocal', label: 'Vibe local', description: 'Mistral Vibe Desktop sessions on this machine (~/.vibe/logs/session): open ones, plus ones that finished in the last 24h.' },
   { key: 'copilotCloud', label: 'Copilot cloud', description: 'Your Copilot cloud agent tasks from the GitHub agent tasks API (last 24h).' },
+  { key: 'aoe', label: 'AoE', description: 'Agent of Empires sessions, from the API set in config.json.' },
 ];
 
 function sourceOf(entry: ActiveSessionEntry): SourceKey {
+  if (entry.session.origin === 'aoe') return 'aoe';
   if (entry.session.origin === 'cloud') return 'copilotCloud';
   if (entry.session.provider === 'mistral-vibe') return 'mistralVibeLocal';
   return entry.session.provider === 'claude' ? 'claudeLocal' : 'copilotLocal';
@@ -299,6 +310,7 @@ function sourceTooltip(description: string, s: ActiveSessionSourceStatus): strin
   const lines = [description];
   if (s.skipped) lines.push(`Skipped${s.error ? `: ${s.error}` : ''}`);
   else if (!s.ok) lines.push(`Error: ${s.error ?? 'unknown'}`);
+  else if (s.offline) lines.push('Not connected: the machine is off or the VPN is down. Showing the last known sessions.');
   if (s.hidden) lines.push(`${s.hidden} finished task(s) hidden because their PR was closed without merging.`);
   return lines.join('\n');
 }
@@ -316,7 +328,7 @@ function SourcePills({ snapshot, entries, filter, onChange, showMerged, mergedCo
   staleCount: number;
   onToggleStale: () => void;
 }) {
-  const counts: Record<SourceKey, number> = { copilotLocal: 0, claudeLocal: 0, mistralVibeLocal: 0, copilotCloud: 0 };
+  const counts: Record<SourceKey, number> = { copilotLocal: 0, claudeLocal: 0, mistralVibeLocal: 0, copilotCloud: 0, aoe: 0 };
   for (const entry of entries) counts[sourceOf(entry)]++;
 
   return (
@@ -328,7 +340,8 @@ function SourcePills({ snapshot, entries, filter, onChange, showMerged, mergedCo
       >
         All <span class="as-pill-count">{entries.length}</span>
       </button>
-      {SOURCES.map(({ key, label, description }) => {
+      {/* Agent of Empires is optional: no pill until it is configured. */}
+      {SOURCES.filter(({ key }) => key !== 'aoe' || !snapshot.sources.aoe.skipped).map(({ key, label, description }) => {
         const status = snapshot.sources[key];
         const state = status.skipped ? ' as-pill--skipped' : !status.ok ? ' as-pill--error' : '';
         const active = filter === key;

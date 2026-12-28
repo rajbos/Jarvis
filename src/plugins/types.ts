@@ -1002,9 +1002,9 @@ export interface GitHubAccountAssignment {
 
 // ── Active agent sessions + PR review readiness types ─────────────────────────
 /** Which AI coding agent drives a session. */
-export type AgentProvider = 'copilot' | 'claude' | 'mistral-vibe';
-/** Where the session runs: on this machine, or in GitHub's cloud. */
-export type AgentSessionOrigin = 'local' | 'cloud';
+export type AgentProvider = 'copilot' | 'claude' | 'mistral-vibe' | 'other';
+/** Where the session runs: on this machine, in GitHub's cloud, or in Agent of Empires (possibly on another machine). */
+export type AgentSessionOrigin = 'local' | 'cloud' | 'aoe';
 export type AgentActivity =
   | 'working'
   | 'idle'
@@ -1045,8 +1045,10 @@ export interface ActiveAgentSession {
   localUsage?: LocalSessionUsage | null;
   /** Claude Code: how the session was started (`claude-desktop` for the desktop app, `cli` for a terminal). */
   entrypoint?: string | null;
-  /** Copilot CLI: the running session accepts messages, so a prompt can be delivered into its own window. */
+  /** The session accepts messages now, so a prompt can be delivered into it (Copilot CLI, Agent of Empires). */
   steerable?: boolean;
+  /** Agent of Empires: its machine did not answer, so this is the last known state. */
+  offline?: boolean;
   /**
    * Mistral Vibe: the session that started this one (its `spawned_by_session_id`), when it is
    * still around. A follow-up prompt goes to that orchestrator, which steers this session.
@@ -1133,6 +1135,8 @@ export interface ActiveSessionSourceStatus {
   /** Items found but left out of the list (e.g. finished cloud tasks whose PR is merged/closed). */
   hidden?: number;
   skipped?: boolean;
+  /** The source did not answer; the entries are the last known ones. */
+  offline?: boolean;
   error?: string;
 }
 /** Follow-up a user can hand to an agent session (see services/agent-actions.ts). */
@@ -1147,6 +1151,7 @@ export interface ActiveSessionsSnapshot {
     claudeLocal: ActiveSessionSourceStatus;
     mistralVibeLocal: ActiveSessionSourceStatus;
     copilotCloud: ActiveSessionSourceStatus;
+    aoe: ActiveSessionSourceStatus;
   };
   readyCount: number;
   refreshedAt: string;

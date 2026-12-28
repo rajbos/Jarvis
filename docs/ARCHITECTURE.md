@@ -1314,6 +1314,10 @@ Each sweep also replaces `config.active_sessions_snapshot_v1` with an allowliste
 
 Jarvis supplies data only: computer use, editor/session verification, scheduling, deduplication and prompt delivery belong to the external Copilot app session using its supported tools. No editor-control engine or controller is installed or enabled by this feature. See [MCP-SERVER.md](MCP-SERVER.md#using-active-sessions-from-the-github-copilot-app) for the contract and guard configuration.
 
+### Agent of Empires sessions
+
+Optional source, off until it is configured: see [AGENT-OF-EMPIRES.md](AGENT-OF-EMPIRES.md). `src/services/aoe-sessions.ts` reads the sessions from an HTTP API on the machine that runs them. That API reports the repository and branch, so the PR lookups join the same batches as the other sources. The last list is kept in `config.aoe_sessions_v1`: when the machine is off, its sessions stay listed as *Not connected* and their PRs are still checked. The row's prompt buttons send the prompt through the same API; nothing is sent without a click. These sessions are not in the MCP snapshot.
+
 ### Not covered yet
 
 - Claude Code on the web / cloud sessions (no public listing API).
