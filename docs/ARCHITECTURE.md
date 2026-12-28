@@ -523,6 +523,7 @@ Sensitive values are encrypted by the application before they are written to a c
 ├── keystore.fallback.bin   # CSPRNG key used when safeStorage is unavailable
 ├── bridge-token.bin        # Browser-companion pairing token, AES-256-GCM encrypted (mode 0600)
 ├── webhook-relay-token.bin # Webhook relay bearer token, AES-256-GCM encrypted (mode 0600)
+├── aoe-token.bin          # Agent of Empires API token, AES-256-GCM encrypted (mode 0600)
 └── config.json             # Plain settings only — no secrets in plaintext anymore
 ```
 
@@ -1316,7 +1317,7 @@ Jarvis supplies data only: computer use, editor/session verification, scheduling
 
 ### Agent of Empires sessions
 
-Optional source, off until it is configured: see [AGENT-OF-EMPIRES.md](AGENT-OF-EMPIRES.md). `src/services/aoe-sessions.ts` reads the sessions from an HTTP API on the machine that runs them. That API reports the repository and branch, so the PR lookups join the same batches as the other sources. The last list is kept in `config.aoe_sessions_v1`: when the machine is off, its sessions stay listed as *Not connected* and their PRs are still checked. The row's prompt buttons send the prompt through the same API; nothing is sent without a click. These sessions are not in the MCP snapshot.
+Optional source, off until it is set up on the Setup tab (`src/plugins/active-sessions/aoe-setup.ts`, `AoePanel.tsx`): see [AGENT-OF-EMPIRES.md](AGENT-OF-EMPIRES.md). `src/services/aoe-sessions.ts` reads the sessions from an HTTP API on the machine that runs them. That API reports the repository and branch, so the PR lookups join the same batches as the other sources. The last list is kept in `config.aoe_sessions_v1`: when the machine is off, its sessions stay listed as *Not connected* and their PRs are still checked. The row's prompt buttons send the prompt through the same API; nothing is sent without a click. These sessions are not in the MCP snapshot.
 
 ### Not covered yet
 

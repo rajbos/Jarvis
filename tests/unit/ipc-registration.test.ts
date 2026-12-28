@@ -230,6 +230,10 @@ const EXPECTED_CHANNELS = [
   'active-sessions:get',
   'active-sessions:refresh',
   'active-sessions:run-action',
+  'aoe:status',
+  'aoe:test-connection',
+  'aoe:save',
+  'aoe:disconnect',
   'github:api-call-stats',
   // background tasks
   'tasks:list',

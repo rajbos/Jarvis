@@ -17,6 +17,7 @@ import type {
   BrowserSkill,
   BrowserSkillRun,
   ClaudeRateLimit,
+  AoeStatus,
   ClaudeStatus,
   CopilotUsage,
   DashboardSummary,
@@ -107,6 +108,20 @@ function notification(id: string, repoFullName: string, title: string, now: numb
     ...extra,
   };
 }
+
+/** Agent Sessions without any session and without Agent of Empires. */
+export const NO_SESSIONS_SNAPSHOT: ActiveSessionsSnapshot = {
+  entries: [],
+  sources: {
+    copilotLocal: { ok: true, count: 0 },
+    claudeLocal: { ok: true, count: 0 },
+    mistralVibeLocal: { ok: true, count: 0 },
+    copilotCloud: { ok: true, count: 0 },
+    aoe: { ok: true, count: 0, skipped: true },
+  },
+  readyCount: 0,
+  refreshedAt: '2030-01-16T14:30:00.000Z',
+};
 
 /**
  * Builds the default dataset. `now` is passed in (instead of calling Date.now()
@@ -603,6 +618,7 @@ export function createFixtures(now: number) {
     'github-api-calls': apiCallHistory,
   };
 
+  const aoeStatus: AoeStatus = { state: 'connected', url: 'http://10.0.0.4:8090', hasToken: true, sessionCount: 1 };
   const claudeStatus: ClaudeStatus = { connected: true, subscriptionType: 'pro', source: 'stored', expiresAt: now + 7 * DAY };
   const claudeRateLimit: ClaudeRateLimit = {
     configured: true,
@@ -919,7 +935,7 @@ export function createFixtures(now: number) {
     ruddrHoursWeek, ruddrHoursSummary,
     localRepos, pruneCandidates, notifications, notificationCounts, digest, localSemanticSearch, localFileSearch,
     orgs, reposByOrg, scanFolders, dashboard, ciHealth,
-    workflowSummary, groups, groupDetails, ruddrBudget, secrets, ollama, rateLimit, usageStored, claudeStatus,
+    workflowSummary, groups, groupDetails, ruddrBudget, secrets, ollama, rateLimit, usageStored, aoeStatus, claudeStatus,
     claudeRateLimit, copilotUsage, githubAccounts, githubAccountsUsage, activeSessions, autoDismissLog, autoDismissStats, backgroundTasks,
     browserSkills, browserRuns, agents, onedriveRoots, localIndexStatus, mcpConfig,
   };

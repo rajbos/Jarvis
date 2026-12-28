@@ -1139,6 +1139,19 @@ export interface ActiveSessionSourceStatus {
   offline?: boolean;
   error?: string;
 }
+/** Result of one call to the Agent of Empires sessions API. */
+export interface AoeConnection {
+  /** `offline` is normal: the machine is off or the VPN is down. */
+  state: 'connected' | 'offline' | 'token_refused' | 'error';
+  sessionCount?: number;
+  error?: string;
+}
+/** Agent of Empires setup as the renderer may know it: whether there is a token, never the token. */
+export interface AoeStatus extends Omit<AoeConnection, 'state'> {
+  state: AoeConnection['state'] | 'not_configured' | 'token_missing' | 'url_not_allowed';
+  url: string | null;
+  hasToken: boolean;
+}
 /** Follow-up a user can hand to an agent session (see services/agent-actions.ts). */
 export type AgentActionKind = 'open' | 'nudge' | 'fix_checks' | 'resolve_conflicts';
 export type AgentActionResult =
@@ -2100,6 +2113,11 @@ export interface JarvisApi {
   refreshActiveSessions(): Promise<ActiveSessionsSnapshot | IpcErrorResponse>;
   onActiveSessionsUpdated(cb: (snapshot: ActiveSessionsSnapshot) => void): () => void;
   runAgentSessionAction(sessionKey: string, kind: AgentActionKind): Promise<AgentActionResult>;
+  // Agent of Empires setup. An empty token means "the stored one", for the same address only.
+  getAoeStatus(): Promise<AoeStatus | IpcErrorResponse>;
+  testAoeConnection(url: string, token: string): Promise<AoeConnection | IpcErrorResponse>;
+  saveAoeSettings(url: string, token: string): Promise<AoeStatus | IpcErrorResponse>;
+  disconnectAoe(): Promise<AoeStatus | IpcErrorResponse>;
   /** Jarvis' own GitHub API calls in the last `windowMs` (1h / 4h / 24h). */
   getGitHubApiCallStats(windowMs: number): Promise<GitHubApiCallStats | IpcErrorResponse>;
   // Auto-dismiss log

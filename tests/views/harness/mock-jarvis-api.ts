@@ -289,6 +289,10 @@ function defaultResponses(f: Fixtures): Responses {
     getActiveSessions: f.activeSessions,
     runAgentSessionAction: { ok: true, kind: 'deep-link', message: 'Opened in the fixture app', prompt: null },
     refreshActiveSessions: f.activeSessions,
+    getAoeStatus: f.aoeStatus,
+    testAoeConnection: { state: 'connected', sessionCount: 1 },
+    saveAoeSettings: f.aoeStatus,
+    disconnectAoe: { state: 'not_configured', url: null, hasToken: false },
     listBackgroundTasks: f.backgroundTasks,
     listRecentTaskFailures: [],
     runBackgroundTaskNow: {

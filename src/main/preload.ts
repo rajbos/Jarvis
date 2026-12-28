@@ -403,6 +403,10 @@ contextBridge.exposeInMainWorld('jarvis', {
   getActiveSessions: () => ipcRenderer.invoke('active-sessions:get'),
   refreshActiveSessions: () => ipcRenderer.invoke('active-sessions:refresh'),
   runAgentSessionAction: (sessionKey: string, kind: string) => ipcRenderer.invoke('active-sessions:run-action', sessionKey, kind),
+  getAoeStatus: () => ipcRenderer.invoke('aoe:status'),
+  testAoeConnection: (url: string, token: string) => ipcRenderer.invoke('aoe:test-connection', url, token),
+  saveAoeSettings: (url: string, token: string) => ipcRenderer.invoke('aoe:save', url, token),
+  disconnectAoe: () => ipcRenderer.invoke('aoe:disconnect'),
   getGitHubApiCallStats: (windowMs: number) => ipcRenderer.invoke('github:api-call-stats', windowMs),
   onActiveSessionsUpdated: (callback: (snapshot: unknown) => void) => {
     const listener = (_event: unknown, snapshot: unknown) => callback(snapshot);

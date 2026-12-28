@@ -19,7 +19,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { useViewHarness, type OpenViewOptions, type ViewName } from './harness/view-harness';
-import { ORG_ACME, REPO_ROCKET } from './harness/fixtures';
+import { NO_SESSIONS_SNAPSHOT, ORG_ACME, REPO_ROCKET } from './harness/fixtures';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const OUT_DIR = path.resolve(ROOT, process.env.JARVIS_SCREENSHOT_DIR ?? 'screenshots');
@@ -41,6 +41,8 @@ interface Shot {
   fullPage?: boolean;
   open?: Omit<OpenViewOptions, 'now' | 'viewport' | 'deterministic'>;
 }
+
+const openAoe = (page: Page) => page.locator('#aoe-step').getByRole('button').click();
 
 const SHOTS: Shot[] = [
   { name: 'repo-dashboard', view: 'index', waitFor: ['rocket-sled', 'anvil-api', 'hammock'] },
@@ -99,7 +101,40 @@ const SHOTS: Shot[] = [
     },
   },
   { name: 'browser', view: 'index', tab: /Browser/, waitFor: ['Browser Skills', 'Fixture weather check'] },
-  { name: 'setup', view: 'index', tab: /Setup/, waitFor: ['GitHub Account', 'Local Repositories', 'Groups', 'Ollama AI', 'Claude AI'] },
+  { name: 'setup', view: 'index', tab: /Setup/, waitFor: ['GitHub Account', 'Local Repositories', 'Groups', 'Ollama AI', 'Claude AI', 'Agent of Empires'] },
+  {
+    name: 'agent-sessions-aoe-hint', view: 'index', tab: /Agent Sessions/, waitFor: ['Using Agent of Empires'],
+    open: { responses: { getActiveSessions: NO_SESSIONS_SNAPSHOT } },
+  },
+  {
+    name: 'setup-aoe-not-set-up', view: 'index', tab: /Setup/, waitFor: ['Not set up', 'Test connection'], prepare: openAoe,
+    open: { responses: { getAoeStatus: { state: 'not_configured', url: null, hasToken: false } } },
+  },
+  { name: 'setup-aoe-connected', view: 'index', tab: /Setup/, waitFor: ['1 session on', 'Disconnect'], prepare: openAoe },
+  {
+    name: 'setup-aoe-not-reachable', view: 'index', tab: /Setup/, waitFor: ['Not reachable', 'Saved.'],
+    prepare: async (page) => { await openAoe(page); await page.getByRole('button', { name: 'Save', exact: true }).click(); },
+    open: {
+      responses: {
+        getAoeStatus: { state: 'offline', url: 'http://10.0.0.4:8090', hasToken: true },
+        saveAoeSettings: { state: 'offline', url: 'http://10.0.0.4:8090', hasToken: true },
+      },
+    },
+  },
+  {
+    name: 'setup-aoe-token-refused', view: 'index', tab: /Setup/, waitFor: ['Token refused', 'does not accept this token'],
+    prepare: async (page) => { await openAoe(page); await page.getByRole('button', { name: 'Test connection' }).click(); },
+    open: {
+      responses: {
+        getAoeStatus: { state: 'token_refused', url: 'http://10.0.0.4:8090', hasToken: true },
+        testAoeConnection: { state: 'token_refused' },
+      },
+    },
+  },
+  {
+    name: 'setup-aoe-address-not-allowed', view: 'index', tab: /Setup/, waitFor: ['Address not allowed', 'Disconnect'], prepare: openAoe,
+    open: { responses: { getAoeStatus: { state: 'url_not_allowed', url: 'http://aoe.example.org', hasToken: true } } },
+  },
   {
     name: 'setup-orgs', view: 'index', tab: /Setup/, waitFor: ['Organizations', '2 repos'],
     prepare: (page) => page.locator('.discovery-toggle').click(),

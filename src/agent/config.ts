@@ -152,17 +152,22 @@ function warnTokenOnce(inbox: TokenInbox, message: string): void {
 }
 
 /**
- * Encrypts the token into its file. The existing file is only replaced once
- * the new one has been read back and decrypted; throws otherwise.
+ * Encrypts the token into a temporary file and reads it back. Returns the step
+ * that puts it in place of the existing file; throws when the token is not readable.
  */
-function writeToken(inbox: TokenInbox, token: string): void {
+function stageToken(inbox: TokenInbox, token: string): () => void {
   const file = path.join(getConfigDir(), inbox.filename);
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, encrypt(token, getEncryptionKey()), { encoding: 'utf-8', mode: 0o600 });
   if (decryptSecret(fs.readFileSync(tmp, 'utf-8')).value !== token) {
     throw new Error('encrypted token did not read back correctly');
   }
-  fs.renameSync(tmp, file);
+  return () => fs.renameSync(tmp, file);
+}
+
+/** Encrypts the token into its file, which is only replaced once the new one is known to be readable. */
+function writeToken(inbox: TokenInbox, token: string): void {
+  stageToken(inbox, token)();
 }
 
 /**
@@ -264,6 +269,113 @@ export function getAoeConfig(config: JarvisConfig = loadConfig()): { url: string
     return null;
   }
   return { url, token };
+}
+
+/**
+ * config.json as it is on disk, without the defaults, so that writing it back
+ * leaves the other settings alone. Never throws the parser's own error: that
+ * quotes the file, which may hold a pasted token.
+ */
+function readRawConfig(): Partial<JarvisConfig> {
+  const configPath = path.join(getConfigDir(), 'config.json');
+  if (!fs.existsSync(configPath)) return {};
+  const raw = fs.readFileSync(configPath, 'utf-8');
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed;
+  } catch { /* reported below */ }
+  throw new Error('config.json is not valid JSON. Repair that file first.');
+}
+
+function writeRawConfig(config: Partial<JarvisConfig>): void {
+  fs.mkdirSync(getConfigDir(), { recursive: true });
+  fs.writeFileSync(path.join(getConfigDir(), 'config.json'), JSON.stringify(config, null, 2), 'utf-8');
+}
+
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+/** What is stored for Agent of Empires, complete or not. The token itself is left out. */
+export function getAoeSettings(): { url: string | null; hasToken: boolean; urlAllowed: boolean } {
+  readRawConfig(); // reports a broken file without quoting it
+  const config = loadConfig();
+  const url = config.agentOfEmpires?.url?.trim().replace(/\/+$/, '') || null;
+  return { url, hasToken: resolveToken(AOE_TOKEN, config) !== null, urlAllowed: url !== null && isSafeTokenUrl(url) };
+}
+
+/**
+ * Checks an address and token as typed. Without a token the stored one is used,
+ * but only for the address it was stored for: it must not reach another host
+ * just because the address was edited. Throws a message for the user.
+ */
+export function resolveAoeInput(urlInput: string, tokenInput: string): { url: string; token: string } {
+  const trimmed = urlInput.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Enter a full address, for example http://10.0.0.4:8090');
+  }
+  if (!isSafeTokenUrl(trimmed) || parsed.username || parsed.password) {
+    throw new Error('Address not allowed: use https, or http to this machine or a private address. Otherwise the token could be read on the way.');
+  }
+  const url = `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+
+  const typed = tokenInput.trim();
+  if (typed) {
+    // Anything else cannot be sent in a header.
+    if (!/^[\x21-\x7e]+$/.test(typed)) throw new Error('The token contains spaces or characters that a token cannot have. Copy it again.');
+    return { url, token: typed };
+  }
+  readRawConfig(); // reports a broken file without quoting it
+  const config = loadConfig();
+  const stored = resolveToken(AOE_TOKEN, config);
+  if (!stored) throw new Error('Enter the token.');
+  if (originOf(config.agentOfEmpires?.url?.trim() ?? '') !== parsed.origin) {
+    throw new Error('Enter the token again: the stored one belongs to another address.');
+  }
+  return { url, token: stored };
+}
+
+/**
+ * Stores the address in config.json and the token in its encrypted file. Either
+ * both change or neither does, so a new token is never paired with an old address.
+ * Returns whether the address now points at another server.
+ */
+export function saveAoeConfig(urlInput: string, tokenInput: string): { serverChanged: boolean } {
+  const { url, token } = resolveAoeInput(urlInput, tokenInput);
+  const before = readRawConfig();
+  fs.mkdirSync(getConfigDir(), { recursive: true });
+  const commitToken = stageToken(AOE_TOKEN, token);
+  const section = { ...before.agentOfEmpires, url };
+  delete section.token;
+  writeRawConfig({ ...before, agentOfEmpires: section });
+  try {
+    commitToken();
+  } catch (err) {
+    writeRawConfig(before);
+    throw err;
+  }
+  AOE_TOKEN.lastWarning = null;
+  return { serverChanged: originOf(before.agentOfEmpires?.url?.trim() ?? '') !== originOf(url) };
+}
+
+/** Removes the Agent of Empires address and token. */
+export function clearAoeConfig(): void {
+  const config = readRawConfig();
+  const file = path.join(getConfigDir(), AOE_TOKEN.filename);
+  fs.rmSync(file, { force: true });
+  fs.rmSync(`${file}.tmp`, { force: true });
+  if (config.agentOfEmpires !== undefined) {
+    delete config.agentOfEmpires;
+    writeRawConfig(config);
+  }
+  AOE_TOKEN.lastWarning = null;
 }
 
 export function saveConfig(config: JarvisConfig): void {

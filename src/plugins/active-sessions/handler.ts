@@ -15,7 +15,7 @@ import { DEFAULT_HOST } from '../../services/github-host';
 import { collectActiveSessions } from '../../services/active-sessions';
 import { PhaseTimer } from '../../services/phase-timer';
 import { summarizeGitHubApiCalls } from '../../services/github-api';
-import { getConfigValue, saveDatabase, setConfigValue } from '../../storage/database';
+import { saveDatabase } from '../../storage/database';
 import { recordActiveSessionSnapshot } from '../../storage/active-session-snapshot';
 import type { ActiveSessionEntry, ActiveSessionsSnapshot, AgentActionKind, AgentActionResult, PrReadiness } from '../types';
 import { AGENT_ACTION_KINDS, AGENT_DEEP_LINK_SCHEMES, planAgentAction, type AgentActionPlan } from '../../services/agent-actions';
@@ -25,9 +25,7 @@ import { sendCopilotSessionMessage } from '../../services/copilot-session-messag
 import { apiBaseForHost } from '../../services/github-host';
 import { discoverAoeSessions, sendAoeMessage } from '../../services/aoe-sessions';
 import { getAoeConfig } from '../../agent/config';
-
-/** Config row with the last list the Agent of Empires API sent. */
-const AOE_SESSIONS_KEY = 'aoe_sessions_v1';
+import { aoeSessionStore, registerAoeSetupHandlers } from './aoe-setup';
 
 let latestSnapshot: ActiveSessionsSnapshot | null = null;
 let inFlight: Promise<ActiveSessionsSnapshot> | null = null;
@@ -125,10 +123,7 @@ export async function refreshActiveSessions(
     const snapshot = await collectActiveSessions({
       timer,
       strict: true,
-      discoverAoe: aoe && (() => discoverAoeSessions(aoe, {
-        read: () => getConfigValue(db, AOE_SESSIONS_KEY),
-        write: (value) => setConfigValue(db, AOE_SESSIONS_KEY, value),
-      })),
+      discoverAoe: aoe && (() => discoverAoeSessions(aoe, aoeSessionStore(db, aoe))),
       accessToken: primary?.token ?? null,
       accessAccount: primary?.id ?? null,
       // When that account's token can't see the repo (e.g. not SSO-authorized for
@@ -179,6 +174,12 @@ export async function refreshActiveSessions(
   } finally {
     inFlight = null;
   }
+}
+
+/** A sweep that surely uses the current settings: one that is already running may have started with the old ones. */
+async function refreshWithNewSettings(db: SqlJsDatabase, getWindow: () => BrowserWindow | null): Promise<void> {
+  await inFlight?.catch(() => undefined);
+  await refreshActiveSessions(db, getWindow);
 }
 
 /** Background-task entry point; returns a compact summary for the task log. */
@@ -245,7 +246,7 @@ export async function executeAgentAction(db: SqlJsDatabase, entry: ActiveSession
     }
     case 'aoe-message': {
       const aoe = getAoeConfig();
-      if (!aoe) return { ok: false, error: 'Agent of Empires is not configured (config.json → agentOfEmpires)' };
+      if (!aoe) return { ok: false, error: 'Agent of Empires is not set up (Setup → Agent of Empires)' };
       const sent = await sendAoeMessage(aoe, plan.sessionId, plan.content);
       if (!sent.ok) {
         logger.warn(`[ActiveSessions] ${label}: message not delivered: ${sent.error}`);
@@ -291,6 +292,7 @@ export async function executeAgentAction(db: SqlJsDatabase, entry: ActiveSession
 }
 
 export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWindow | null): void {
+  registerAoeSetupHandlers(db, () => refreshWithNewSettings(db, getWindow));
   safeHandle('active-sessions:get', () => latestSnapshot);
   safeHandle('active-sessions:refresh', () => refreshActiveSessions(db, getWindow));
   safeHandle('active-sessions:run-action', async (_event, sessionKey: unknown, kind: unknown): Promise<AgentActionResult> => {

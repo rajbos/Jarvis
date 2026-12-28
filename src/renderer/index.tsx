@@ -38,6 +38,8 @@ import { GroupsDashboardPanel } from '../plugins/groups/GroupsDashboardPanel';
 import { AutoDismissHistoryPanel, reasonLabel } from '../plugins/notifications/AutoDismissHistoryPanel';
 import { ClaudeStep } from '../plugins/claude/ClaudeStep';
 import { ClaudePanel } from '../plugins/claude/ClaudePanel';
+import { AoeStep } from '../plugins/active-sessions/AoeStep';
+import { AoePanel } from '../plugins/active-sessions/AoePanel';
 import { CopilotUsageBadge } from '../plugins/copilot-usage/CopilotUsageBadge';
 import { GitHubRateLimitBadge } from '../plugins/github-auth/GitHubRateLimitBadge';
 import { UsageHistoryDialog, historyTriggerProps } from '../plugins/shared/UsageHistoryDialog';
@@ -69,6 +71,8 @@ import type {
   SecretsScanProgress,
   Group,
   GitHubRateLimit,
+  AoeStatus,
+  IpcErrorResponse,
   ClaudeStatus,
   ClaudeRateLimit,
   CopilotUsage,
@@ -167,6 +171,12 @@ function App() {
   const [claudeRateLimit, setClaudeRateLimit] = useState<ClaudeRateLimit | null>(null);
   const [showClaudePanel, setShowClaudePanel] = useState(false);
   const [claudeRefreshing, setClaudeRefreshing] = useState(false);
+  // Agent of Empires setup
+  const [aoeStatus, setAoeStatus] = useState<AoeStatus | null>(null);
+  const [aoeStatusError, setAoeStatusError] = useState<string | null>(null);
+  const [showAoePanel, setShowAoePanel] = useState(false);
+  // A status that was asked for before a save must not replace the one the save returned.
+  const aoeStatusRequest = useRef(0);
   // Copilot AI credit usage (refreshed by the main-process background task)
   const [copilotUsage, setCopilotUsage] = useState<CopilotUsage | null>(null);
   // Usage of the other tracked GitHub accounts, stacked in the Copilot flyout
@@ -744,6 +754,8 @@ function App() {
     localStorage.setItem('chat-panel-open', 'false');
     // Claude
     setShowClaudePanel(false);
+    // Agent of Empires
+    setShowAoePanel(false);
   };
 
   const handleToggleOrgs = () => {
@@ -919,7 +931,7 @@ function App() {
     requestAnimationFrame(() => {
       main.scrollTo({ left: main.scrollWidth, behavior: 'smooth' });
     });
-  }, [repoPanel, notifRepoPanel, notifDive, showDigest, showLocalPanel, showLocalConfig, localNavStack, localLeafFolder, localNotifRepoPanel, showOllamaPanel, showClaudePanel]);
+  }, [repoPanel, notifRepoPanel, notifDive, showDigest, showLocalPanel, showLocalConfig, localNavStack, localLeafFolder, localNotifRepoPanel, showOllamaPanel, showClaudePanel, showAoePanel]);
 
   // ── Secrets handlers ────────────────────────────────────────────────────────
 
@@ -1023,6 +1035,42 @@ function App() {
     await handleClaudeRefresh();
   };
 
+  const applyAoeStatus = (status: AoeStatus) => {
+    aoeStatusRequest.current++;
+    setAoeStatus(status);
+    setAoeStatusError(null);
+  };
+
+  const refreshAoeStatus = async () => {
+    const request = ++aoeStatusRequest.current;
+    let result: AoeStatus | IpcErrorResponse;
+    try {
+      result = await window.jarvis.getAoeStatus();
+    } catch (err) {
+      result = { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    if (request !== aoeStatusRequest.current) return;
+    if (isIpcError(result)) setAoeStatusError(result.error);
+    else applyAoeStatus(result);
+  };
+
+  // Asked again whenever the tab opens: the machine may have been turned on or off since.
+  useEffect(() => {
+    if (activeTab === 'setup') void refreshAoeStatus();
+  }, [activeTab]);
+
+  const handleAoeToggle = () => {
+    const wasOpen = showAoePanel;
+    closeAllPanels();
+    if (!wasOpen) setShowAoePanel(true);
+  };
+
+  const handleOpenAoeSetup = () => {
+    closeAllPanels();
+    setShowAoePanel(true);
+    setActiveTab('setup');
+  };
+
   const handleToggleOrgSecretScan = async (orgLogin: string, enabled: boolean) => {
     await window.jarvis.setOrgSecretScan(orgLogin, enabled);
     await loadOrgs();
@@ -1113,7 +1161,7 @@ function App() {
       {/* ── Agent sessions tab ───────────────────────────────────────────── */}
       {activeTab === 'agent-sessions' && (
         <ErrorBoundary key="agent-sessions" label="Agent Sessions">
-          <ActiveSessionsPanel />
+          <ActiveSessionsPanel onOpenAoeSetup={handleOpenAoeSetup} />
         </ErrorBoundary>
       )}
 
@@ -1450,6 +1498,17 @@ function App() {
               onDisconnect={() => void handleClaudeDisconnect()}
               onClose={() => setShowClaudePanel(false)}
             />
+          </ErrorBoundary>
+        )}
+      </div>
+
+      <div class="ollama-layout">
+        <div class="ollama-step-wrapper">
+          <AoeStep status={aoeStatus} error={aoeStatusError} open={showAoePanel} onToggle={handleAoeToggle} />
+        </div>
+        {showAoePanel && (aoeStatus || aoeStatusError) && (
+          <ErrorBoundary key="aoe" label="Agent of Empires" onClose={() => setShowAoePanel(false)}>
+            <AoePanel status={aoeStatus} onStatus={applyAoeStatus} onClose={() => setShowAoePanel(false)} />
           </ErrorBoundary>
         )}
       </div>
