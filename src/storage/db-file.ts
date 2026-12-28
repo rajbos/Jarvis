@@ -40,7 +40,12 @@ export function encryptDbFileBytes(plaintext: Buffer): Buffer {
   const header = Buffer.alloc(HEADER_LENGTH);
   DB_FILE_MAGIC.copy(header, 0);
   header[DB_FILE_MAGIC.length] = DB_FILE_FORMAT_VERSION;
-  return Buffer.concat([header, encryptBytes(plaintext, getEncryptionKey())]);
+  return encryptBytes(plaintext, getEncryptionKey(), header);
+}
+
+/** View exported sql.js bytes as a Buffer without copying them. */
+export function asBuffer(bytes: Uint8Array): Buffer {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 /**

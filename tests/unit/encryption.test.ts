@@ -35,6 +35,21 @@ function withMockedElectron<T>(exportsObj: unknown, run: () => T): T {
 describe('Encryption', () => {
   beforeEach(() => resetEncryptionKeyCache());
 
+  it('encryptBytes round-trips every size around its chunk boundary, after the given prefix', () => {
+    const key = generateKey();
+    const prefix = Buffer.from('HEAD');
+    const mb = 1024 * 1024;
+    for (const size of [0, 1, mb - 1, mb, mb + 1, 2 * mb + 7]) {
+      const data = Buffer.alloc(size, 'jarvis');
+      const sealed = encryptBytes(data, key, prefix);
+      expect(sealed.length).toBe(prefix.length + 16 + size + 16);
+      expect(sealed.subarray(0, prefix.length).equals(prefix)).toBe(true);
+      expect(decryptBytes(sealed.subarray(prefix.length), key).equals(data)).toBe(true);
+      sealed[sealed.length - 1] ^= 1;
+      expect(() => decryptBytes(sealed.subarray(prefix.length), key)).toThrow();
+    }
+  });
+
   it('should encrypt and decrypt a string correctly', () => {
     const key = generateKey();
     const plaintext = 'ghp_test_token_12345';

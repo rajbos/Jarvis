@@ -2,7 +2,7 @@ import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import path from 'path';
 import fs from 'fs';
 import { getSchema, USAGE_SAMPLES_TABLE_SQL, CHAT_MESSAGES_TABLE_SQL } from './schema';
-import { encryptDbFileBytes, isEncryptedDbFile } from './db-file';
+import { asBuffer, encryptDbFileBytes, isEncryptedDbFile } from './db-file';
 import { backupPath, openDatabaseFile, SQLITE_MAGIC, type DatabaseRecovery } from './db-recovery';
 import { canCleanUpPlaintext, cleanUpPlaintextCopies } from './plaintext-cleanup';
 import { logger } from '../services/logger';
@@ -42,7 +42,7 @@ function fsyncDirectory(filePath: string): void {
  * complete `dest` or the new complete one, never a truncated hybrid.
  */
 function copyFileAtomicEncrypted(source: string, dest: string): void {
-  let data: Buffer = Buffer.from(fs.readFileSync(source));
+  let data: Buffer = fs.readFileSync(source);
   // Legacy plaintext databases get encrypted on the way into the backup so a
   // backup is never a plaintext copy of the user's data.
   if (!isEncryptedDbFile(data) && data.subarray(0, SQLITE_MAGIC.length).equals(SQLITE_MAGIC)) {
@@ -1130,7 +1130,7 @@ export function saveDatabaseNow(): void {
     const data = db.export();
     // Whole-file encryption at rest: the file on disk starts with the
     // 'JARVISDB' magic header and holds AES-256-GCM ciphertext.
-    writeFileAtomic(dbPath, encryptDbFileBytes(Buffer.from(data)));
+    writeFileAtomic(dbPath, encryptDbFileBytes(asBuffer(data)));
     const ms = Date.now() - t0;
     // Saves block the main thread; surface the slow ones.
     if (ms >= 250) logger.warn(`[DB] Slow save: ${ms}ms for ${(data.length / 1048576).toFixed(1)} MB`);

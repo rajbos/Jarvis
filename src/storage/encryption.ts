@@ -18,17 +18,29 @@ let retiredKeysCache: { dir: string; keys: Buffer[] } | null = null;
  */
 export const MAX_ARCHIVED_KEYS = 10;
 
+/** Input is encrypted in pieces of this size, straight into the result buffer. */
+const ENCRYPT_CHUNK_BYTES = 1024 * 1024;
+
 /**
  * Encrypts raw bytes with AES-256-GCM.
- * Returns IV + ciphertext + auth tag (no encoding).
+ * Returns `prefix` + IV + ciphertext + auth tag (no encoding).
+ *
+ * Whole databases of 200 MB go through here on every save, so the result is the
+ * only full-size buffer allocated: no intermediate ciphertext, no concat.
  */
-export function encryptBytes(data: Buffer, key: Buffer): Buffer {
+export function encryptBytes(data: Buffer, key: Buffer, prefix: Buffer = Buffer.alloc(0)): Buffer {
   const iv = crypto.randomBytes(IV_LENGTH);
   const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
-  const encrypted = Buffer.concat([cipher.update(data), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  // IV (16) + encrypted data + auth tag (16)
-  return Buffer.concat([iv, encrypted, tag]);
+  // GCM is a stream mode: the ciphertext is exactly as long as the input.
+  const out = Buffer.allocUnsafe(prefix.length + IV_LENGTH + data.length + TAG_LENGTH);
+  let offset = prefix.copy(out, 0);
+  offset += iv.copy(out, offset);
+  for (let start = 0; start < data.length; start += ENCRYPT_CHUNK_BYTES) {
+    offset += cipher.update(data.subarray(start, start + ENCRYPT_CHUNK_BYTES)).copy(out, offset);
+  }
+  offset += cipher.final().copy(out, offset);
+  cipher.getAuthTag().copy(out, offset);
+  return out;
 }
 
 /**
@@ -42,7 +54,11 @@ export function decryptBytes(data: Buffer, key: Buffer): Buffer {
 
   const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
   decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  const plain = decipher.update(ciphertext);
+  // Checks the tag (throws on a mismatch). GCM never has bytes left here, so
+  // there is nothing to append and no second full-size copy to make.
+  decipher.final();
+  return plain;
 }
 
 /**

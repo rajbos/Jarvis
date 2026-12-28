@@ -9,6 +9,8 @@
 
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import fs from 'fs';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { DbKeyError, decryptDbFileBytes, isEncryptedDbFile } from '../storage/db-file.js';
 import { decryptBytes } from '../storage/encryption.js';
 import { readPlainKeys, unlockKeystoreKeys } from './db-key.js';
@@ -67,6 +69,28 @@ async function readBytes(filePath: string): Promise<Buffer> {
   }
 }
 
+/**
+ * Close a snapshot that no tool asked for in this long. Every AI client session
+ * runs its own server, and a parsed database is hundreds of megabytes, so an idle
+ * server must not hold on to it. The next call loads it again (about a second).
+ * Longer than any tool call (Ollama embedding requests time out after 5 minutes),
+ * because handlers keep using the handle after load().
+ */
+export const SNAPSHOT_IDLE_MS = 10 * 60 * 1000;
+
+/**
+ * Collect garbage now. An idle process allocates nothing, so V8 would otherwise
+ * keep the closed database's buffers around indefinitely.
+ */
+function collectGarbage(): void {
+  try {
+    v8.setFlagsFromString('--expose-gc');
+    (vm.runInNewContext('gc') as () => void)();
+  } catch {
+    // Not available in this runtime: the memory is freed at the next regular GC.
+  }
+}
+
 export interface SnapshotLoader {
   /** Return the snapshot of the (existing) file; callers must NOT close it. */
   load(): Promise<SqlJsDatabase>;
@@ -82,7 +106,11 @@ export interface SnapshotLoader {
 export function createSnapshotLoader(filePath: string, label: string, corruptAdvice: string): SnapshotLoader {
   let cached: { mtimeMs: number; size: number; db?: SqlJsDatabase; error?: string } | null = null;
 
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
   function reset(): void {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = null;
     cached?.db?.close();
     cached = null;
   }
@@ -91,8 +119,22 @@ export function createSnapshotLoader(filePath: string, label: string, corruptAdv
   // snapshot the first just handed out.
   let loading: Promise<SqlJsDatabase> | null = null;
   function load(): Promise<SqlJsDatabase> {
-    loading ??= loadOnce().finally(() => { loading = null; });
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = null;
+    loading ??= loadOnce().finally(() => {
+      loading = null;
+      if (cached?.db) releaseWhenIdle();
+    });
     return loading;
+  }
+
+  function releaseWhenIdle(): void {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      reset();
+      collectGarbage();
+    }, SNAPSHOT_IDLE_MS);
+    idleTimer.unref?.();
   }
 
   async function loadOnce(): Promise<SqlJsDatabase> {
