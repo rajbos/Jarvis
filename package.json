@@ -58,7 +58,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "@rajbos/ai-engineering-fluency": "^0.9.0",
+    "@rajbos/ai-engineering-fluency": "^0.10.0",
     "@sigstore/bundle": "^5.0.1",
     "@sigstore/tuf": "^5.0.2",
     "@sigstore/verify": "^4.1.5",
