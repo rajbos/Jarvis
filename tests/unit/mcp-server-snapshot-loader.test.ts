@@ -4,7 +4,7 @@ import initSqlJs from 'sql.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { createSnapshotLoader } from '../../src/mcp-server/snapshot-loader';
+import { SNAPSHOT_IDLE_MS, createSnapshotLoader } from '../../src/mcp-server/snapshot-loader';
 import { DB_FILE_FORMAT_VERSION, DB_FILE_MAGIC } from '../../src/storage/db-file';
 import { encryptBytes } from '../../src/storage/encryption';
 
@@ -70,6 +70,29 @@ describe('MCP snapshot loader', () => {
     await expect(load()).rejects.toThrow(/could not be read or decrypted/);
     expect(before()).toEqual(withKeys);
     expect(fs.readFileSync(path.join(dir, 'keystore.fallback.bin'), 'utf8')).toBe('wrong length');
+  });
+
+  it('closes an idle snapshot and loads it again on the next call', async () => {
+    const key = Buffer.alloc(32, 6);
+    unlock.mockResolvedValue([key]);
+    const loader = createSnapshotLoader(await writeEncryptedDb('idle.db', key), 'idle', 'Fix it.');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const first = await loader.load();
+      vi.advanceTimersByTime(SNAPSHOT_IDLE_MS - 1);
+      expect(await loader.load()).toBe(first); // still cached, and the wait starts over
+      vi.advanceTimersByTime(SNAPSHOT_IDLE_MS - 1);
+      expect(first.exec('SELECT value FROM sample')[0].values).toEqual([['secret']]);
+
+      vi.advanceTimersByTime(1);
+      expect(() => first.exec('SELECT value FROM sample')).toThrow();
+      const second = await loader.load();
+      expect(second).not.toBe(first);
+      expect(second.exec('SELECT value FROM sample')[0].values).toEqual([['secret']]);
+    } finally {
+      vi.useRealTimers();
+      loader.reset();
+    }
   });
 
   it('says why the keystore could not be unlocked', async () => {

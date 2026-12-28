@@ -17,7 +17,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { logger } from './logger';
-import { DbKeyError, encryptDbFileBytes, readDbFileBytes } from '../storage/db-file';
+import { DbKeyError, asBuffer, encryptDbFileBytes, readDbFileBytes } from '../storage/db-file';
 import {
   EMBEDDINGS_SCHEMA,
   deleteEmbeddingsForFile,
@@ -182,7 +182,7 @@ export function saveIndexDatabase(db: SqlJsDatabase, filePath: string): void {
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  fs.writeFileSync(tmp, encryptDbFileBytes(Buffer.from(db.export())));
+  fs.writeFileSync(tmp, encryptDbFileBytes(asBuffer(db.export())));
   fs.renameSync(tmp, filePath);
 }
 
