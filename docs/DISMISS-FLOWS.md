@@ -26,7 +26,7 @@ Nothing is dismissed here. These flows populate caches so later checks can resol
 
 ### `runBootWorkflowCheck(db, getWindow)`
 
-Registered as the `github-workflow-cache-prewarm` background task and run once at startup when GitHub auth is ready (`scheduler.runNow(...)`).
+Registered as the `github-workflow-cache-prewarm` background task and run at startup when GitHub auth is ready (`scheduler.runNow(...)`), then every hour (`WORKFLOW_CACHE_PREWARM_INTERVAL_MS`) so the cache stays current while the app stays open.
 
 ```
 startBackgroundTasks(db, getWindow, { githubReady })

@@ -87,18 +87,34 @@ export const activeSessionSnapshotSchema = z.object({
 
 export type CachedActiveSession = z.infer<typeof activeSessionSnapshotSchema>['entries'][number];
 
+/** Providers the snapshot schema (and the MCP tool that reads it) can represent. */
+const SNAPSHOT_PROVIDERS: ReadonlySet<string> = new Set(['copilot', 'claude']);
+
+/** Where validation failed, as `path: code` pairs. Values are left out: titles and paths are private. */
+function describeIssues(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; code?: string }>): string {
+  const shown = issues.slice(0, 5).map((issue) => `${issue.path.map(String).join('.') || '(root)'}: ${issue.code ?? 'invalid'}`);
+  const rest = issues.length - shown.length;
+  return rest > 0 ? `${shown.join('; ')}; +${rest} more` : shown.join('; ');
+}
+
 export function recordActiveSessionSnapshot(db: SqlJsDatabase, snapshot: ActiveSessionsSnapshot): void {
   const parsed = activeSessionSnapshotSchema.safeParse({
     version: 1,
     refreshedAt: snapshot.refreshedAt,
     sources: snapshot.sources,
-    entries: snapshot.entries.map((entry) => ({
-      session: entry.session,
-      pr: entry.pr,
-      prLookupFailed: !!entry.prError,
-    })),
+    // Sessions from providers the snapshot does not cover yet (Mistral Vibe) are left
+    // out, so one of them cannot stop the Copilot and Claude sessions from being saved.
+    entries: snapshot.entries
+      .filter((entry) => SNAPSHOT_PROVIDERS.has(entry.session.provider))
+      .map((entry) => ({
+        session: entry.session,
+        pr: entry.pr,
+        prLookupFailed: !!entry.prError,
+      })),
   });
-  if (!parsed.success) throw new Error('Invalid active-session snapshot; not persisted.');
+  if (!parsed.success) {
+    throw new Error(`Invalid active-session snapshot; not persisted. (${describeIssues(parsed.error.issues)})`);
+  }
   db.run(
     'INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     [ACTIVE_SESSION_SNAPSHOT_KEY, JSON.stringify(parsed.data)],
