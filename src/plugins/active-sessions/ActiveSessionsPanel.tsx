@@ -296,7 +296,7 @@ const SOURCES: Array<{ key: SourceKey; label: string; description: string }> = [
   { key: 'claudeLocal', label: 'Claude local', description: 'Running Claude Code sessions on this machine (~/.claude/sessions).' },
   { key: 'mistralVibeLocal', label: 'Vibe local', description: 'Mistral Vibe Desktop sessions on this machine (~/.vibe/logs/session): open ones, plus ones that finished in the last 24h.' },
   { key: 'copilotCloud', label: 'Copilot cloud', description: 'Your Copilot cloud agent tasks from the GitHub agent tasks API (last 24h).' },
-  { key: 'aoe', label: 'AoE', description: 'Agent of Empires sessions, from the API set in config.json.' },
+  { key: 'aoe', label: 'AoE', description: 'Agent of Empires sessions, from the machine set on the Setup tab.' },
 ];
 
 function sourceOf(entry: ActiveSessionEntry): SourceKey {
@@ -381,7 +381,29 @@ function SourcePills({ snapshot, entries, filter, onChange, showMerged, mergedCo
   );
 }
 
-export function ActiveSessionsPanel() {
+/** Agent of Empires is invisible until it is set up, so say once that it exists. */
+const AOE_HINT_DISMISSED_KEY = 'aoe-hint-dismissed';
+
+function AoeHint({ onOpenSetup }: { onOpenSetup: () => void }) {
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem(AOE_HINT_DISMISSED_KEY) === 'true');
+  if (dismissed) return null;
+  return (
+    <div class="as-hint">
+      <span>Using Agent of Empires, here or on another machine?</span>
+      <button class="as-hint-link" onClick={onOpenSetup}>Set it up to see its sessions</button>
+      <button
+        class="as-hint-close"
+        title="Do not show this again"
+        aria-label="Dismiss the Agent of Empires hint"
+        onClick={() => { localStorage.setItem(AOE_HINT_DISMISSED_KEY, 'true'); setDismissed(true); }}
+      >
+        &times;
+      </button>
+    </div>
+  );
+}
+
+export function ActiveSessionsPanel({ onOpenAoeSetup }: { onOpenAoeSetup: () => void }) {
   const [snapshot, setSnapshot] = useState<ActiveSessionsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -477,6 +499,8 @@ export function ActiveSessionsPanel() {
           onToggleStale={() => setShowStale((v) => !v)}
         />
       )}
+
+      {snapshot?.sources.aoe.skipped && <AoeHint onOpenSetup={onOpenAoeSetup} />}
 
       {error && <div class="as-error">Refresh failed: {error}</div>}
       {sourceErrors.map((e) => <div key={e} class="as-error">{e}</div>)}

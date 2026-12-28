@@ -10,6 +10,7 @@ import {
   GROUP_ACME,
   RUDDR_UNLINKED_PROJECT,
   GROUP_GLOBEX,
+  NO_SESSIONS_SNAPSHOT,
   ORG_ACME,
   ORG_GLOBEX,
   REPO_ROCKET,
@@ -196,6 +197,90 @@ describe('main window — Setup tab panels', () => {
     const view = await openSetup();
     await view.page.locator('#claude-step').click();
     await expect.poll(async () => (await view.calls('getClaudeRateLimit')).length).toBeGreaterThan(1);
+    await expectCleanRender(view);
+  });
+});
+
+describe('main window — Agent of Empires setup', () => {
+  const URL = 'http://10.0.0.4:8090';
+  const NOT_SET_UP = { state: 'not_configured', url: null, hasToken: false } as const;
+  const paste = (page: Page, label: string, text: string) => page.getByLabel(label).evaluate((input, value) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text', value);
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, text);
+
+  it('leads from the hint in Agent Sessions to the card, where a pasted snippet fills both fields', async () => {
+    const view = await harness.open('index', {
+      responses: {
+        getActiveSessions: NO_SESSIONS_SNAPSHOT, getAoeStatus: NOT_SET_UP,
+        saveAoeSettings: { state: 'offline', url: URL, hasToken: true },
+      },
+    });
+    const { page } = view;
+    await tab(page, /Agent Sessions/).click();
+    await page.getByRole('button', { name: /Set it up/ }).click();
+    await expect.poll(() => page.locator('#aoe-step').innerText()).toContain('Not set up');
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    expect(await save.isDisabled()).toBe(true);
+    expect(await page.getByRole('button', { name: 'Disconnect' }).count()).toBe(0);
+
+    await paste(page, 'Address', `"agentOfEmpires": {\n  "url": "${URL}",\n  "token": "fixture-token"\n}`);
+    await expect.poll(() => page.getByLabel('Address').inputValue()).toBe(URL);
+    expect(await page.getByLabel('Token').inputValue()).toBe('fixture-token');
+    expect(await view.calls('saveAoeSettings')).toEqual([]);
+
+    await save.click();
+    await expect.poll(() => page.locator('.aoe-message').innerText()).toContain('Saved.');
+    expect((await view.calls('saveAoeSettings')).map((c) => c.args)).toEqual([[URL, 'fixture-token']]);
+    expect(await page.locator('#aoe-step').innerText()).toContain('Not reachable');
+    expect(await page.getByLabel('Token').inputValue()).toBe('');
+    await expectCleanRender(view);
+  });
+
+  it('keeps the hint away once dismissed, and never shows it when set up', async () => {
+    const view = await harness.open('index', { responses: { getActiveSessions: NO_SESSIONS_SNAPSHOT } });
+    await tab(view.page, /Agent Sessions/).click();
+    await view.page.getByRole('button', { name: /Dismiss the Agent of Empires hint/ }).click();
+    await expect.poll(() => view.page.locator('.as-hint').count()).toBe(0);
+    await tab(view.page, /Setup/).click();
+    await tab(view.page, /Agent Sessions/).click();
+    await expect.poll(() => view.page.locator('.as-pills').count()).toBe(1);
+    expect(await view.page.locator('.as-hint').count()).toBe(0);
+
+    const configured = await harness.open('index');
+    await tab(configured.page, /Agent Sessions/).click();
+    await expect.poll(() => configured.page.locator('.as-pills').count()).toBe(1);
+    expect(await configured.page.locator('.as-hint').count()).toBe(0);
+  });
+
+  it('shows why a save failed and keeps what was typed', async () => {
+    const view = await harness.open('index', { responses: { saveAoeSettings: { ok: false, error: 'Enter the token again: fixture' } } });
+    const { page } = view;
+    await tab(page, /Setup/).click();
+    await page.locator('#aoe-step').click();
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    expect(await save.isEnabled()).toBe(true);
+    // The stored token belongs to the old address.
+    await page.getByLabel('Address').fill('http://10.0.0.5:8090');
+    await expect.poll(() => save.isDisabled()).toBe(true);
+    expect(await page.getByLabel('Token').getAttribute('placeholder')).toContain('again');
+    await page.getByLabel('Token').fill('fixture-token');
+    await save.click();
+    await expect.poll(() => page.locator('.aoe-message--error').innerText()).toBe('Enter the token again: fixture');
+    expect(await page.getByLabel('Address').inputValue()).toBe('http://10.0.0.5:8090');
+    expect(await page.locator('#aoe-step').innerText()).toContain('Connected');
+    await expectCleanRender(view);
+  });
+
+  it('disconnects', async () => {
+    const view = await harness.open('index');
+    const { page } = view;
+    await tab(page, /Setup/).click();
+    await page.locator('#aoe-step').click();
+    await page.getByRole('button', { name: 'Disconnect' }).click();
+    await expect.poll(() => page.locator('#aoe-step').innerText()).toContain('Not set up');
+    expect(await page.getByLabel('Address').inputValue()).toBe('');
     await expectCleanRender(view);
   });
 });

@@ -1,5 +1,10 @@
 /// <reference path="../../src/types/sql.js.d.ts" />
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
+import fs from 'fs';
+import http from 'http';
+import os from 'os';
+import path from 'path';
+import type { AddressInfo } from 'net';
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import { getSchema } from '../../src/storage/schema';
 import type { ActiveSessionsSnapshot, PrReadiness } from '../../src/plugins/types';
@@ -59,7 +64,9 @@ import {
   runActiveSessionsSweep,
 } from '../../src/plugins/active-sessions/handler';
 import { collectActiveSessions } from '../../src/services/active-sessions';
-import { saveDatabase } from '../../src/storage/database';
+import { getAoeConfig } from '../../src/agent/config';
+import { logger } from '../../src/services/logger';
+import { getConfigValue, saveDatabase, setConfigValue } from '../../src/storage/database';
 import { ghCliFallbacks } from '../../src/services/github-repo-access';
 import { triageActiveSessions } from '../../src/mcp-server/tools/active-sessions';
 
@@ -231,6 +238,171 @@ describe('IPC handlers', () => {
     registerHandlers(db, () => null);
     vi.mocked(collectActiveSessions).mockRejectedValue(new Error('boom'));
     expect(await handlers.get('active-sessions:refresh')!({})).toMatchObject({ ok: false, error: expect.stringContaining('boom') });
+  });
+});
+
+describe('Agent of Empires setup', () => {
+  const TOKEN = 'first-token';
+  /** Another server, which refuses connections at once. */
+  const OTHER = 'http://127.0.0.1:1';
+  const SESSIONS_KEY = 'aoe_sessions_v1';
+  const row = { id: '0123456789abcdef', status: 'idle' };
+  let dir: string;
+  let server: http.Server;
+  let url: string;
+  let seen: Array<string | undefined>;
+
+  const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args);
+  const readConfig = () => JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf-8'));
+  const writeConfig = (value: unknown) => fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(value));
+  const stop = () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); });
+  const sweeps = () => vi.mocked(collectActiveSessions).mock.calls.map(([options]) => options.discoverAoe);
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-aoe-'));
+    vi.stubEnv('JARVIS_CONFIG_DIR', dir);
+    seen = [];
+    server = http.createServer((req, res) => {
+      seen.push(req.headers.authorization);
+      const ok = req.headers.authorization === `Bearer ${TOKEN}`;
+      res.writeHead(ok ? 200 : 401).end(ok ? JSON.stringify({ version: 1, sessions: [row] }) : '{}');
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    vi.mocked(collectActiveSessions).mockResolvedValue(snapshotWith([]));
+    registerHandlers(db, () => null);
+  });
+
+  afterEach(async () => {
+    await stop();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('is not set up at first', async () => {
+    expect(await call('aoe:status')).toEqual({ state: 'not_configured', url: null, hasToken: false });
+  });
+
+  it('saves without a restart, keeps the other settings, and never gives or writes the token away', async () => {
+    writeConfig({ custom: 'kept', preferences: { localRepoSortKey: 'notifs' } });
+    const logged = (['debug', 'info', 'warn', 'error'] as const).map((level) => vi.spyOn(logger, level).mockImplementation(() => {}));
+
+    const status = await call('aoe:save', `${url}/`, ` ${TOKEN} `);
+
+    expect(status).toEqual({ state: 'connected', sessionCount: 1, url, hasToken: true });
+    expect(readConfig()).toEqual({ custom: 'kept', preferences: { localRepoSortKey: 'notifs' }, agentOfEmpires: { url } });
+    expect(fs.readdirSync(dir).sort()).toEqual(['aoe-token.bin', 'config.json']);
+    expect(fs.readFileSync(path.join(dir, 'aoe-token.bin'), 'utf-8')).not.toContain(TOKEN);
+    await vi.waitFor(() => expect(sweeps()).toEqual([expect.any(Function)]));
+    expect(JSON.stringify([status, ...logged.map((spy) => spy.mock.calls)])).not.toContain(TOKEN);
+  });
+
+  it('sweeps again after one that started with the old settings', async () => {
+    let finish!: (snapshot: ActiveSessionsSnapshot) => void;
+    vi.mocked(collectActiveSessions).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const running = call('active-sessions:refresh');
+    await vi.waitFor(() => expect(sweeps()).toEqual([null]));
+    await call('aoe:save', url, TOKEN);
+    expect(sweeps()).toHaveLength(1);
+    finish(snapshotWith([]));
+    await running;
+    await vi.waitFor(() => expect(sweeps()).toEqual([null, expect.any(Function)]));
+  });
+
+  it.each(['http://aoe.example.org', 'http://8.8.8.8:8090', 'ftp://10.0.0.4', '10.0.0.4:8090', 'http://user:pw@10.0.0.4', ''])('refuses the address %j', async (bad) => {
+    expect(await call('aoe:save', bad, TOKEN)).toMatchObject({ ok: false, error: expect.stringMatching(/address/i) });
+    expect(await call('aoe:test-connection', bad, TOKEN)).toMatchObject({ ok: false });
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it('reports an address in config.json that is not allowed, without calling it', async () => {
+    writeConfig({ agentOfEmpires: { url: 'http://aoe.example.org', token: TOKEN } });
+    expect(await call('aoe:status')).toEqual({ state: 'url_not_allowed', url: 'http://aoe.example.org', hasToken: true });
+  });
+
+  it('reports a refused token, and saves the one that replaces it', async () => {
+    expect(await call('aoe:save', url, 'wrong')).toMatchObject({ state: 'token_refused', hasToken: true });
+    expect(await call('aoe:save', url, TOKEN)).toMatchObject({ state: 'connected' });
+  });
+
+  it('refuses a token that cannot be sent, without repeating it', async () => {
+    const result = await call('aoe:save', url, 'two words');
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('token') });
+    expect(JSON.stringify(result)).not.toContain('two words');
+  });
+
+  it('saves while the machine is off', async () => {
+    await stop();
+    expect(await call('aoe:save', url, TOKEN)).toEqual({ state: 'offline', url, hasToken: true });
+    expect(readConfig().agentOfEmpires).toEqual({ url });
+  });
+
+  it('tests a connection without saving anything', async () => {
+    expect(await call('aoe:test-connection', url, TOKEN)).toEqual({ state: 'connected', sessionCount: 1 });
+    expect(await call('aoe:test-connection', url, 'wrong')).toMatchObject({ state: 'token_refused' });
+    expect(await call('aoe:test-connection', url, '')).toMatchObject({ ok: false, error: 'Enter the token.' });
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(sweeps()).toEqual([]);
+  });
+
+  it('uses the stored token for the same server only', async () => {
+    await call('aoe:save', OTHER, TOKEN);
+    seen = [];
+    for (const channel of ['aoe:save', 'aoe:test-connection']) {
+      expect(await call(channel, url, '')).toMatchObject({ ok: false, error: expect.stringContaining('another address') });
+    }
+    expect(seen).toEqual([]);
+    expect(readConfig().agentOfEmpires).toEqual({ url: OTHER });
+
+    await call('aoe:save', url, TOKEN);
+    expect(await call('aoe:save', `${url}/base`, '')).toMatchObject({ url: `${url}/base`, hasToken: true, state: 'connected' });
+  });
+
+  it('changes nothing when the token file cannot be replaced', async () => {
+    await call('aoe:save', OTHER, 'old-token');
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('locked'); });
+    expect(await call('aoe:save', url, TOKEN)).toMatchObject({ ok: false, error: 'locked' });
+    expect(readConfig().agentOfEmpires).toEqual({ url: OTHER });
+    expect(getAoeConfig()).toEqual({ url: OTHER, token: 'old-token' });
+  });
+
+  it('does not overwrite or quote a config.json it cannot read', async () => {
+    const broken = '{ "agentOfEmpires": { "token": "pasted-secret" ';
+    fs.writeFileSync(path.join(dir, 'config.json'), broken);
+    for (const args of [['aoe:status'], ['aoe:save', url, TOKEN], ['aoe:save', url, ''], ['aoe:disconnect']] as const) {
+      const [channel, ...rest] = args;
+      const result = await call(channel, ...rest);
+      expect(result).toMatchObject({ ok: false, error: expect.stringContaining('not valid JSON') });
+    }
+    expect(fs.readFileSync(path.join(dir, 'config.json'), 'utf-8')).toBe(broken);
+  });
+
+  it('forgets the remembered sessions of another server, but not of the same one', async () => {
+    await call('aoe:save', url, TOKEN);
+    setConfigValue(db, SESSIONS_KEY, 'remembered');
+    await call('aoe:save', url, TOKEN);
+    expect(getConfigValue(db, SESSIONS_KEY)).toBe('remembered');
+    await call('aoe:save', OTHER, TOKEN);
+    expect(getConfigValue(db, SESSIONS_KEY)).toBeNull();
+  });
+
+  it('disconnects: removes the address, the token file and the remembered sessions', async () => {
+    writeConfig({ custom: 'kept' });
+    await call('aoe:save', url, TOKEN);
+    await vi.waitFor(() => expect(sweeps()).toHaveLength(1));
+    const lateSweep = sweeps()[0]!;
+    setConfigValue(db, SESSIONS_KEY, 'remembered');
+
+    expect(await call('aoe:disconnect')).toEqual({ state: 'not_configured', url: null, hasToken: false });
+    expect(readConfig()).toEqual({ custom: 'kept' });
+    expect(fs.readdirSync(dir)).toEqual(['config.json']);
+    expect(getConfigValue(db, SESSIONS_KEY)).toBeNull();
+    await vi.waitFor(() => expect(sweeps().at(-1)).toBeNull());
+
+    // A sweep that was still waiting for its answer does not bring the list back.
+    await lateSweep();
+    expect(getConfigValue(db, SESSIONS_KEY)).toBeNull();
   });
 });
 

@@ -11,7 +11,7 @@
 // known list is kept: the PRs of those sessions are still worth checking.
 
 import { z } from 'zod';
-import type { ActiveAgentSession, ActiveSessionSourceStatus, AgentActivity, AgentProvider } from '../plugins/types';
+import type { ActiveAgentSession, ActiveSessionSourceStatus, AgentActivity, AgentProvider, AoeConnection } from '../plugins/types';
 import { logger } from './logger';
 
 export interface AoeConfig {
@@ -118,6 +118,37 @@ async function request(config: AoeConfig, path: string, timeoutMs: number, body?
   });
 }
 
+type AoeList =
+  | { kind: 'ok'; rows: AoeSession[] }
+  | { kind: 'offline' }
+  | { kind: 'token_refused' | 'error'; error: string };
+
+/** One call to `GET /sessions`. Never rejects and never includes the token in an error. */
+async function fetchList(config: AoeConfig): Promise<AoeList> {
+  let body: string;
+  try {
+    const response = await request(config, '/sessions', LIST_TIMEOUT_MS);
+    if (response.status === 401) return { kind: 'token_refused', error: 'The Agent of Empires API did not accept the token' };
+    if (!response.ok) return { kind: 'error', error: `The Agent of Empires API answered HTTP ${response.status}` };
+    body = await response.text();
+  } catch (err) {
+    logger.debug(`[AoeSessions] not reachable: ${err instanceof Error ? err.name : 'unknown error'}`);
+    return { kind: 'offline' };
+  }
+  const rows = parseList(body);
+  return rows ? { kind: 'ok', rows } : { kind: 'error', error: 'The Agent of Empires API sent a list Jarvis cannot read' };
+}
+
+/** Tries the address and token without keeping anything. Never rejects. */
+export async function checkAoeConnection(config: AoeConfig): Promise<AoeConnection> {
+  const list = await fetchList(config);
+  switch (list.kind) {
+    case 'ok': return { state: 'connected', sessionCount: list.rows.length };
+    case 'offline': return { state: 'offline' };
+    default: return { state: list.kind, error: list.error };
+  }
+}
+
 /** The current sessions, or the last known ones (marked `offline`) when the machine does not answer. Never rejects. */
 export async function discoverAoeSessions(config: AoeConfig, store: AoeSessionStore): Promise<AoeDiscovery> {
   const lastKnown = (status: Omit<ActiveSessionSourceStatus, 'count'>): AoeDiscovery => {
@@ -125,23 +156,11 @@ export async function discoverAoeSessions(config: AoeConfig, store: AoeSessionSt
     return { sessions, status: { ...status, count: sessions.length } };
   };
 
-  let body: string;
-  try {
-    const response = await request(config, '/sessions', LIST_TIMEOUT_MS);
-    if (!response.ok) {
-      const error = response.status === 401 ? 'The Agent of Empires API did not accept the token' : `The Agent of Empires API answered HTTP ${response.status}`;
-      return lastKnown({ ok: false, error });
-    }
-    body = await response.text();
-  } catch (err) {
-    logger.debug(`[AoeSessions] not reachable: ${err instanceof Error ? err.name : 'unknown error'}`);
-    return lastKnown({ ok: true, offline: true });
-  }
-
-  const rows = parseList(body);
-  if (!rows) return lastKnown({ ok: false, error: 'The Agent of Empires API sent a list Jarvis cannot read' });
-  store.write(JSON.stringify({ version: 1, sessions: rows }));
-  const sessions = rows.map((row) => toSession(row, false));
+  const list = await fetchList(config);
+  if (list.kind === 'offline') return lastKnown({ ok: true, offline: true });
+  if (list.kind !== 'ok') return lastKnown({ ok: false, error: list.error });
+  store.write(JSON.stringify({ version: 1, sessions: list.rows }));
+  const sessions = list.rows.map((row) => toSession(row, false));
   return { sessions, status: { ok: true, count: sessions.length } };
 }
 
