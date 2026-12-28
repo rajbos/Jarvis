@@ -102,6 +102,31 @@ describe('MCP active-session snapshot', () => {
     expect(okOrError(triageActiveSessions(db)).isError).toBe(true);
   });
 
+  it('saves the Copilot and Claude sessions when the sweep also holds a Mistral Vibe session', () => {
+    const value = snapshot();
+    const vibe = structuredClone(value.entries[0]);
+    Object.assign(vibe.session, { key: 'local:mistral-vibe:session-2', provider: 'mistral-vibe', client: 'Mistral Vibe', sessionId: 'session-2' });
+    vibe.pr = null;
+    value.entries.push(vibe);
+    value.sources.mistralVibeLocal = { ok: true, count: 1 };
+
+    recordActiveSessionSnapshot(db, value);
+
+    const result = read();
+    expect(result).toMatchObject({ refreshedAt: AT, total: 1, unsupportedProviders: ['mistral-vibe'] });
+    expect(result.items.map((item) => item.session.key)).toEqual(['local:claude:session-1']);
+  });
+
+  it('names the failing field, but not its value, when a snapshot is rejected', () => {
+    const value = snapshot();
+    Object.assign(value.entries[0].session, { activity: 'SECRET-ACTIVITY' });
+    let message = '';
+    try { recordActiveSessionSnapshot(db, value); } catch (err) { message = (err as Error).message; }
+    expect(message).toContain('Invalid active-session snapshot; not persisted.');
+    expect(message).toContain('entries.0.session.activity');
+    expect(message).not.toContain('SECRET-');
+  });
+
   it('identifies actionable CI failures without sending or executing anything', () => {
     recordActiveSessionSnapshot(db, snapshot());
     expect(read({ attentionOnly: true })).toMatchObject({

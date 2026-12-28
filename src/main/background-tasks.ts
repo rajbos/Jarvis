@@ -24,6 +24,12 @@ import { recordUsageSample } from '../services/usage-history';
 import { TaskFailureAlerter, recordTaskFailure, getRecentTaskFailures } from './task-failure-log';
 import type { TaskFailureEntry } from './task-failure-log';
 
+/**
+ * The workflow-run cache is filled at startup and then refreshed on this interval,
+ * so run data does not go stale while the app stays open for days. Each run only
+ * refetches repos whose cache is older than WORKFLOW_CACHE_MAX_AGE_MS.
+ */
+export const WORKFLOW_CACHE_PREWARM_INTERVAL_MS = 60 * 60 * 1000;
 export const LOCAL_DISCOVERY_INITIAL_DELAY_MS = 30_000;
 export const LOCAL_DISCOVERY_INTERVAL_MS = 60 * 60 * 1000;
 export const RUDDR_REFRESH_INITIAL_DELAY_MS = 30_000;
@@ -88,6 +94,8 @@ export function createBackgroundTaskScheduler(
   registerTask(taskScheduler, getWindow, {
     id: 'github-workflow-cache-prewarm',
     label: 'GitHub workflow cache prewarm',
+    // No initial delay: startBackgroundTasks runs it right away when GitHub is ready.
+    intervalMs: WORKFLOW_CACHE_PREWARM_INTERVAL_MS,
     run: async () => {
       await runBootWorkflowCheck(db, getWindow);
       return { ok: true };

@@ -43,6 +43,7 @@ import {
   stopBackgroundTasks,
   registerTaskIpcHandlers,
   getBackgroundTaskScheduler,
+  WORKFLOW_CACHE_PREWARM_INTERVAL_MS,
 } from '../../src/main/background-tasks';
 
 function handlerFor(channel: string): (...args: unknown[]) => unknown {
@@ -80,5 +81,14 @@ describe('background task IPC handlers (safeHandle failure paths)', () => {
     // The handler itself is synchronous, so safeHandle's sync catch branch
     // returns the error payload directly rather than a rejected promise.
     expect(listTasks(undefined)).toEqual({ ok: false, error: 'boom' });
+  });
+
+  it('keeps refreshing the workflow-run cache on an interval, not only at startup', () => {
+    startBackgroundTasks({} as never, () => null, { githubReady: false });
+
+    const prewarm = getBackgroundTaskScheduler()!.getTask('github-workflow-cache-prewarm');
+    expect(prewarm?.intervalMs).toBe(WORKFLOW_CACHE_PREWARM_INTERVAL_MS);
+    expect(prewarm?.nextRunAt).toBeDefined();
+    stopBackgroundTasks();
   });
 });
