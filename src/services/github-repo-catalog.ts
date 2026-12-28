@@ -7,6 +7,7 @@
 //  - a README is only refetched after README_TTL_DAYS (failures after a day)
 //  - refetches are conditional (If-None-Match), and a 304 costs no rate limit
 //  - repos in unapproved large orgs or disabled orgs are never touched
+//  - the text is only staged in github_repos; readme-store.ts moves it to its own file
 //  - the batch stops as soon as the remaining rate limit drops too low
 import type { Database as SqlJsDatabase } from 'sql.js';
 import { saveDatabase } from '../storage/database';

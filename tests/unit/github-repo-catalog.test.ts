@@ -288,6 +288,21 @@ describe('repo catalog search', () => {
     expect(searchGitHubRepos(db, 'flux').map((h) => h.fullName)).toEqual(['star/flux-viewer', 'friend/gizmo']);
   });
 
+  it('searches the README store, combined with names and READMEs still in the main database', async () => {
+    const SQL = await initSqlJs();
+    const readmes = new SQL.Database();
+    readmes.run('CREATE TABLE readmes (full_name TEXT PRIMARY KEY, excerpt TEXT NOT NULL)');
+    readmes.run("INSERT INTO readmes VALUES ('star/flux-viewer', 'Draws a Histogram'), ('me/notes', 'outdated zebra')");
+    const names = (query: string) => searchGitHubRepos(db, query, {}, readmes).map((h) => h.fullName);
+
+    expect(names('histogram')).toEqual(['star/flux-viewer']);
+    expect(names('viewer histogram')).toEqual(['star/flux-viewer']); // name + stored README
+    expect(names('capacitor')).toEqual(['friend/gizmo']); // not moved yet
+    expect(names('zebra')).toEqual([]); // replaced by a newer README that is not moved yet
+    expect(searchGitHubRepos(db, 'histogram', {}, readmes)[0].readmeSnippet).toContain('Draws a Histogram');
+    readmes.close();
+  });
+
   it('filters by role', () => {
     expect(searchGitHubRepos(db, 'flux', { roles: ['collaborator'] }).map((h) => h.fullName)).toEqual(['friend/gizmo']);
     expect(searchGitHubRepos(db, 'flux', { roles: ['starred'] }).map((h) => h.fullName)).toEqual(['star/flux-viewer']);

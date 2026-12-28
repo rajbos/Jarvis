@@ -77,16 +77,26 @@ export function queryTerms(query: string): string[] {
 /**
  * Build `(col1 LIKE ? OR col2 LIKE ? ...) AND (...)` for every term so that all
  * terms must appear somewhere across the given columns. Returns the SQL
- * fragment plus the bound parameters in order.
+ * fragment plus the bound parameters in order. `alternative` is one more way for
+ * a term to match: a condition with one parameter, given per term.
  */
-function buildTermFilter(columns: string[], terms: string[]): { sql: string; params: string[] } {
+function buildTermFilter(
+  columns: string[],
+  terms: string[],
+  alternative: { sql: string; params: string[] } | null = null,
+): { sql: string; params: string[] } {
   if (terms.length === 0) return { sql: '1=1', params: [] };
   const clauses: string[] = [];
   const params: string[] = [];
-  for (const term of terms) {
-    clauses.push(`(${columns.map((c) => `LOWER(COALESCE(${c}, '')) LIKE ?`).join(' OR ')})`);
+  terms.forEach((term, t) => {
+    const matches = columns.map((c) => `LOWER(COALESCE(${c}, '')) LIKE ?`);
     for (let i = 0; i < columns.length; i++) params.push(`%${term}%`);
-  }
+    if (alternative) {
+      matches.push(`(${alternative.sql})`);
+      params.push(alternative.params[t]);
+    }
+    clauses.push(`(${matches.join(' OR ')})`);
+  });
   return { sql: clauses.join(' AND '), params };
 }
 
@@ -176,13 +186,36 @@ function readmeSnippet(readme: string | null, terms: string[]): string | null {
 }
 
 /**
+ * READMEs containing each term, as a JSON array of repo names per term. The
+ * READMEs are in another database than the repos, so they cannot be joined.
+ */
+function readmeMatches(readmes: SqlJsDatabase, terms: string[]): string[] {
+  return terms.map((term) =>
+    JSON.stringify(
+      readAll<{ full_name: string }>(readmes, 'SELECT full_name FROM readmes WHERE LOWER(excerpt) LIKE ?', [`%${term}%`])
+        .map((r) => r.full_name),
+    ),
+  );
+}
+
+function storedReadme(readmes: SqlJsDatabase, fullName: string): string | null {
+  return readAll<{ excerpt: string }>(readmes, 'SELECT excerpt FROM readmes WHERE full_name = ?', [fullName])[0]?.excerpt ?? null;
+}
+
+/**
  * Search cached GitHub repos by free text over full name, description,
- * language and the cached README excerpt. All terms must match somewhere;
+ * language and the cached README excerpt. READMEs come from the `readmes` store,
+ * except the ones the app has not moved there yet (readme_excerpt). All terms must match somewhere;
  * name matches rank above description matches above README matches. Results
  * carry the user's roles and known local clone paths. Works on databases from
  * before the README / watcher columns existed.
  */
-export function searchGitHubRepos(db: SqlJsDatabase, query: string, opts: SearchReposOptions = {}): GitHubRepoHit[] {
+export function searchGitHubRepos(
+  db: SqlJsDatabase,
+  query: string,
+  opts: SearchReposOptions = {},
+  readmes: SqlJsDatabase | null = null,
+): GitHubRepoHit[] {
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 200);
   const terms = queryTerms(query);
   const cols = tableColumns(db, 'github_repos');
@@ -190,6 +223,11 @@ export function searchGitHubRepos(db: SqlJsDatabase, query: string, opts: Search
   const filter = buildTermFilter(
     ['full_name', 'description', 'language', ...(hasReadme ? ['readme_excerpt'] : [])],
     terms,
+    // A README that is still in the main database is newer than the stored one.
+    readmes && {
+      sql: `${hasReadme ? 'readme_excerpt IS NULL AND ' : ''}full_name IN (SELECT value FROM json_each(?))`,
+      params: readmeMatches(readmes, terms),
+    },
   );
   const extra: string[] = [];
   const params: Array<string | number> = [...filter.params];
@@ -244,7 +282,7 @@ export function searchGitHubRepos(db: SqlJsDatabase, query: string, opts: Search
     private: r.private === 1,
     starred: r.starred === 1,
     roles,
-    readmeSnippet: readmeSnippet(r.readme_excerpt, terms),
+    readmeSnippet: readmeSnippet(r.readme_excerpt ?? (readmes && storedReadme(readmes, r.full_name)), terms),
     lastPushedAt: r.last_pushed_at,
     htmlUrl: `https://github.com/${r.full_name}`,
     localPaths: localPaths.get(r.id) ?? [],
@@ -425,10 +463,15 @@ export interface FindAnywhereResult {
  * clones and notifications. Useful when the caller does not know where
  * something lives.
  */
-export function findAnywhere(db: SqlJsDatabase, query: string, limitPerSource = 10): FindAnywhereResult {
+export function findAnywhere(
+  db: SqlJsDatabase,
+  query: string,
+  limitPerSource = 10,
+  readmes: SqlJsDatabase | null = null,
+): FindAnywhereResult {
   return {
     query,
-    repos: searchGitHubRepos(db, query, { limit: limitPerSource, includeArchived: true }),
+    repos: searchGitHubRepos(db, query, { limit: limitPerSource, includeArchived: true }, readmes),
     localRepos: searchLocalRepos(db, query, limitPerSource),
     notifications: listNotifications(db, { query, limit: limitPerSource }),
   };

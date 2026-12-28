@@ -99,7 +99,7 @@ export function getSchema(): string {
         indexed_at      DATETIME,
         metadata        TEXT,
         watching        INTEGER NOT NULL DEFAULT 0,
-        readme_excerpt  TEXT,
+        readme_excerpt  TEXT, -- staging only: moved to jarvis-readmes.db (services/readme-store.ts)
         readme_etag     TEXT,
         readme_status   TEXT,
         readme_fetched_at DATETIME,

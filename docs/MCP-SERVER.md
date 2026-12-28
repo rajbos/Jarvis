@@ -13,7 +13,7 @@ The server is a **read-only reader of the Jarvis database**. It never receives t
 
 ## The encrypted database
 
-`jarvis.db` and `jarvis-index.db` are encrypted, with a key that only Electron's `safeStorage` can unlock (`keystore.bin`, protected by Windows DPAPI for your user account). The MCP server is a plain Node process without `safeStorage`, so the first tool call starts a short-lived, windowless Electron helper: the installed Jarvis executable, or `node_modules/electron` in a repo checkout. It unlocks the key and hands it to the server over a pipe. The helper runs only when the server has no working key in memory, and Jarvis itself does not have to be running.
+`jarvis.db`, `jarvis-index.db` and `jarvis-readmes.db` are encrypted, with a key that only Electron's `safeStorage` can unlock (`keystore.bin`, protected by Windows DPAPI for your user account). The MCP server is a plain Node process without `safeStorage`, so the first tool call starts a short-lived, windowless Electron helper: the installed Jarvis executable, or `node_modules/electron` in a repo checkout. It unlocks the key and hands it to the server over a pipe. The helper runs only when the server has no working key in memory, and Jarvis itself does not have to be running.
 
 - The key stays in memory. It is never written to disk, to the client configuration, to arguments or to logs.
 - The server never creates, archives or changes key files. The helper works in a temporary profile with a copy of Jarvis's `Local State`, so the real one is never opened for writing.
@@ -77,6 +77,8 @@ Tools are grouped into families by prefix. `github_*` answers "where is / what h
 Repo-level search terms are ANDed and matched case-insensitively with `LIKE`. File search uses an FTS4 full-text index with prefix matching (all words required).
 
 #### The local file index
+
+The README texts that `github_search_repos` and `github_find` search are in `jarvis-readmes.db`, next to `jarvis.db` (override with `JARVIS_README_DB`). The app moves newly fetched READMEs there once an hour; until then the search finds them in `jarvis.db`.
 
 `github_search_files` (and the `files` array of `github_find`) read a **separate** database, `jarvis-index.db`, that sits next to `jarvis.db` (override with `JARVIS_INDEX_DB`). The Jarvis app builds it right after every local repo scan (hourly, and on demand via the `local:start-index` IPC channel):
 
