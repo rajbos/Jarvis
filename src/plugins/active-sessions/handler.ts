@@ -15,7 +15,7 @@ import { DEFAULT_HOST } from '../../services/github-host';
 import { collectActiveSessions } from '../../services/active-sessions';
 import { PhaseTimer } from '../../services/phase-timer';
 import { summarizeGitHubApiCalls } from '../../services/github-api';
-import { saveDatabase } from '../../storage/database';
+import { getConfigValue, saveDatabase, setConfigValue } from '../../storage/database';
 import { recordActiveSessionSnapshot } from '../../storage/active-session-snapshot';
 import type { ActiveSessionEntry, ActiveSessionsSnapshot, AgentActionKind, AgentActionResult, PrReadiness } from '../types';
 import { AGENT_ACTION_KINDS, AGENT_DEEP_LINK_SCHEMES, planAgentAction, type AgentActionPlan } from '../../services/agent-actions';
@@ -23,6 +23,11 @@ import { githubRequest } from '../../services/github-api';
 import { openTerminal, resolveDirectory } from '../../services/process-launch';
 import { sendCopilotSessionMessage } from '../../services/copilot-session-message';
 import { apiBaseForHost } from '../../services/github-host';
+import { discoverAoeSessions, sendAoeMessage } from '../../services/aoe-sessions';
+import { getAoeConfig } from '../../agent/config';
+
+/** Config row with the last list the Agent of Empires API sent. */
+const AOE_SESSIONS_KEY = 'aoe_sessions_v1';
 
 let latestSnapshot: ActiveSessionsSnapshot | null = null;
 let inFlight: Promise<ActiveSessionsSnapshot> | null = null;
@@ -116,9 +121,14 @@ export async function refreshActiveSessions(
     const timer = new PhaseTimer();
     const startedAt = Date.now();
     const primary = await timer.time('primary', () => accessForPrimary(db));
+    const aoe = getAoeConfig();
     const snapshot = await collectActiveSessions({
       timer,
       strict: true,
+      discoverAoe: aoe && (() => discoverAoeSessions(aoe, {
+        read: () => getConfigValue(db, AOE_SESSIONS_KEY),
+        write: (value) => setConfigValue(db, AOE_SESSIONS_KEY, value),
+      })),
       accessToken: primary?.token ?? null,
       accessAccount: primary?.id ?? null,
       // When that account's token can't see the repo (e.g. not SSO-authorized for
@@ -231,6 +241,17 @@ export async function executeAgentAction(db: SqlJsDatabase, entry: ActiveSession
         return { ok: false, error: sent.error };
       }
       logger.info(`[ActiveSessions] ${label}: delivered a ${plan.content.length}-char prompt into the running session`);
+      return { ok: true, kind: 'session-message', message: plan.description, prompt: plan.prompt };
+    }
+    case 'aoe-message': {
+      const aoe = getAoeConfig();
+      if (!aoe) return { ok: false, error: 'Agent of Empires is not configured (config.json → agentOfEmpires)' };
+      const sent = await sendAoeMessage(aoe, plan.sessionId, plan.content);
+      if (!sent.ok) {
+        logger.warn(`[ActiveSessions] ${label}: message not delivered: ${sent.error}`);
+        return { ok: false, error: sent.error };
+      }
+      logger.info(`[ActiveSessions] ${label}: delivered a ${plan.content.length}-char prompt through the Agent of Empires API`);
       return { ok: true, kind: 'session-message', message: plan.description, prompt: plan.prompt };
     }
     case 'terminal': {

@@ -48,6 +48,13 @@ export interface JarvisConfig {
      */
     token?: string;
   };
+  /** The Agent of Empires sessions API. See docs/AGENT-OF-EMPIRES.md. */
+  agentOfEmpires?: {
+    /** Base URL, e.g. http://10.0.0.4:8090 */
+    url?: string;
+    /** Only an inbox, like `webhookRelay.token`: moved to the encrypted `aoe-token.bin`. */
+    token?: string;
+  };
 }
 
 const DEFAULT_CONFIG: JarvisConfig = {
@@ -117,28 +124,39 @@ export function loadConfig(): JarvisConfig {
   };
 }
 
-/** File in the config directory holding the webhook relay token, encrypted at rest. */
-const RELAY_TOKEN_FILENAME = 'webhook-relay-token.bin';
-
-/** The relay is polled every 30s, so a lasting token problem is logged once, not per poll. */
-let lastRelayTokenWarning: string | null = null;
-
-function warnRelayTokenOnce(message: string): void {
-  if (message === lastRelayTokenWarning) return;
-  lastRelayTokenWarning = message;
-  logger.warn(`[WebhookRelay] ${message}`);
+/**
+ * A token the user pastes into a section of config.json. That is only an inbox:
+ * on the next read it moves to an encrypted file next to config.json.
+ */
+interface TokenInbox {
+  section: 'webhookRelay' | 'agentOfEmpires';
+  filename: string;
+  logTag: string;
+  /** What is off without a readable token, for the log. */
+  feature: string;
+  /** Settings are read on every poll, so a lasting token problem is logged once. */
+  lastWarning: string | null;
 }
 
-function getRelayTokenFilePath(): string {
-  return path.join(getConfigDir(), RELAY_TOKEN_FILENAME);
+const RELAY_TOKEN: TokenInbox = {
+  section: 'webhookRelay', filename: 'webhook-relay-token.bin', logTag: '[WebhookRelay]', feature: 'the relay', lastWarning: null,
+};
+const AOE_TOKEN: TokenInbox = {
+  section: 'agentOfEmpires', filename: 'aoe-token.bin', logTag: '[AoeSessions]', feature: 'Agent of Empires', lastWarning: null,
+};
+
+function warnTokenOnce(inbox: TokenInbox, message: string): void {
+  if (message === inbox.lastWarning) return;
+  inbox.lastWarning = message;
+  logger.warn(`${inbox.logTag} ${message}`);
 }
 
 /**
- * Encrypts the token into webhook-relay-token.bin. The existing file is only
- * replaced once the new one has been read back and decrypted; throws otherwise.
+ * Encrypts the token into its file. The existing file is only replaced once
+ * the new one has been read back and decrypted; throws otherwise.
  */
-function writeRelayToken(token: string): void {
-  const file = getRelayTokenFilePath();
+function writeToken(inbox: TokenInbox, token: string): void {
+  const file = path.join(getConfigDir(), inbox.filename);
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, encrypt(token, getEncryptionKey()), { encoding: 'utf-8', mode: 0o600 });
   if (decryptSecret(fs.readFileSync(tmp, 'utf-8')).value !== token) {
@@ -151,62 +169,65 @@ function writeRelayToken(token: string): void {
  * The stored token, or null when there is none. Throws when the file cannot be
  * read or decrypted.
  */
-function readRelayToken(): string | null {
-  const file = getRelayTokenFilePath();
+function readToken(inbox: TokenInbox): string | null {
+  const file = path.join(getConfigDir(), inbox.filename);
   if (!fs.existsSync(file)) return null;
   const { value, stale } = decryptSecret(fs.readFileSync(file, 'utf-8').trim());
   if (stale) {
     try {
-      writeRelayToken(value); // re-encrypt under the current key
+      writeToken(inbox, value); // re-encrypt under the current key
     } catch { /* still readable with the archived key; retried on the next read */ }
   }
   return value;
 }
 
-/** Removes `webhookRelay.token` from config.json, unless it changed since `token` was read. */
-function stripPlaintextRelayToken(token: string): void {
+/** Removes the token from config.json, unless it changed since `token` was read. */
+function stripPlaintextToken(inbox: TokenInbox, token: string): void {
   const configPath = path.join(getConfigDir(), 'config.json');
   const onDisk = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Partial<JarvisConfig>;
-  if (onDisk.webhookRelay?.token?.trim() !== token) return;
-  delete onDisk.webhookRelay.token;
+  const section = onDisk[inbox.section];
+  if (section?.token?.trim() !== token) return;
+  delete section.token;
   fs.writeFileSync(configPath, JSON.stringify(onDisk, null, 2), 'utf-8');
 }
 
 /** Stores a token pasted into config.json encrypted, then removes the plaintext copy. */
-function migratePlaintextRelayToken(token: string): void {
+function migratePlaintextToken(inbox: TokenInbox, token: string): void {
   let stored: string | null = null;
   try {
-    stored = readRelayToken();
+    stored = readToken(inbox);
   } catch { /* unreadable: the pasted token replaces it */ }
   try {
-    if (stored !== token) writeRelayToken(token);
-    stripPlaintextRelayToken(token);
-    lastRelayTokenWarning = null;
+    if (stored !== token) writeToken(inbox, token);
+    stripPlaintextToken(inbox, token);
+    inbox.lastWarning = null;
   } catch (err) {
     // Not the message: a JSON parse error quotes the file, which holds the token.
     const reason = (err as NodeJS.ErrnoException)?.code ?? (err instanceof Error ? err.name : 'unknown error');
-    warnRelayTokenOnce(`Could not move webhookRelay.token from config.json to ${RELAY_TOKEN_FILENAME} (${reason}); using the plaintext value`);
+    warnTokenOnce(inbox, `Could not move ${inbox.section}.token from config.json to ${inbox.filename} (${reason}); using the plaintext value`);
   }
 }
 
 /**
- * The relay token. A plaintext `webhookRelay.token` in config.json always wins:
- * it is either left from before the token was encrypted or newly pasted by the
- * user. Null when there is no token or the stored one cannot be decrypted.
+ * The token of a section. A plaintext one in config.json always wins: it is
+ * either left from before tokens were encrypted or newly pasted by the user.
+ * Null when there is no token or the stored one cannot be decrypted.
  */
-function resolveRelayToken(plaintext: string | undefined): string | null {
+function resolveToken(inbox: TokenInbox, config: JarvisConfig): string | null {
+  const plaintext = config[inbox.section]?.token?.trim();
   if (plaintext) {
-    migratePlaintextRelayToken(plaintext);
+    migratePlaintextToken(inbox, plaintext);
     return plaintext;
   }
   try {
-    const token = readRelayToken();
-    lastRelayTokenWarning = null;
+    const token = readToken(inbox);
+    inbox.lastWarning = null;
     return token;
   } catch (err) {
-    warnRelayTokenOnce(
-      `Could not read ${RELAY_TOKEN_FILENAME} (${err instanceof Error ? err.message : String(err)}); the relay is treated as ` +
-      'not configured. Set webhookRelay.token in config.json again to replace it',
+    warnTokenOnce(
+      inbox,
+      `Could not read ${inbox.filename} (${err instanceof Error ? err.message : String(err)}); ${inbox.feature} is treated as ` +
+      `not configured. Set ${inbox.section}.token in config.json again to replace it`,
     );
     return null;
   }
@@ -215,8 +236,33 @@ function resolveRelayToken(plaintext: string | undefined): string | null {
 /** The relay settings when both the URL and the token are configured; null otherwise. */
 export function getWebhookRelayConfig(config: JarvisConfig = loadConfig()): { url: string; token: string } | null {
   const url = config.webhookRelay?.url?.trim();
-  const token = resolveRelayToken(config.webhookRelay?.token?.trim());
+  const token = resolveToken(RELAY_TOKEN, config);
   if (!url || !token || !/^https:\/\//i.test(url)) return null;
+  return { url, token };
+}
+
+/** Plain http is fine on this machine or a private network (a VPN), never over the internet: the token would be readable. */
+function isSafeTokenUrl(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol === 'https:') return true;
+    return protocol === 'http:' && (hostname === 'localhost' ||
+      /^(?:127|10)(?:\.\d+){3}$|^192\.168(?:\.\d+){2}$|^172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}$/.test(hostname));
+  } catch {
+    return false;
+  }
+}
+
+/** The Agent of Empires API settings when both the URL and the token are configured; null otherwise. */
+export function getAoeConfig(config: JarvisConfig = loadConfig()): { url: string; token: string } | null {
+  const url = config.agentOfEmpires?.url?.trim().replace(/\/+$/, '');
+  if (!url) return null;
+  const token = resolveToken(AOE_TOKEN, config);
+  if (!token) return null;
+  if (!isSafeTokenUrl(url)) {
+    warnTokenOnce(AOE_TOKEN, 'agentOfEmpires.url must be https, or http to a private address; Agent of Empires is treated as not configured');
+    return null;
+  }
   return { url, token };
 }
 

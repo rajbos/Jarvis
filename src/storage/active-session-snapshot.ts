@@ -104,8 +104,9 @@ export function recordActiveSessionSnapshot(db: SqlJsDatabase, snapshot: ActiveS
     sources: snapshot.sources,
     // Sessions from providers the snapshot does not cover yet (Mistral Vibe) are left
     // out, so one of them cannot stop the Copilot and Claude sessions from being saved.
+    // Agent of Empires sessions too: readers of the snapshot act on local editor sessions.
     entries: snapshot.entries
-      .filter((entry) => SNAPSHOT_PROVIDERS.has(entry.session.provider))
+      .filter((entry) => SNAPSHOT_PROVIDERS.has(entry.session.provider) && entry.session.origin !== 'aoe')
       .map((entry) => ({
         session: entry.session,
         pr: entry.pr,

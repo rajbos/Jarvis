@@ -172,6 +172,21 @@ describe('planAgentAction', () => {
     expect(plan.body.startsWith('@copilot The pull request')).toBe(true);
   });
 
+  describe('Agent of Empires', () => {
+    const aoe: Partial<ActiveAgentSession> = { origin: 'aoe', provider: 'claude', client: 'Agent of Empires · claude', sessionId: '0123456789abcdef' };
+
+    it.each(['nudge', 'fix_checks'] as const)('sends the %s prompt through the API', (kind) => {
+      const target = entry(aoe, failing);
+      const prompt = buildAgentPrompt(kind, target);
+      expect(planAgentAction(kind, target)).toMatchObject({ kind: 'aoe-message', sessionId: '0123456789abcdef', content: prompt, prompt });
+    });
+
+    it('sends nothing while the machine is not reachable, and has no session to open', () => {
+      expect(planAgentAction('fix_checks', entry({ ...aoe, offline: true }, failing))).toMatchObject({ kind: 'unsupported', description: expect.stringContaining('not reachable') });
+      expect(planAgentAction('open', entry(aoe, null)).kind).toBe('unsupported');
+    });
+  });
+
   describe('Mistral Vibe', () => {
     const vibe: Partial<ActiveAgentSession> = {
       provider: 'mistral-vibe', client: 'Mistral Vibe', sessionId: 'aaaaaaaa-1111-4111-8111-111111111111', title: 'Fix brakes',

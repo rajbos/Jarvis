@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { getConfigDir, getWebhookRelayConfig, loadConfig, saveConfig } from '../../src/agent/config';
+import { getAoeConfig, getConfigDir, getWebhookRelayConfig, loadConfig, saveConfig } from '../../src/agent/config';
 import { logger } from '../../src/services/logger';
 import { decrypt, deriveKey, encrypt } from '../../src/storage/encryption';
 
@@ -139,6 +139,53 @@ describe('saveConfig', () => {
     const config = loadConfig();
     saveConfig(config);
     expect(fs.existsSync(path.join(nestedDir, 'config.json'))).toBe(true);
+  });
+});
+
+// ── getAoeConfig ──────────────────────────────────────────────────────────────
+
+describe('getAoeConfig', () => {
+  const write = (agentOfEmpires: Record<string, string>): void => {
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({ agentOfEmpires }), 'utf-8');
+  };
+
+  beforeEach(() => {
+    tmpDir = makeTempDir();
+    vi.stubEnv('JARVIS_CONFIG_DIR', tmpDir);
+    vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'aoe-test-key');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    removeDir(tmpDir);
+  });
+
+  it('moves the pasted token to its own encrypted file', () => {
+    write({ url: 'http://10.0.0.4:8090/', token: 'aoe-token' });
+    expect(getAoeConfig()).toEqual({ url: 'http://10.0.0.4:8090', token: 'aoe-token' });
+    expect(fs.readFileSync(path.join(tmpDir, 'config.json'), 'utf-8')).not.toContain('aoe-token');
+    expect(fs.readdirSync(tmpDir).sort()).toEqual(['aoe-token.bin', 'config.json']);
+    expect(getAoeConfig()).toEqual({ url: 'http://10.0.0.4:8090', token: 'aoe-token' });
+  });
+
+  it.each(['https://aoe.example.org', 'http://localhost:8090', 'http://192.168.1.4:8090', 'http://172.20.0.4:8090'])('accepts %s', (url) => {
+    write({ url, token: 't' });
+    expect(getAoeConfig()?.url).toBe(url);
+  });
+
+  it.each(['http://aoe.example.org', 'http://8.8.8.8:8090', 'http://10.evil.example', 'http://172.32.0.4', 'ftp://10.0.0.4', 'nonsense'])('refuses to send the token to %s', (url) => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    write({ url, token: 't' });
+    expect(getAoeConfig()).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('is off without a url or token', () => {
+    write({ url: 'http://10.0.0.4:8090' });
+    expect(getAoeConfig()).toBeNull();
+    write({});
+    expect(getAoeConfig()).toBeNull();
   });
 });
 

@@ -6269,6 +6269,10 @@ h5.ec-heading { font-size: 0.9375rem; }
   color: #ffb347;
 }
 
+.as-provider--other {
+  background: #26304a;
+}
+
 .as-row-main {
   min-width: 0;
   display: flex;
@@ -6329,6 +6333,10 @@ h5.ec-heading { font-size: 0.9375rem; }
 
 .as-chip--cloud {
   border-color: #3a5a9a;
+}
+
+.as-chip--aoe {
+  border-color: #8a6d3b;
 }
 
 .as-chip--account {
