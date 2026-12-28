@@ -812,6 +812,7 @@ export function createFixtures(now: number) {
     weekly: [{ period: today, count: 1 }],
     monthly: [{ period: today.slice(0, 7), count: 1 }],
     today: 1,
+    todayByReason: [{ reason: 'closed_pr_dependabot', count: 1 }],
     thisWeek: 1,
   };
 

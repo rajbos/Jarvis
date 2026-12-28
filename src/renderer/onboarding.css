@@ -116,7 +116,8 @@ button:disabled {
   font-weight: 600;
 }
 
-.tab-badge {
+.tab-badge,
+.tab-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -130,6 +131,13 @@ button:disabled {
   font-size: 0.7rem;
   font-weight: 700;
   line-height: 1;
+}
+
+/* Informational counter (nothing to act on) — muted so it doesn't read as an alert */
+.tab-count {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-secondary);
+  font-weight: 600;
 }
 
 /* ── Dashboard panel ─────────────────────────────────────────────────────── */
@@ -5764,55 +5772,6 @@ h5.ec-heading { font-size: 0.9375rem; }
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 22rem;
-}
-
-/* ── Auto-dismiss summary banner ─────────────────────────────────────────── */
-.dash-auto-dismiss-banner {
-  border-color: #3a5a9a;
-  background: #0d1a3a;
-}
-
-/* Mini history row — shown when pipeline completed but no banner is visible */
-.dash-auto-dismiss-mini {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.3rem 0.9rem;
-  margin-bottom: 1rem;
-  background: transparent;
-}
-
-.dash-auto-dismiss-mini-label {
-  font-size: 0.8125rem;
-  color: #7ab3f5;
-}
-
-.dash-auto-dismiss-mini-btn {
-  background: transparent;
-  border: 1px solid #1e3a5a;
-  color: #7ab3f5;
-  border-radius: 4px;
-  font-size: 0.8125rem;
-  padding: 0.1rem 0.45rem;
-  cursor: pointer;
-  transition: color 0.12s, border-color 0.12s;
-}
-
-.dash-auto-dismiss-mini-btn:hover {
-  color: #7ab3f5;
-  border-color: #3a6aaa;
-}
-
-.dash-auto-dismiss-banner .dash-recoverable-icon {
-  color: #7ab3f5;
-}
-
-.dash-auto-dismiss-banner .dash-recoverable-title {
-  color: #7ab3f5;
-}
-
-.dash-auto-dismiss-banner .dash-recoverable-detail {
-  color: #8ab4e8;
 }
 
 /* Pipeline in-progress state — pulsing icon to show background work */
