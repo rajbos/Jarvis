@@ -33,46 +33,6 @@ function extractErrorHint(logExcerpt: string | null): string | null {
   }
   return null;
 }
-// ── Auto-dismiss summary banner ───────────────────────────────────────────────
-
-interface AutoDismissRunResult {
-  steps: Array<{ id: string; label: string; dismissed: number }>;
-  total: number;
-}
-
-function AutoDismissSummaryBanner({
-  result,
-  onAcknowledge,
-  onViewHistory,
-}: {
-  result: AutoDismissRunResult;
-  onAcknowledge: () => void;
-  onViewHistory: () => void;
-}) {
-  if (result.total === 0) return null;
-  return (
-    <div class="dash-recoverable-banner dash-auto-dismiss-banner">
-      <span class="dash-recoverable-icon">⚡</span>
-      <div class="dash-recoverable-body">
-        <span class="dash-recoverable-title">
-          Auto-dismissed {result.total} notification{result.total !== 1 ? 's' : ''}
-        </span>
-        <span class="dash-recoverable-detail">
-          {result.steps.filter((s) => s.dismissed > 0).map((s) =>
-            `${s.label}: ${s.dismissed}`,
-          ).join(' · ')}
-        </span>
-      </div>
-      <button class="dash-recoverable-nav-btn" onClick={onViewHistory} title="View dismissed notifications">
-        View dismissed ›
-      </button>
-      <button class="dash-recoverable-btn" onClick={onAcknowledge} title="Acknowledge and dismiss this banner">
-        ✕ OK
-      </button>
-    </div>
-  );
-}
-
 // ── Sub-components ────────────────────────────────────────────────────────────
 
 function WarningIcon({ kind }: { kind: HealthWarning['kind'] }) {
@@ -1125,7 +1085,7 @@ function CiHealthPanel({ onClose, focus, onFocus }: { onClose: () => void; focus
   );
 }
 
-export function DashboardPanel({ dismissedNotifIds, onOpenHistory }: { dismissedNotifIds?: ReadonlySet<string>; onOpenHistory?: () => void }) {
+export function DashboardPanel({ dismissedNotifIds }: { dismissedNotifIds?: ReadonlySet<string> }) {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [cardFilter, setCardFilter] = useState<CardFilter>('all');
@@ -1136,8 +1096,6 @@ export function DashboardPanel({ dismissedNotifIds, onOpenHistory }: { dismissed
   const [ownRepoNotifications, setOwnRepoNotifications] = useState<StoredNotification[]>([]);
   const [triageLoading, setTriageLoading] = useState(false);
   // Auto-dismiss pipeline state
-  const [autoDismissResult, setAutoDismissResult] = useState<AutoDismissRunResult | null>(null);
-  const [autoDismissAcknowledged, setAutoDismissAcknowledged] = useState(false);
   const [autoDismissDone, setAutoDismissDone] = useState(false);
   const [ciOpen, setCiOpen] = useState(false);
   const [ciFocus, setCiFocus] = useState<CiFocus | null>(null);
@@ -1169,11 +1127,11 @@ export function DashboardPanel({ dismissedNotifIds, onOpenHistory }: { dismissed
 
   // The main process owns the recurring auto-dismiss scheduler so it continues
   // while this dashboard panel is not mounted. The dashboard only reflects the
-  // most recent result and refreshes summary counts after dismissals.
+  // most recent run and refreshes summary counts after dismissals. Today's
+  // dismissal count is shown on the Dismissed tab instead of a banner here.
   useEffect(() => {
-    return window.jarvis.onAutoDismissComplete(({ result, logEntries }) => {
+    return window.jarvis.onAutoDismissComplete(({ logEntries }) => {
       if (logEntries.length > 0) void load();
-      if (result.total > 0) setAutoDismissResult(result);
       setAutoDismissDone(true);
       setPipelineStatus('done');
     });
@@ -1459,33 +1417,6 @@ export function DashboardPanel({ dismissedNotifIds, onOpenHistory }: { dismissed
               Verifying {summary.totalNotifications} notification{summary.totalNotifications !== 1 ? 's' : ''} against GitHub to auto-dismiss closed issues, merged PRs, and recovered workflows
             </span>
           </div>
-        </div>
-      )}
-
-      {/* Auto-dismiss summary banner — shown after the pipeline runs and dismissed something */}
-      {autoDismissResult && !autoDismissAcknowledged && (
-        <AutoDismissSummaryBanner
-          result={autoDismissResult}
-          onAcknowledge={() => setAutoDismissAcknowledged(true)}
-          onViewHistory={() => onOpenHistory?.()}
-        />
-      )}
-
-      {/* Mini history button — shown when pipeline is done but banner is absent */}
-      {autoDismissDone && (!autoDismissResult || autoDismissAcknowledged) && (
-        <div class="dash-auto-dismiss-mini">
-          <span class="dash-auto-dismiss-mini-label">
-            {autoDismissResult
-              ? `Auto-dismissed ${autoDismissResult.total} notification${autoDismissResult.total !== 1 ? 's' : ''}`
-              : 'No notifications auto-dismissed'}
-          </span>
-          <button
-            class="dash-auto-dismiss-mini-btn"
-            onClick={() => onOpenHistory?.()}
-            title="View auto-dismiss history"
-          >
-            History ›
-          </button>
         </div>
       )}
 

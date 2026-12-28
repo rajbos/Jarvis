@@ -1569,7 +1569,10 @@ export interface AutoDismissStats {
   daily: { period: string; count: number }[];
   weekly: { period: string; count: number }[];
   monthly: { period: string; count: number }[];
+  /** Dismissals on the user's local calendar day. */
   today: number;
+  /** Today's dismissals per reason, largest first. */
+  todayByReason: { reason: string; count: number }[];
   thisWeek: number;
 }
 

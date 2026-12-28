@@ -35,7 +35,7 @@ import { GroupsPanel } from '../plugins/groups/GroupsPanel';
 import { OneNoteSectionPanel } from '../plugins/groups/OneNoteSectionPanel';
 import { OneNoteCachePanel } from '../plugins/groups/OneNoteCachePanel';
 import { GroupsDashboardPanel } from '../plugins/groups/GroupsDashboardPanel';
-import { AutoDismissHistoryPanel } from '../plugins/notifications/AutoDismissHistoryPanel';
+import { AutoDismissHistoryPanel, reasonLabel } from '../plugins/notifications/AutoDismissHistoryPanel';
 import { ClaudeStep } from '../plugins/claude/ClaudeStep';
 import { ClaudePanel } from '../plugins/claude/ClaudePanel';
 import { CopilotUsageBadge } from '../plugins/copilot-usage/CopilotUsageBadge';
@@ -50,6 +50,7 @@ import { repoWebUrl } from '../plugins/shared/github-urls';
 // The global augmentation `Window.jarvis` is declared in plugins/types.ts and
 // activated by the import below — no need to re-declare it here.
 import type {
+  AutoDismissStats,
   OAuthResult,
   OAuthStatus,
   PatStatus,
@@ -184,6 +185,29 @@ function App() {
       .catch((err: unknown) => console.warn('[Jarvis] Active sessions load failed:', err));
     return window.jarvis.onActiveSessionsUpdated((s) => setAgentSessionsReady(s.readyCount));
   }, []);
+
+  // Dismissed tab: today's auto-dismiss count, refreshed after every auto-dismiss
+  // run and on a slow poll so the count resets after midnight.
+  const [dismissedToday, setDismissedToday] = useState<AutoDismissStats['todayByReason']>([]);
+  useEffect(() => {
+    const refresh = async () => {
+      try {
+        const stats = await window.jarvis.getAutoDismissStats();
+        if (isIpcError(stats)) {
+          console.warn('[Jarvis] Auto-dismiss stats load failed:', stats.error);
+        } else {
+          setDismissedToday(stats.todayByReason);
+        }
+      } catch (err) {
+        console.warn('[Jarvis] Auto-dismiss stats load failed:', err);
+      }
+    };
+    void refresh();
+    const stopPolling = startPolling(refresh, 5 * 60 * 1000);
+    const unsubscribe = window.jarvis.onAutoDismissComplete(() => { void refresh(); });
+    return () => { stopPolling(); unsubscribe(); };
+  }, []);
+  const dismissedTodayTotal = dismissedToday.reduce((sum, r) => sum + r.count, 0);
 
   // Initial status check
   useEffect(() => {
@@ -1053,7 +1077,12 @@ function App() {
         <button
           class={`tab-btn ${activeTab === 'dismiss-history' ? 'tab-active' : ''}`}
           onClick={() => setActiveTab('dismiss-history')}
-        >🚫 Dismissed</button>
+          title={dismissedTodayTotal > 0
+            ? `Auto-dismissed today:\n${dismissedToday.map((r) => `${reasonLabel(r.reason)}: ${r.count}`).join('\n')}`
+            : 'No notifications auto-dismissed today'}
+        >🚫 Dismissed{dismissedTodayTotal > 0
+          ? <span class="tab-count" aria-label={`${dismissedTodayTotal} auto-dismissed today`}>{dismissedTodayTotal}</span>
+          : ''}</button>
       </div>
 
       {/* Each tab has its own ErrorBoundary so a crashing panel leaves the tab bar and the
@@ -1063,7 +1092,7 @@ function App() {
       {/* ── Dashboard tab ────────────────────────────────────────────────── */}
       {activeTab === 'dashboard' && (
         <ErrorBoundary key="dashboard" label="Repo Dashboard">
-          <DashboardPanel dismissedNotifIds={dismissedNotifIds} onOpenHistory={() => setActiveTab('dismiss-history')} />
+          <DashboardPanel dismissedNotifIds={dismissedNotifIds} />
         </ErrorBoundary>
       )}
 

@@ -8,7 +8,7 @@ type Granularity = 'daily' | 'weekly' | 'monthly';
 
 // ── Reason label helpers ──────────────────────────────────────────────────────
 
-function reasonLabel(reason: string): string {
+export function reasonLabel(reason: string): string {
   switch (reason) {
     case 'recovered_workflow': return 'Recovered workflow';
     case 'closed_pr_dependabot': return 'Dependabot PR';

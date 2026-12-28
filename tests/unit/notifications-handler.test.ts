@@ -349,6 +349,27 @@ describe('Notifications plugin — IPC handlers', () => {
       expect(result.today).toBe(2);
       expect(result.thisWeek).toBe(2);
     });
+
+    it('breaks today down by reason, largest first, and leaves out older days', () => {
+      db.run(
+        `INSERT INTO auto_dismiss_log (notification_id, dismissed_at, reason)
+         VALUES ('n1', datetime('now'), 'closed_pr_merged_me'),
+                ('n2', datetime('now'), 'closed_pr_dependabot'),
+                ('n3', datetime('now'), 'closed_pr_dependabot'),
+                ('n4', datetime('now', '-3 days'), 'closed_issue_me')`,
+      );
+      const result = callHandler('github:auto-dismiss-stats') as Record<string, unknown>;
+      expect(result.today).toBe(3);
+      expect(result.todayByReason).toEqual([
+        { reason: 'closed_pr_dependabot', count: 2 },
+        { reason: 'closed_pr_merged_me', count: 1 },
+      ]);
+    });
+
+    it('returns an empty breakdown on a fresh DB', () => {
+      const result = callHandler('github:auto-dismiss-stats') as Record<string, unknown>;
+      expect(result.todayByReason).toEqual([]);
+    });
   });
 
   // ── runAutoDismissSweep — issue closed via collaborated PR ────────────────

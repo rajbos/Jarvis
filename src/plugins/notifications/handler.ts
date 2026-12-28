@@ -652,9 +652,16 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
         `SELECT strftime('%Y-%m', dismissed_at) as period, COUNT(*) as count
          FROM auto_dismiss_log GROUP BY period ORDER BY period DESC LIMIT 24`,
       )),
+      // "Today" is the user's local calendar day; dismissed_at is stored in UTC.
       today: toCount(db.exec(
-        `SELECT COUNT(*) FROM auto_dismiss_log WHERE date(dismissed_at) = date('now')`,
+        `SELECT COUNT(*) FROM auto_dismiss_log
+         WHERE date(dismissed_at, 'localtime') = date('now', 'localtime')`,
       )),
+      todayByReason: (db.exec(
+        `SELECT reason, COUNT(*) FROM auto_dismiss_log
+         WHERE date(dismissed_at, 'localtime') = date('now', 'localtime')
+         GROUP BY reason ORDER BY COUNT(*) DESC, reason`,
+      )[0]?.values ?? []).map((row) => ({ reason: row[0] as string, count: row[1] as number })),
       thisWeek: toCount(db.exec(
         `SELECT COUNT(*) FROM auto_dismiss_log
          WHERE strftime('%Y-W%W', dismissed_at) = strftime('%Y-W%W', 'now')`,
