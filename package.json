@@ -1,6 +1,6 @@
 {
   "name": "jarvis",
-  "version": "0.2.23",
+  "version": "0.2.24",
   "description": "Jarvis — a locally-hosted personal assistant agent for GitHub repository maintenance",
   "main": "dist/main/entry.js",
   "scripts": {
