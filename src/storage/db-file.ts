@@ -1,5 +1,6 @@
 // ── Encrypted database file format ────────────────────────────────────────────
-// The sql.js database is persisted as a single file (jarvis.db, jarvis-index.db).
+// The sql.js database is persisted as a single file (jarvis.db,
+// jarvis-index.db, jarvis-readmes.db).
 // Whole-file encryption: on save the exported bytes are encrypted with
 // AES-256-GCM under getEncryptionKey() and prefixed with a self-describing
 // header so readers can tell encrypted files from legacy plaintext ones:
@@ -11,6 +12,7 @@
 // the next save migrates them to the encrypted format.
 
 import fs from 'fs';
+import path from 'path';
 import { encryptBytes, decryptBytes, decryptSecretBytes, getEncryptionKey } from './encryption';
 
 /** Magic prefix marking an encrypted Jarvis database file. */
@@ -21,6 +23,11 @@ export const DB_FILE_FORMAT_VERSION = 1;
 const HEADER_LENGTH = DB_FILE_MAGIC.length + 1;
 /** IV (16) + auth tag (16): anything shorter was truncated, whatever the key. */
 const MIN_PAYLOAD_LENGTH = 32;
+
+/** The README store sits next to the main database so the app and the MCP server both find it. */
+export function getReadmeDbPath(mainDbPath: string): string {
+  return path.join(path.dirname(mainDbPath), 'jarvis-readmes.db');
+}
 
 /** The file was written in a format version this build does not understand. */
 export class DbFormatVersionError extends Error {}

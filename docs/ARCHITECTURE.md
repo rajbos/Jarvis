@@ -479,7 +479,7 @@ Jarvis uses [`sql.js`](https://github.com/sql-js/sql.js) (SQLite compiled to Web
 |--------|---------|
 | **Engine** | `sql.js` (in-memory SQLite, serialized to a file) |
 | **Location** | `%APPDATA%\Jarvis\jarvis.db` (config directory overridable with `JARVIS_CONFIG_DIR`) |
-| **At-rest encryption** | Whole-file AES-256-GCM under `getEncryptionKey()` (`src/storage/db-file.ts`): saves write `'JARVISDB'` + format-version byte + IV + ciphertext + auth tag via `writeFileAtomic()`; opens sniff the magic header and decrypt in memory (legacy plaintext files load as-is and are migrated on the next save; a decrypt failure throws and leaves the file intact). The file-index DB (`jarvis-index.db`) uses the same format |
+| **At-rest encryption** | Whole-file AES-256-GCM under `getEncryptionKey()` (`src/storage/db-file.ts`): saves write `'JARVISDB'` + format-version byte + IV + ciphertext + auth tag via `writeFileAtomic()`; opens sniff the magic header and decrypt in memory (legacy plaintext files load as-is and are migrated on the next save; a decrypt failure throws and leaves the file intact). The file-index DB (`jarvis-index.db`) and the README store (`jarvis-readmes.db`) use the same format |
 | **Schema** | Base schema in `src/storage/schema.ts` (`getSchema()`); forward-only migrations in `initializeSchema()` in `src/storage/database.ts`, tracked with `PRAGMA user_version` |
 | **Current version** | `LATEST_SCHEMA_VERSION = 31` |
 | **Tests** | `createMemoryDatabase()` provides an in-memory database |

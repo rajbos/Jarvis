@@ -13,6 +13,9 @@ import { checkClaudeTokenValidity } from '../plugins/claude/handler';
 import { getWebhookRelayConfig } from '../agent/config';
 import { listedPrsChanged, pollWebhookRelay, takeChangedPrs } from '../services/webhook-relay';
 import { runReadmeBatch } from '../services/github-repo-catalog';
+import { moveReadmesToStore } from '../services/readme-store';
+import { getDatabasePath } from '../storage/database';
+import { getReadmeDbPath } from '../storage/db-file';
 import { runSecretsBatch } from '../services/github-secrets';
 import { loadGitHubPat } from '../services/github-oauth';
 import { accessForPrimary } from '../services/github-repo-access';
@@ -48,6 +51,8 @@ export const ACTIVE_SESSIONS_INITIAL_DELAY_MS = 20_000;
 export const ACTIVE_SESSIONS_INTERVAL_MS = 2 * 60 * 1000;
 export const REPO_CATALOG_INITIAL_DELAY_MS = 120_000;
 export const REPO_CATALOG_INTERVAL_MS = 60 * 1000;
+export const README_STORE_INITIAL_DELAY_MS = 150_000;
+export const README_STORE_INTERVAL_MS = 60 * 60 * 1000;
 export const SECRETS_SCAN_INITIAL_DELAY_MS = 180_000;
 export const SECRETS_SCAN_INTERVAL_MS = 5 * 60 * 1000;
 export const BROWSER_SKILLS_INITIAL_DELAY_MS = 60_000;
@@ -213,6 +218,20 @@ export function createBackgroundTaskScheduler(
     run: async () => {
       const result = await runReadmeBatch(db);
       return { ...result };
+    },
+  });
+
+  // Move the README excerpts loaded above out of the main database. Hourly,
+  // because each move rewrites the whole README store.
+  registerTask(taskScheduler, getWindow, {
+    id: 'readme-store-move',
+    label: 'README store update',
+    initialDelayMs: README_STORE_INITIAL_DELAY_MS,
+    intervalMs: README_STORE_INTERVAL_MS,
+    run: async () => {
+      const dbPath = getDatabasePath();
+      if (!dbPath) return { skipped: true, reason: 'Database path unknown' };
+      return { ...(await moveReadmesToStore(db, getReadmeDbPath(dbPath))) };
     },
   });
 

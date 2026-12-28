@@ -54,6 +54,7 @@ import {
   type TriageResult,
 } from './tools/triage.js';
 import { openIndexSnapshot, INDEX_DB_PATH } from './index-db.js';
+import { openReadmeSnapshot } from './readme-db.js';
 import { describeIndex, searchLocalFiles, semanticSearchFiles } from './tools/files.js';
 import { checkOllama, embedTexts, pickEmbedModel } from '../services/ollama.js';
 import { setLogLevel } from '../services/logger.js';
@@ -319,7 +320,7 @@ server.registerTool(
   },
   async ({ query, limitPerSource }: { query: string; limitPerSource?: number }) => {
     const db = await openSnapshot();
-    const base = findAnywhere(db, query, limitPerSource ?? 10);
+    const base = findAnywhere(db, query, limitPerSource ?? 10, await openReadmeSnapshot());
     const files = searchLocalFiles(await openIndexSnapshot(), query, { limit: limitPerSource ?? 10 });
     const result = { ...base, fileIndexAvailable: files.indexAvailable, files: files.hits };
     const total = result.repos.length + result.localRepos.length + result.notifications.length + result.files.length;
@@ -437,7 +438,12 @@ server.registerTool(
   },
   async ({ query, owner, roles, includeArchived, limit }: { query: string; owner?: string; roles?: RepoRole[]; includeArchived?: boolean; limit?: number }) => {
     const db = await openSnapshot();
-    const repos = searchGitHubRepos(db, query, { owner, roles, includeArchived: includeArchived ?? false, limit: limit ?? 20 });
+    const repos = searchGitHubRepos(
+      db,
+      query,
+      { owner, roles, includeArchived: includeArchived ?? false, limit: limit ?? 20 },
+      await openReadmeSnapshot(),
+    );
     if (repos.length === 0) {
       return { content: [{ type: 'text' as const, text: `No cached repos match "${query}".` }] };
     }
