@@ -107,8 +107,15 @@ const SHOTS: Shot[] = [
     open: { responses: { getActiveSessions: NO_SESSIONS_SNAPSHOT } },
   },
   {
-    name: 'agent-sessions-aoe-merged', view: 'index', tab: /Agent Sessions/, waitFor: ['+1 hidden', '1 merged hidden'],
-    open: { responses: { getActiveSessions: MERGED_AOE_SNAPSHOT } },
+    name: 'setup-aoe-merged', view: 'index', tab: /Setup/, waitFor: ['4 sessions, 1 merged on', 'Connected: 4 sessions, 1 merged'],
+    prepare: async (page) => { await openAoe(page); await page.getByRole('button', { name: 'Test connection' }).click(); },
+    open: {
+      responses: {
+        getActiveSessions: MERGED_AOE_SNAPSHOT,
+        getAoeStatus: { state: 'connected', url: 'http://10.0.0.4:8090', hasToken: true, sessionCount: 4 },
+        testAoeConnection: { state: 'connected', sessionCount: 4 },
+      },
+    },
   },
   {
     name: 'agent-sessions-aoe-start', view: 'index', tab: /Agent Sessions/, waitFor: ['Start VM', 'Azure could not start'],

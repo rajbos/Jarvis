@@ -72,6 +72,7 @@ import type {
   SecretsScanProgress,
   Group,
   GitHubRateLimit,
+  ActiveSessionsSnapshot,
   AoeStatus,
   IpcErrorResponse,
   ClaudeStatus,
@@ -176,6 +177,8 @@ function App() {
   const [aoeStatus, setAoeStatus] = useState<AoeStatus | null>(null);
   const [aoeStatusError, setAoeStatusError] = useState<string | null>(null);
   const [showAoePanel, setShowAoePanel] = useState(false);
+  // From the last sweep, for the session count on the setup card.
+  const [aoeMergedCount, setAoeMergedCount] = useState(0);
   // A status that was asked for before a save must not replace the one the save returned.
   const aoeStatusRequest = useRef(0);
   // Copilot AI credit usage (refreshed by the main-process background task)
@@ -1058,6 +1061,18 @@ function App() {
     else applyAoeStatus(result);
   };
 
+  useEffect(() => {
+    let cancelled = false;
+    const apply = (snapshot: ActiveSessionsSnapshot) => {
+      if (!cancelled) setAoeMergedCount(snapshot.entries.filter((e) => e.session.origin === 'aoe' && e.verdict === 'merged').length);
+    };
+    const unsubscribe = window.jarvis.onActiveSessionsUpdated(apply);
+    window.jarvis.getActiveSessions()
+      .then((cached) => { if (cached && !isIpcError(cached)) apply(cached); })
+      .catch(() => undefined); // The next sweep brings it.
+    return () => { cancelled = true; unsubscribe(); };
+  }, []);
+
   // Asked again whenever the tab opens: the machine may have been turned on or off since.
   useEffect(() => {
     if (activeTab === 'setup') void refreshAoeStatus();
@@ -1508,11 +1523,11 @@ function App() {
 
       <div class="ollama-layout">
         <div class="ollama-step-wrapper">
-          <AoeStep status={aoeStatus} error={aoeStatusError} open={showAoePanel} onToggle={handleAoeToggle} />
+          <AoeStep status={aoeStatus} error={aoeStatusError} mergedCount={aoeMergedCount} open={showAoePanel} onToggle={handleAoeToggle} />
         </div>
         {showAoePanel && (aoeStatus || aoeStatusError) && (
           <ErrorBoundary key="aoe" label="Agent of Empires" onClose={() => setShowAoePanel(false)}>
-            <AoePanel status={aoeStatus} onStatus={applyAoeStatus} start={aoeStart} onClose={() => setShowAoePanel(false)} />
+            <AoePanel status={aoeStatus} onStatus={applyAoeStatus} start={aoeStart} mergedCount={aoeMergedCount} onClose={() => setShowAoePanel(false)} />
           </ErrorBoundary>
         )}
       </div>
