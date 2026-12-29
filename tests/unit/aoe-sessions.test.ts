@@ -52,6 +52,13 @@ describe('discoverAoeSessions', () => {
     });
   });
 
+  it('keeps an http(s) session url and drops any other scheme', async () => {
+    answer.body = list({ ...row, url: 'https://aoe.example.com/s/1' }, { ...row, id: 'abcdef0123456789', url: 'javascript:alert(1)' });
+    const { sessions } = await discoverAoeSessions(config, store);
+    expect(sessions[0].aoeUrl).toBe('https://aoe.example.com/s/1');
+    expect(sessions[1].aoeUrl).toBeUndefined();
+  });
+
   it.each([
     ['running', 'working', false], ['starting', 'working', false], ['waiting', 'waiting_for_user', false],
     ['stopped', 'idle', true], ['error', 'failed', false], ['something-new', 'unknown', false],

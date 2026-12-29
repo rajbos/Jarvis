@@ -186,6 +186,11 @@ function SessionActions({ entry }: { entry: ActiveSessionEntry }) {
           {busy === 'open' ? 'Opening…' : '↗ Open session'}
         </button>
       )}
+      {entry.session.origin === 'aoe' && entry.session.aoeUrl && (
+        <button class="as-action" title="Open this session in Agent of Empires" onClick={() => openUrl(entry.session.aoeUrl!)}>
+          ↗ Open in aoe
+        </button>
+      )}
       {entry.session.steerable && (
         <button
           class="as-action"

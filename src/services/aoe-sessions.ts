@@ -52,6 +52,8 @@ const sessionSchema = z.object({
   pullRequest: z.object({ repository: z.string().regex(/^[^/\s]+\/[^/\s]+$/), number: z.number().int().positive() }).nullish().catch(null),
   createdAt: text,
   updatedAt: text,
+  /** Optional address that opens the session in aoe; anything but http(s) is dropped. */
+  url: z.string().url().refine((u) => /^https?:\/\//i.test(u)).nullish().catch(null),
 });
 
 const listSchema = z.object({ version: z.literal(1), sessions: z.array(sessionSchema) });
@@ -94,6 +96,7 @@ function toSession(row: AoeSession, offline: boolean): ActiveAgentSession {
     updatedAt: row.updatedAt,
     linkedPr: row.pullRequest ? { repoFullName: row.pullRequest.repository, number: row.pullRequest.number } : null,
     steerable: activity === 'idle',
+    ...(row.url ? { aoeUrl: row.url } : {}),
     ...(offline ? { offline: true } : {}),
   };
 }
