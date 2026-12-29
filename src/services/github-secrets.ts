@@ -65,13 +65,19 @@ export function isOrgSecretScanOn(org: {
 }
 
 /** true = always scan, false = never, null = automatic (by repo count). */
-export function setOrgSecretScan(db: SqlJsDatabase, orgLogin: string, enabled: boolean | null): void {
+export function setOrgSecretScan(
+  db: SqlJsDatabase,
+  orgLogin: string,
+  enabled: boolean | null,
+  ownerLogin?: string | null,
+): void {
   db.run('UPDATE github_orgs SET secret_scan_enabled = ? WHERE LOWER(login) = LOWER(?)', [
     enabled === null ? null : enabled ? 1 : 0,
     orgLogin,
   ]);
   // Legacy org favorites meant "always"; the org setting replaces them.
   db.run(`DELETE FROM secret_scan_favorites WHERE target_type = 'org' AND LOWER(target_name) = LOWER(?)`, [orgLogin]);
+  pruneIneligibleRepoSecrets(db, ownerLogin);
   saveDatabase();
 }
 
@@ -118,6 +124,49 @@ function countRepos(db: SqlJsDatabase, where: string, ownerLogin: string | null 
   } finally {
     stmt.free();
   }
+}
+
+/**
+ * Removes stored secret names (and the scan markers) of repos that are no longer in
+ * scan scope, e.g. after a favorite was removed or an org was switched off.
+ * Does not save the database: callers do. Returns the number of repos cleaned.
+ */
+export function pruneIneligibleRepoSecrets(
+  db: SqlJsDatabase,
+  ownerLogin?: string | null,
+  alsoRepoFullName?: string,
+): number {
+  // Without a known owner, personal repos can't be told apart from other loose repos:
+  // leave those be, except the one named explicitly (a just-removed favorite).
+  const scope = ownerLogin
+    ? ''
+    : alsoRepoFullName
+      ? ' AND (r.org_id IS NOT NULL OR r.full_name = ?)'
+      : ' AND r.org_id IS NOT NULL';
+  const ineligible = `SELECT r.id ${FROM_REPOS} WHERE COALESCE(${ELIGIBLE_WHERE}, 0) = 0${scope}`;
+  const params = [ownerPrefix(ownerLogin), ...(scope.includes('= ?') ? [alsoRepoFullName as string] : [])];
+  const stmt = db.prepare(
+    `SELECT COUNT(*) AS n FROM github_repos WHERE id IN (${ineligible})
+     AND (secrets_scanned_at IS NOT NULL OR secrets_scan_status IS NOT NULL
+       OR id IN (SELECT github_repo_id FROM repo_secrets))`,
+  );
+  let n: number;
+  try {
+    stmt.bind(params);
+    stmt.step();
+    n = (stmt.getAsObject() as { n: number }).n;
+  } finally {
+    stmt.free();
+  }
+  if (n === 0) return 0;
+  db.run(`DELETE FROM repo_secrets WHERE github_repo_id IN (${ineligible})`, params);
+  db.run(
+    `UPDATE github_repos SET secrets_scanned_at = NULL, secrets_scan_status = NULL
+     WHERE id IN (${ineligible})`,
+    params,
+  );
+  logger.info(`[Secrets] Cleared stored secret names of ${n} repo(s) that left scan scope`);
+  return n;
 }
 
 export function countReposNeedingSecretsScan(db: SqlJsDatabase, ownerLogin?: string | null): number {
@@ -319,8 +368,9 @@ export function addSecretFavorite(db: SqlJsDatabase, targetType: 'org' | 'repo',
   saveDatabase();
 }
 
-export function removeSecretFavorite(db: SqlJsDatabase, targetName: string): void {
+export function removeSecretFavorite(db: SqlJsDatabase, targetName: string, ownerLogin?: string | null): void {
   db.run(`DELETE FROM secret_scan_favorites WHERE target_name = ?`, [targetName]);
+  pruneIneligibleRepoSecrets(db, ownerLogin, targetName);
   saveDatabase();
 }
 

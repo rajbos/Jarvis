@@ -13,7 +13,7 @@ import {
 
 import { currentApiBase, currentHostContext, hostKey } from './github-host';
 import { recordRepoVisibility } from './github-repo-visibility';
-import { isOrgSecretScanOn } from './github-secrets';
+import { isOrgSecretScanOn, pruneIneligibleRepoSecrets } from './github-secrets';
 import { githubRequest } from './github-api';
 const PER_PAGE = 100;
 const CALLS_PER_BATCH = 500;
@@ -424,6 +424,8 @@ async function fetchOrgRepos(
 
 export function setOrgDiscoveryEnabled(db: SqlJsDatabase, orgLogin: string, enabled: boolean): void {
   db.run('UPDATE github_orgs SET discovery_enabled = ? WHERE login = ?', [enabled ? 1 : 0, orgLogin]);
+  // Repos that were only in secrets-scan scope through this org lose their stored secret names.
+  if (!enabled) pruneIneligibleRepoSecrets(db);
 }
 
 function getConfigValue(db: SqlJsDatabase, key: string): string | null {
