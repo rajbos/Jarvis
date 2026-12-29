@@ -63,11 +63,43 @@ While the API does not answer, the card and **Agent Sessions** then have a **Sta
 without a VM). It starts the VM, connects the VPN and waits until the API answers. This only happens on a
 click, because a running VM costs money. Jarvis does not turn the VM off again.
 
-- **Azure:** Jarvis asks the Azure CLI for a short-lived token and calls the Azure REST API with it. It stores
-  no Azure credentials. Install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) and run
+- **Azure:** Jarvis asks the Azure CLI for a short-lived token and calls the Azure REST API with it. The token
+  stays in memory until shortly before it expires; Jarvis writes no Azure credentials to disk. Install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) and run
   `az login` once, with an account that may start the VM.
 - **VPN:** Jarvis dials with Windows' `rasdial.exe`. The connection must work without a password prompt, for
   example with a certificate or saved credentials.
+
+## VM status and costs
+
+With an Azure VM set up, the status bar at the bottom has a badge with its power state. It comes from Azure, not
+from the machine, so it also works while the VM or the VPN is off. Jarvis reads it every 5 minutes, and every
+15 seconds while it is changing.
+
+| Badge | Meaning |
+|-------|---------|
+| VM running | Running |
+| VM starting, VM stopping | Changing |
+| VM off | Deallocated: Azure does not charge for compute. A disk or public IP can still cost money |
+| VM stopped | Turned off from inside. It is not deallocated, so Azure still charges for it |
+| VM – | The state could not be read; hover to see why |
+
+Hover the badge for the costs of the last 7 days (UTC): per day and per resource in the **resource group** of the
+VM, with a total per day, in the currency Azure returns. A dash means that Azure reported nothing for that day.
+Days with a `*` can still go up, because
+[Azure can take up to 72 hours](https://learn.microsoft.com/azure/cost-management-billing/costs/understand-cost-mgt-data)
+to report costs. These are the amounts Azure reports, never an estimate by Jarvis.
+
+- **Source:** the [Cost Management Query API](https://learn.microsoft.com/rest/api/cost-management/query/usage),
+  with the same Azure CLI sign-in as above.
+- **Permission:** Reader on the VM for the state, and
+  [Cost Management Reader](https://learn.microsoft.com/azure/cost-management-billing/costs/assign-access-acm-data)
+  on the resource group for the costs. Some agreements also have a setting that lets users see charges.
+- **How often:** Jarvis asks for costs on hover, and then keeps them for 6 hours in memory.
+  [Azure limits these queries](https://learn.microsoft.com/azure/cost-management-billing/costs/manage-automation)
+  and refreshes the data every 4 hours at most. After a failure Jarvis waits before it asks again, as long as
+  Azure says when it is throttled. The flyout shows from when.
+
+This part only reads. It never starts or stops the VM.
 
 ## The API
 

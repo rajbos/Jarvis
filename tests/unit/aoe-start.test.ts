@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { parseStartTarget, startAoeMachine, type AoeStartDeps, type ProcessResult } from '../../src/services/aoe-start';
+import { parseStartTarget, startAoeMachine, type AoeStartDeps } from '../../src/services/aoe-start';
+import { createAzureClient, type AzureDeps } from '../../src/services/azure';
+import type { ProcessResult } from '../../src/services/process-launch';
 import type { AoeConnection } from '../../src/plugins/types';
 
 const SUBSCRIPTION = '00000000-0000-0000-0000-000000000000';
@@ -19,18 +21,22 @@ function setup(answers: Array<Response | Error> = [], checks: AoeConnection['sta
   let time = 0;
   const steps: string[] = [];
   const requests: string[] = [];
-  const deps = {
-    runAz: vi.fn<AoeStartDeps['runAz']>(async () => done(0, JSON.stringify({ accessToken: TOKEN }))),
-    runRasdial: vi.fn<AoeStartDeps['runRasdial']>(async () => done(0)),
+  const azureDeps = {
+    runAz: vi.fn<AzureDeps['runAz']>(async () => done(0, JSON.stringify({ accessToken: TOKEN }))),
     fetch: vi.fn<typeof fetch>(async (url, init) => {
       requests.push(`${init?.method} ${String(url).replace(ARM, '').replace(VM, '')}`);
       const answer = answers.length > 1 ? answers.shift()! : answers[0];
       if (answer instanceof Error) throw answer;
       return answer.clone();
     }),
+    now: () => time,
+  } satisfies AzureDeps;
+  const deps = {
+    ...azureDeps,
+    azure: createAzureClient(azureDeps),
+    runRasdial: vi.fn<AoeStartDeps['runRasdial']>(async () => done(0)),
     check: vi.fn(async (): Promise<AoeConnection> => ({ state: checks.length > 1 ? checks.shift()! : checks[0] })),
     sleep: vi.fn(async (ms: number) => { time += ms; }),
-    now: () => time,
   } satisfies AoeStartDeps;
   const start = (target: { vm?: string; vpn?: string }) =>
     startAoeMachine(config, { vm: target.vm ?? null, vpn: target.vpn ?? null }, (step) => steps.push(step), deps);

@@ -343,6 +343,59 @@ describe('main window — Agent of Empires setup', () => {
   });
 });
 
+describe('main window — Agent of Empires VM badge', () => {
+  const badge = (page: Page) => page.locator('.bg-status-aoe-vm');
+
+  it('shows the power state, and asks for the costs only on hover', async () => {
+    const view = await harness.open('index');
+    await expect.poll(() => badge(view.page).locator('.bg-status-rate-limit').innerText()).toContain('VM running');
+    const costCalls = async () => (await view.calls('getAoeVmCosts')).length;
+    expect(await costCalls()).toBe(0);
+    await badge(view.page).hover();
+    await expect.poll(() => badge(view.page).locator('tfoot').innerText()).toContain('21.10');
+    expect(await badge(view.page).locator('tbody tr').count()).toBe(3);
+    expect(await badge(view.page).locator('.bg-status-claude-pop').innerText()).toContain('72 hours');
+    expect(await costCalls()).toBe(1);
+    await expectCleanRender(view);
+  });
+
+  it('keeps the flyout inside a narrow window', async () => {
+    const view = await harness.open('index', { viewport: { width: 1000, height: 700 } });
+    await badge(view.page).hover();
+    await expect.poll(() => badge(view.page).locator('tfoot').innerText()).toContain('21.10');
+    const box = await badge(view.page).locator('.bg-status-claude-pop').boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(1000);
+  });
+
+  it('is not there without a VM', async () => {
+    const view = await harness.open('index', { responses: { getAoeVmStatus: null } });
+    await expect.poll(() => view.page.locator('.bg-status-copilot').count()).toBe(1);
+    await expect.poll(async () => (await view.calls('getAoeVmStatus')).length).toBeGreaterThan(0);
+    expect(await badge(view.page).count()).toBe(0);
+  });
+
+  it('keeps the power state when the costs cannot be read', async () => {
+    const view = await harness.open('index', { responses: { getAoeVmCosts: { ok: false, error: 'fixture failure' } } });
+    await badge(view.page).hover();
+    await expect.poll(() => badge(view.page).locator('.bg-status-claude-pop').innerText()).toContain('Costs: fixture failure');
+    expect(await badge(view.page).locator('.bg-status-rate-limit').innerText()).toContain('VM running');
+  });
+
+  it('says so when there are no costs yet, and when the power state cannot be read', async () => {
+    const view = await harness.open('index', {
+      responses: {
+        getAoeVmStatus: { name: 'vm-example', power: null, error: 'Run "az login"', checkedAt: '2030-01-16T12:00:00.000Z' },
+        getAoeVmCosts: { days: [{ date: '2030-01-16', incomplete: true }], tables: [], fetchedAt: '2030-01-16T12:00:00.000Z' },
+      },
+    });
+    await badge(view.page).hover();
+    const flyout = badge(view.page).locator('.bg-status-claude-pop');
+    await expect.poll(() => flyout.innerText()).toContain('no costs for the last');
+    expect(await flyout.innerText()).toContain('Run "az login"');
+  });
+});
+
 describe('main window — Copilot flyout', () => {
   it('stacks the other accounts below the primary one', async () => {
     const view = await harness.open('index');

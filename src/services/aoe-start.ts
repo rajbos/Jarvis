@@ -7,13 +7,12 @@
 // Azure CLI, so Jarvis keeps no Azure credentials. The VPN is dialled with
 // rasdial.exe, which uses the certificate or credentials Windows stored for it.
 
-import { execFile } from 'node:child_process';
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AoeConnection, AoeStartStep } from '../plugins/types';
 import { checkAoeConnection, type AoeConfig } from './aoe-sessions';
+import { ARM, armError, azure, COMPUTE_API_VERSION, parseVmId, readPowerState, type AzureClient } from './azure';
 import { logger } from './logger';
-import { buildCmdCommandLine } from './process-launch';
+import { runProcess, type ProcessResult } from './process-launch';
 
 /** What there is to start. At least one of the two is set. */
 export interface AoeStartTarget {
@@ -23,28 +22,15 @@ export interface AoeStartTarget {
   vpn: string | null;
 }
 
-export interface ProcessResult {
-  /** null when the program did not start or was stopped after the timeout. */
-  code: number | null;
-  stdout: string;
-  stderr: string;
-}
-
 /** Everything that reaches outside this process; replaced in tests. */
 export interface AoeStartDeps {
-  /** Runs the Azure CLI, or returns null when it is not installed. */
-  runAz: (args: string[]) => Promise<ProcessResult | null>;
+  azure: AzureClient;
   runRasdial: (args: string[]) => Promise<ProcessResult>;
-  fetch: typeof fetch;
   check: (config: AoeConfig) => Promise<AoeConnection>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
 }
 
-const ARM = 'https://management.azure.com';
-const API_VERSION = '2024-07-01';
-const REQUEST_TIMEOUT_MS = 30_000;
-const PROCESS_TIMEOUT_MS = 90_000;
 const POLL_MS = 5_000;
 const VM_TIMEOUT_MS = 6 * 60_000;
 /** The machine has just booted, so its services may need a moment. */
@@ -55,13 +41,11 @@ const RAS_NOT_IN_PHONEBOOK = 623;
 /** rasdial: no certificate that can be used with this connection. */
 const RAS_NO_CERTIFICATE = 798;
 
-const VM_ID = /^\/subscriptions\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/resourceGroups\/[\w.()-]{1,90}\/providers\/Microsoft\.Compute\/virtualMachines\/[\w.-]{1,64}$/i;
-
 /** Checks what was typed or found in config.json. Null when there is nothing to start; throws a message for the user. */
 export function parseStartTarget(vmInput: string | undefined, vpnInput: string | undefined): AoeStartTarget | null {
   const vm = vmInput?.trim() || null;
   const vpn = vpnInput?.trim() || null;
-  if (vm && !(VM_ID.test(vm) && !/\/\.{1,2}(\/|$)/.test(vm))) {
+  if (vm && !parseVmId(vm)) {
     throw new Error('The Azure VM must be a resource ID: /subscriptions/…/resourceGroups/…/providers/Microsoft.Compute/virtualMachines/…');
   }
   // A leading slash would make it an option of rasdial.
@@ -69,37 +53,9 @@ export function parseStartTarget(vmInput: string | undefined, vpnInput: string |
   return vm || vpn ? { vm, vpn } : null;
 }
 
-function run(file: string, args: string[], options: { windowsVerbatimArguments?: boolean } = {}): Promise<ProcessResult> {
-  return new Promise((resolve) => {
-    const child = execFile(file, args, { ...options, timeout: PROCESS_TIMEOUT_MS, windowsHide: true }, (err, stdout, stderr) => {
-      const code = err ? (typeof err.code === 'number' ? err.code : null) : 0;
-      resolve({ code, stdout, stderr });
-    });
-    // Neither program may wait for an answer that nobody can type.
-    child.stdin?.end();
-  });
-}
-
-function findAzCmd(): string | null {
-  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
-    const file = path.join(dir.replace(/^"|"$/g, ''), 'az.cmd');
-    if (path.isAbsolute(file) && fs.existsSync(file)) return file;
-  }
-  return null;
-}
-
-async function runAz(args: string[]): Promise<ProcessResult | null> {
-  const az = findAzCmd();
-  if (!az) return null;
-  // On Windows the Azure CLI is a .cmd file, which only cmd.exe can start.
-  const comspec = process.env.ComSpec ?? process.env.COMSPEC ?? 'cmd.exe';
-  return run(comspec, ['/d', '/s', '/c', `"${buildCmdCommandLine(az, args)}"`], { windowsVerbatimArguments: true });
-}
-
 const DEFAULT_DEPS: AoeStartDeps = {
-  runAz,
-  runRasdial: (args) => run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'rasdial.exe'), args),
-  fetch: (...args) => fetch(...args),
+  azure,
+  runRasdial: (args) => runProcess(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'rasdial.exe'), args),
   check: checkAoeConnection,
   sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
   now: Date.now,
@@ -107,68 +63,24 @@ const DEFAULT_DEPS: AoeStartDeps = {
 
 // ── Azure ─────────────────────────────────────────────────────────────────────
 
-async function azureToken(subscription: string, deps: AoeStartDeps): Promise<string> {
-  const result = await deps.runAz(['account', 'get-access-token', '--subscription', subscription, '--resource', `${ARM}/`, '--output', 'json', '--only-show-errors']);
-  if (!result) throw new Error('The Azure CLI is not installed. Jarvis uses its sign-in to start the VM.');
-  if (result.code === 0) {
-    try {
-      const { accessToken } = JSON.parse(result.stdout) as { accessToken?: unknown };
-      if (typeof accessToken === 'string' && accessToken) return accessToken;
-    } catch { /* reported below, without the output: it may hold the token */ }
-  }
-  logger.warn(`[AoeStart] the Azure CLI gave no token (exit code ${result.code})`);
-  throw new Error('The Azure CLI is not signed in for this subscription. Run "az login" in a terminal and try again.');
-}
-
-function armError(body: unknown): { code: string; message: string } {
-  const error = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error;
-  return {
-    code: typeof error?.code === 'string' ? error.code : '',
-    message: typeof error?.message === 'string' ? error.message.split('\n')[0].slice(0, 300) : '',
-  };
-}
-
 async function startVm(vm: string, deps: AoeStartDeps): Promise<void> {
-  const token = await azureToken(VM_ID.exec(vm)![1], deps);
   const deadline = deps.now() + VM_TIMEOUT_MS;
-
-  const call = async (url: string, method = 'GET'): Promise<{ response: Response; body: unknown }> => {
-    let response: Response;
-    try {
-      response = await deps.fetch(url, {
-        method,
-        headers: { Authorization: `Bearer ${token}` },
-        // A redirect would send the token somewhere else.
-        redirect: 'error',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-    } catch {
-      throw new Error('Azure did not answer. Is this computer online?');
-    }
-    const body: unknown = await response.json().catch(() => null);
-    if (response.ok || response.status === 409) return { response, body };
-    const { code, message } = armError(body);
-    if (response.status === 403) throw new Error('Your Azure account may not start this VM.');
-    if (response.status === 404) throw new Error('Azure does not know this VM. Check the resource ID.');
-    throw new Error(`Azure answered HTTP ${response.status}${code ? ` (${code})` : ''}${message ? `: ${message}` : ''}`);
-  };
+  const forbidden = 'Your Azure account may not start this VM.';
+  const call = (url: string, method: 'GET' | 'POST' = 'GET') => deps.azure.request(parseVmId(vm)!.subscription, url, {
+    method, forbidden, notFound: 'Azure does not know this VM. Check the resource ID.',
+  });
   const waitOrGiveUp = async (): Promise<void> => {
     if (deps.now() >= deadline) throw new Error('The VM did not start in time. Look at it in the Azure portal.');
     await deps.sleep(POLL_MS);
   };
-  const powerState = async (): Promise<string> => {
-    const { body } = await call(`${ARM}${vm}/instanceView?api-version=${API_VERSION}`);
-    const statuses = (body as { statuses?: Array<{ code?: unknown }> } | null)?.statuses;
-    const power = Array.isArray(statuses) ? statuses.map((s) => String(s?.code)).find((c) => c.startsWith('PowerState/')) : undefined;
-    return power?.slice('PowerState/'.length) ?? 'unknown';
-  };
+  const powerState = () => readPowerState(vm, deps.azure, forbidden);
 
   if (await powerState() === 'running') return;
 
   // Azure refuses a start (409) while the VM is still being turned off.
   let started: Response;
   for (;;) {
-    const { response, body } = await call(`${ARM}${vm}/start?api-version=${API_VERSION}`, 'POST');
+    const { response, body } = await call(`${ARM}${vm}/start?api-version=${COMPUTE_API_VERSION}`, 'POST');
     if (response.ok) {
       started = response;
       break;

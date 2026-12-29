@@ -9,9 +9,10 @@ import { safeHandle, safeHandleValidated, safeSend } from '../ipc-utils';
 import { clearAoeConfig, getAoeConfig, getAoeSettings, resolveAoeInput, saveAoeConfig } from '../../agent/config';
 import { checkAoeConnection, type AoeConfig, type AoeSessionStore } from '../../services/aoe-sessions';
 import { parseStartTarget, startAoeMachine, type AoeStartTarget } from '../../services/aoe-start';
+import { createAoeVmReader } from '../../services/aoe-vm';
 import { logger } from '../../services/logger';
 import { getConfigValue, saveDatabase, setConfigValue } from '../../storage/database';
-import type { AoeConnection, AoeStatus } from '../types';
+import type { AoeConnection, AoeStatus, AoeVmCosts, AoeVmStatus } from '../types';
 
 /** Config row with the last list the Agent of Empires API sent. */
 const AOE_SESSIONS_KEY = 'aoe_sessions_v1';
@@ -53,6 +54,13 @@ export function aoeStartable(): 'vm' | 'vpn' | undefined {
   return vpn ? 'vpn' : undefined;
 }
 
+const vmReader = createAoeVmReader();
+
+/** The VM to report on, or null when none is set up. Throws for a value in config.json that is not valid. */
+function configuredVm(): string | null {
+  return parseStartTarget(getAoeSettings().vm, undefined)?.vm ?? null;
+}
+
 const inputSchema = z.tuple([z.string().max(2_000), z.string().max(8_000)]);
 const saveSchema = z.tuple([z.string().max(2_000), z.string().max(8_000), z.string().max(1_000), z.string().max(1_000)]);
 
@@ -85,6 +93,16 @@ export function registerAoeSetupHandlers(db: SqlJsDatabase, getWindow: () => Bro
     forgetSessions(db);
     refreshInBackground();
     return currentStatus();
+  });
+
+  // Both only read, from Azure: they also work while the VM or the VPN is off.
+  safeHandle('aoe:vm-status', async (): Promise<AoeVmStatus | null> => {
+    const vm = configuredVm();
+    return vm ? vmReader.status(vm) : null;
+  });
+  safeHandle('aoe:vm-costs', async (): Promise<AoeVmCosts | null> => {
+    const vm = configuredVm();
+    return vm ? vmReader.costs(vm) : null;
   });
 
   const start = async (): Promise<AoeStatus> => {

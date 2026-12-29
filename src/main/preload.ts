@@ -408,6 +408,8 @@ contextBridge.exposeInMainWorld('jarvis', {
   saveAoeSettings: (url: string, token: string, vm: string, vpn: string) => ipcRenderer.invoke('aoe:save', url, token, vm, vpn),
   disconnectAoe: () => ipcRenderer.invoke('aoe:disconnect'),
   startAoe: () => ipcRenderer.invoke('aoe:start'),
+  getAoeVmStatus: () => ipcRenderer.invoke('aoe:vm-status'),
+  getAoeVmCosts: () => ipcRenderer.invoke('aoe:vm-costs'),
   onAoeStartStep: (callback: (step: unknown) => void) => {
     const listener = (_event: unknown, step: unknown) => callback(step);
     ipcRenderer.on('aoe:start-step', listener);

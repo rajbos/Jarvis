@@ -227,6 +227,24 @@ const SHOTS: Shot[] = [
   },
   { name: 'dismissed', view: 'index', tab: /Dismissed/, waitFor: ['Auto-Dismissed Notifications', 'Bump fixture-lib from 0.9.0 to 1.0.0'] },
   {
+    name: 'aoe-vm-flyout', view: 'index', waitFor: ['VM running', 'Public IP', '21.10', 'up to 72 hours'],
+    prepare: (page) => page.locator('.bg-status-aoe-vm').hover(),
+  },
+  {
+    // The costs fail, the power state does not.
+    name: 'aoe-vm-flyout-no-permission', view: 'index', waitFor: ['VM off', 'Cost Management Reader'],
+    open: {
+      responses: {
+        getAoeVmStatus: { name: 'vm-example', power: 'deallocated', checkedAt: new Date(NOW).toISOString() },
+        getAoeVmCosts: {
+          days: [], tables: [], fetchedAt: null, retryAt: new Date(NOW + 600_000).toISOString(),
+          error: 'Your Azure account may not read these costs. It needs the Cost Management Reader role on the resource group of the VM.',
+        },
+      },
+    },
+    prepare: (page) => page.locator('.bg-status-aoe-vm').hover(),
+  },
+  {
     name: 'copilot-flyout', view: 'index', waitFor: ['By model', '@test-user-work'],
     prepare: (page) => page.locator('.bg-status-copilot').hover(),
   },

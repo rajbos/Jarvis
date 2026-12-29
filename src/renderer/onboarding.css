@@ -4774,6 +4774,83 @@ h5.ec-heading { font-size: 0.9375rem; }
   color: var(--text-muted);
 }
 
+/* ── Agent of Empires VM flyout ───────────────────────────────────────────── */
+/* A resource group can hold many resources: scroll instead of clipping at the top. */
+.bg-status-aoe-vm .bg-status-claude-pop {
+  max-height: calc(100vh - 4rem);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+/* Sentences wrap: only the table decides how wide the flyout is. */
+.bg-status-aoe-vm .bg-status-claude-error,
+.bg-status-aoe-vm .bg-status-claude-checked,
+.bg-aoe-vm-note {
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+  white-space: normal;
+}
+
+.bg-aoe-vm-head,
+.bg-aoe-vm-note {
+  padding: 0.35rem 0.85rem;
+  font-size: 0.875rem;
+}
+
+.bg-aoe-vm-head strong {
+  margin-right: 0.5rem;
+  color: var(--text-primary);
+}
+
+.bg-aoe-vm-note {
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
+
+.bg-aoe-vm-costs {
+  width: calc(100% - 1.7rem);
+  margin: 0 0.85rem;
+  border-collapse: collapse;
+  font-size: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bg-aoe-vm-costs th,
+.bg-aoe-vm-costs td {
+  padding: 0.3rem 0 0.3rem 1rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+  font-weight: 400;
+  text-align: right;
+}
+
+.bg-aoe-vm-costs th:first-child {
+  max-width: 18rem;
+  padding-left: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.bg-aoe-vm-costs thead th {
+  border-top: 0;
+  color: var(--text-muted);
+}
+
+.bg-aoe-vm-costs tbody th span {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.bg-aoe-vm-costs tfoot th,
+.bg-aoe-vm-costs tfoot td {
+  border-top-color: rgba(255, 255, 255, 0.25);
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
 .bg-status-claude:hover .bg-status-claude-pop,
 .bg-status-claude:focus-within .bg-status-claude-pop {
   display: block;

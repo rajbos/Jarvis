@@ -18,6 +18,8 @@ import type {
   BrowserSkillRun,
   ClaudeRateLimit,
   AoeStatus,
+  AoeVmCosts,
+  AoeVmStatus,
   ClaudeStatus,
   CopilotUsage,
   DashboardSummary,
@@ -636,6 +638,22 @@ export function createFixtures(now: number) {
   };
 
   const aoeStatus: AoeStatus = { state: 'connected', url: 'http://10.0.0.4:8090', hasToken: true, sessionCount: 1 };
+  const aoeVmStatus: AoeVmStatus = { name: 'vm-example', power: 'running', checkedAt: new Date(now).toISOString() };
+  // Made-up amounts. The last day has no costs yet.
+  const vmDays = Array.from({ length: 7 }, (_, i) => new Date(now - (6 - i) * DAY).toISOString().slice(0, 10));
+  const aoeVmCosts: AoeVmCosts = {
+    days: vmDays.map((date, i) => ({ date, incomplete: i >= 3 })),
+    tables: [{
+      currency: 'EUR',
+      resources: [
+        { kind: 'VM', name: 'vm-example', costs: [10, 20, 0, 10, 20, 5, null] },
+        { kind: 'Disk', name: 'disk-example', costs: [1, 1, 1, 1, 1, 0.5, null] },
+        { kind: 'Public IP', name: 'ip-example', costs: [0.1, 0.1, 0.1, 0.1, 0.1, 0.001, null] },
+      ],
+      totals: [11.1, 21.1, 1.1, 11.1, 21.1, 5.501, null],
+    }],
+    fetchedAt: new Date(now).toISOString(),
+  };
   const claudeStatus: ClaudeStatus = { connected: true, subscriptionType: 'pro', source: 'stored', expiresAt: now + 7 * DAY };
   const claudeRateLimit: ClaudeRateLimit = {
     configured: true,
@@ -952,7 +970,7 @@ export function createFixtures(now: number) {
     ruddrHoursWeek, ruddrHoursSummary,
     localRepos, pruneCandidates, notifications, notificationCounts, digest, localSemanticSearch, localFileSearch,
     orgs, reposByOrg, scanFolders, dashboard, ciHealth,
-    workflowSummary, groups, groupDetails, ruddrBudget, secrets, ollama, rateLimit, usageStored, aoeStatus, claudeStatus,
+    workflowSummary, groups, groupDetails, ruddrBudget, secrets, ollama, rateLimit, usageStored, aoeStatus, aoeVmStatus, aoeVmCosts, claudeStatus,
     claudeRateLimit, copilotUsage, githubAccounts, githubAccountsUsage, activeSessions, autoDismissLog, autoDismissStats, backgroundTasks,
     browserSkills, browserRuns, agents, onedriveRoots, localIndexStatus, mcpConfig,
   };

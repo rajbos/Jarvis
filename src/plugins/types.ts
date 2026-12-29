@@ -1160,6 +1160,30 @@ export interface AoeStatus extends Omit<AoeConnection, 'state'> {
   /** Windows VPN connection that Jarvis may connect. */
   vpn?: string;
 }
+/** The Azure VM of Agent of Empires, for the status bar. */
+export interface AoeVmStatus {
+  name: string;
+  /** Power state as Azure names it (`running`, `deallocated`, …); null when it could not be read. */
+  power: string | null;
+  error?: string;
+  checkedAt: string;
+}
+/** Costs in one currency. The lists follow `AoeVmCosts.days`; null means that Azure reported nothing for that day. */
+export interface AoeVmCostTable {
+  currency: string;
+  resources: Array<{ kind: string; name: string; costs: Array<number | null> }>;
+  totals: Array<number | null>;
+}
+/** Daily costs of the VM's resource group. With an error, the tables hold the last known costs, if any. */
+export interface AoeVmCosts {
+  /** UTC days, oldest first. `incomplete`: Azure may still report more for it. */
+  days: Array<{ date: string; incomplete: boolean }>;
+  tables: AoeVmCostTable[];
+  fetchedAt: string | null;
+  error?: string;
+  /** Jarvis does not ask Azure again before this time. */
+  retryAt?: string;
+}
 /** What starting the Agent of Empires machine is doing: the VM, the VPN, or waiting for the sessions API. */
 export type AoeStartStep = 'vm' | 'vpn' | 'api';
 /** Follow-up a user can hand to an agent session (see services/agent-actions.ts). */
@@ -2132,6 +2156,10 @@ export interface JarvisApi {
   /** Starts the VM and connects the VPN; resolves once the sessions API answers. A second call joins the first. */
   startAoe(): Promise<AoeStatus | IpcErrorResponse>;
   onAoeStartStep(cb: (step: AoeStartStep) => void): () => void;
+  /** Null when no VM is set up. */
+  getAoeVmStatus(): Promise<AoeVmStatus | null | IpcErrorResponse>;
+  /** Kept for hours in the main process, so calling this often does not mean more queries. */
+  getAoeVmCosts(): Promise<AoeVmCosts | null | IpcErrorResponse>;
   /** Jarvis' own GitHub API calls in the last `windowMs` (1h / 4h / 24h). */
   getGitHubApiCallStats(windowMs: number): Promise<GitHubApiCallStats | IpcErrorResponse>;
   // Auto-dismiss log

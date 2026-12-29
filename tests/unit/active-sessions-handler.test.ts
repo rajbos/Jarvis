@@ -52,6 +52,9 @@ vi.mock('../../src/services/aoe-start', async (importOriginal) => ({
   startAoeMachine: vi.fn(),
 }));
 
+const vmReader = vi.hoisted(() => ({ status: vi.fn(), costs: vi.fn() }));
+vi.mock('../../src/services/aoe-vm', () => ({ createAoeVmReader: () => vmReader }));
+
 vi.mock('../../src/services/active-sessions', () => ({
   collectActiveSessions: vi.fn(),
 }));
@@ -493,6 +496,22 @@ describe('starting the Agent of Empires machine', () => {
     expect(await call('aoe:start')).toMatchObject({ ok: false, error: expect.stringContaining('Azure VM') });
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ agentOfEmpires: { url: URL, vm: '../other' } }));
     expect(await call('aoe:start')).toMatchObject({ ok: false, error: expect.stringContaining('resource ID') });
+    expect(startAoeMachine).not.toHaveBeenCalled();
+  });
+
+  it('reports on the VM only when one is set up, and never starts anything for it', async () => {
+    vmReader.status.mockResolvedValue({ name: 'vm-example', power: 'deallocated' });
+    vmReader.costs.mockResolvedValue({ days: [], tables: [], fetchedAt: null });
+    await call('aoe:save', URL, 'tok', '', 'work-vpn');
+    expect(await call('aoe:vm-status')).toBeNull();
+    expect(await call('aoe:vm-costs')).toBeNull();
+    expect(vmReader.status).not.toHaveBeenCalled();
+
+    await call('aoe:save', URL, 'tok', VM, '');
+    expect(await call('aoe:vm-status')).toEqual({ name: 'vm-example', power: 'deallocated' });
+    expect(await call('aoe:vm-costs')).toEqual({ days: [], tables: [], fetchedAt: null });
+    expect(vmReader.status).toHaveBeenCalledWith(VM);
+    expect(vmReader.costs).toHaveBeenCalledWith(VM);
     expect(startAoeMachine).not.toHaveBeenCalled();
   });
 });

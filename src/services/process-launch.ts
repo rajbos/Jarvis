@@ -2,7 +2,7 @@
 // Opens a terminal (Windows Terminal, falling back to the command shell) in a
 // folder, optionally running a command there. Shared by the local-repos
 // "open terminal" action and the agent session actions.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { logger } from './logger';
@@ -23,6 +23,27 @@ export function launchDetached(command: string, args: string[], cwd: string, onE
   } catch (err) {
     onError(err);
   }
+}
+
+export interface ProcessResult {
+  /** null when the program did not start or was stopped after the timeout. */
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+const PROCESS_TIMEOUT_MS = 90_000;
+
+/** Runs a program without a window and waits for it to end. Never rejects. */
+export function runProcess(file: string, args: string[], options: { windowsVerbatimArguments?: boolean } = {}): Promise<ProcessResult> {
+  return new Promise((resolve) => {
+    const child = execFile(file, args, { ...options, timeout: PROCESS_TIMEOUT_MS, windowsHide: true }, (err, stdout, stderr) => {
+      const code = err ? (typeof err.code === 'number' ? err.code : null) : 0;
+      resolve({ code, stdout, stderr });
+    });
+    // The program may not wait for an answer that nobody can type.
+    child.stdin?.end();
+  });
 }
 
 /** Resolve `folderPath` and confirm it is an existing directory; null otherwise. */
