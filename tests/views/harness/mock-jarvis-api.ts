@@ -294,6 +294,8 @@ function defaultResponses(f: Fixtures): Responses {
     testAoeConnection: { state: 'connected', sessionCount: 1 },
     saveAoeSettings: f.aoeStatus,
     startAoe: f.aoeStatus,
+    getAoeVmStatus: f.aoeVmStatus,
+    getAoeVmCosts: f.aoeVmCosts,
     disconnectAoe: { state: 'not_configured', url: null, hasToken: false },
     listBackgroundTasks: f.backgroundTasks,
     listRecentTaskFailures: [],

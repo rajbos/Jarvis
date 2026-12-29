@@ -41,6 +41,7 @@ import { ClaudePanel } from '../plugins/claude/ClaudePanel';
 import { AoeStep } from '../plugins/active-sessions/AoeStep';
 import { AoePanel } from '../plugins/active-sessions/AoePanel';
 import { useAoeStart } from '../plugins/active-sessions/aoe-start-button';
+import { AoeVmBadge, useAoeVmStatus } from '../plugins/active-sessions/AoeVmBadge';
 import { CopilotUsageBadge } from '../plugins/copilot-usage/CopilotUsageBadge';
 import { GitHubRateLimitBadge } from '../plugins/github-auth/GitHubRateLimitBadge';
 import { UsageHistoryDialog, historyTriggerProps } from '../plugins/shared/UsageHistoryDialog';
@@ -75,6 +76,7 @@ import type {
   GitHubRateLimit,
   ActiveSessionsSnapshot,
   AoeStatus,
+  AoeVmStatus,
   IpcErrorResponse,
   ClaudeStatus,
   ClaudeRateLimit,
@@ -1049,6 +1051,8 @@ function App() {
 
   // Kept here so that a start stays visible when switching between Setup and Agent Sessions.
   const aoeStart = useAoeStart(applyAoeStatus);
+  // A new status can mean that the settings changed, so ask again which VM there is.
+  const aoeVm = useAoeVmStatus(aoeStatus, aoeStart.busy);
 
   const refreshAoeStatus = async () => {
     const request = ++aoeStatusRequest.current;
@@ -1577,6 +1581,7 @@ function App() {
       </div>{/* end app-main-area */}
       <BackgroundStatusBar
         agentSessions={agentSessions}
+        aoeVm={aoeVm}
         notifFetching={notifFetching}
         discoveryProgress={discoveryProgress}
         discoveryFinished={discoveryFinished}
@@ -1597,6 +1602,7 @@ function App() {
 
 interface BackgroundStatusBarProps {
   agentSessions: ActiveSessionsSnapshot | null;
+  aoeVm: AoeVmStatus | null;
   notifFetching: boolean;
   discoveryProgress: DiscoveryProgress | null;
   discoveryFinished: boolean;
@@ -1612,6 +1618,7 @@ interface BackgroundStatusBarProps {
 
 function BackgroundStatusBar({
   agentSessions,
+  aoeVm,
   notifFetching,
   discoveryProgress,
   discoveryFinished,
@@ -1734,7 +1741,7 @@ function BackgroundStatusBar({
     };
   });
 
-  if (!message && !hasAnyBadge && !agentSessions && backgroundTasks.length === 0) return null;
+  if (!message && !hasAnyBadge && !agentSessions && !aoeVm && backgroundTasks.length === 0) return null;
 
   return (
     <div class="bg-status-bar" ref={barRef} aria-live="polite">
@@ -1744,7 +1751,7 @@ function BackgroundStatusBar({
           <span class="bg-status-text">{message}</span>
         </>
       )}
-      {(backgroundTasks.length > 0 || hasAnyBadge || agentSessions) && (
+      {(backgroundTasks.length > 0 || hasAnyBadge || agentSessions || aoeVm) && (
         <div class="bg-status-right">
           {backgroundTasks.length > 0 && (
             <div class="bg-status-tasks">
@@ -1786,6 +1793,7 @@ function BackgroundStatusBar({
             </div>
           )}
           {agentSessions && <ActiveSessionsBadge snapshot={agentSessions} />}
+          {aoeVm && <AoeVmBadge key={aoeVm.name} status={aoeVm} />}
           {copilotBadge && (
             <CopilotUsageBadge
               usage={copilotBadge}
