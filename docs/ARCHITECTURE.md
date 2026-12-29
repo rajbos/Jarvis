@@ -1275,7 +1275,7 @@ GitHub has no REST endpoint for personal budgets, so the monthly budget (in AI c
 
 ## 17. Active Agent Sessions & PR Review Readiness
 
-The **🤖 Agent Sessions** tab lists every AI coding session that is running right now — GitHub Copilot (CLI, Copilot app, cloud agent) and Claude Code — together with the pull request it works on, and answers one question per PR: *is it ready for a human review yet?* The number of active sessions (without merged and stale ones) is in the status bar at the bottom of the window; hovering it shows when they were last checked.
+The **🤖 Agent Sessions** tab lists every AI coding session that is running right now — GitHub Copilot (CLI, Copilot app, cloud agent) and Claude Code — together with the pull request it works on, and answers one question per PR: *is it ready for a human review yet?* The number of active sessions (without merged and stale ones) and of PRs ready for review is in the status bar at the bottom of the window; hovering it shows when they were last checked.
 
 ### Session sources
 

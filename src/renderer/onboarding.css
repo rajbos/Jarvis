@@ -4753,9 +4753,13 @@ h5.ec-heading { font-size: 0.9375rem; }
   height: 10px;
 }
 
-/* The agent sessions badge only has two short lines to show. */
+/* The agent sessions badge only has one short line to show. */
 .bg-status-sessions {
   color: #a0c8ff;
+}
+
+.bg-status-sessions-ready {
+  color: #68d391;
 }
 
 .bg-status-sessions-pop {
