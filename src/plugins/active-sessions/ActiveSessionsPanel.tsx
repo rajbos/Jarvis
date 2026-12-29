@@ -331,6 +331,8 @@ function SourcePills({ snapshot, entries, filter, onChange, showMerged, mergedCo
 }) {
   const counts: Record<SourceKey, number> = { copilotLocal: 0, claudeLocal: 0, mistralVibeLocal: 0, copilotCloud: 0, aoe: 0 };
   for (const entry of entries) counts[sourceOf(entry)]++;
+  const totals = { ...counts };
+  for (const entry of snapshot.entries) if (!entries.includes(entry)) totals[sourceOf(entry)]++;
 
   return (
     <div class="as-pills" role="group" aria-label="Filter by source">
@@ -346,19 +348,22 @@ function SourcePills({ snapshot, entries, filter, onChange, showMerged, mergedCo
         const status = snapshot.sources[key];
         const state = status.skipped ? ' as-pill--skipped' : !status.ok ? ' as-pill--error' : '';
         const active = filter === key;
+        // A bare 0 would read as "nothing found" when the sessions are only filtered out.
+        const filtered = counts[key] === 0 ? totals[key] : 0;
+        const hidden = (status.hidden ?? 0) + filtered;
         return (
           <button
             key={key}
             class={`as-pill${active ? ' as-pill--active' : ''}${state}`}
             aria-pressed={active}
-            title={sourceTooltip(description, status)}
+            title={sourceTooltip(description, status) + (filtered ? `\n${filtered} session(s) hidden because they are merged or stale.` : '')}
             onClick={() => onChange(active ? 'all' : key)}
           >
             {label}{' '}
             <span class="as-pill-count">
               {status.skipped ? 'off' : !status.ok ? '!' : counts[key]}
             </span>
-            {status.hidden ? <span class="as-pill-hidden">+{status.hidden} hidden</span> : null}
+            {hidden ? <span class="as-pill-hidden">+{hidden} hidden</span> : null}
           </button>
         );
       })}
@@ -404,7 +409,7 @@ function AoeHint({ onOpenSetup }: { onOpenSetup: () => void }) {
   );
 }
 
-export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart }: { onOpenAoeSetup: () => void; aoeStart: AoeStart }) {
+export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart, aoeSetUp }: { onOpenAoeSetup: () => void; aoeStart: AoeStart; /** Known to be set up, even if the last sweep was before that. */ aoeSetUp: boolean }) {
   const [snapshot, setSnapshot] = useState<ActiveSessionsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -463,7 +468,11 @@ export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart }: { onOpenAoeSet
   const listed = snapshot
     ? snapshot.entries.filter((e) => (showMerged || e.verdict !== 'merged') && (showStale || e.verdict !== 'stale'))
     : [];
-  const visible = listed.filter((e) => filter === 'all' || sourceOf(e) === filter);
+  const inFilter = (e: ActiveSessionEntry) => filter === 'all' || sourceOf(e) === filter;
+  const visible = listed.filter(inFilter);
+  const hiddenHere = snapshot ? snapshot.entries.filter((e) => inFilter(e) && !listed.includes(e)) : [];
+  const hiddenMerged = hiddenHere.filter((e) => e.verdict === 'merged').length;
+  const hiddenStale = hiddenHere.length - hiddenMerged;
 
   return (
     <div class="adh-panel as-panel">
@@ -503,7 +512,7 @@ export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart }: { onOpenAoeSet
         />
       )}
 
-      {snapshot?.sources.aoe.skipped && <AoeHint onOpenSetup={onOpenAoeSetup} />}
+      {snapshot?.sources.aoe.skipped && !aoeSetUp && <AoeHint onOpenSetup={onOpenAoeSetup} />}
       {startable && (
         <div class="as-start">
           <span>Agent of Empires is not reachable.</span>
@@ -520,9 +529,12 @@ export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart }: { onOpenAoeSet
         <div class="adh-empty">No active Copilot or Claude sessions found.</div>
       ) : visible.length === 0 ? (
         <div class="adh-empty">
-          {listed.length === 0 && mergedCount + staleCount > 0
-            ? `No open sessions — ${mergedCount} merged and ${staleCount} stale hidden.`
-            : 'No sessions from this source right now.'}
+          {hiddenHere.length > 0 ? (
+            <>
+              No open sessions — {[hiddenMerged && `${hiddenMerged} merged`, hiddenStale && `${hiddenStale} stale`].filter(Boolean).join(' and ')} hidden.{' '}
+              <button class="as-show-hidden" onClick={() => { if (hiddenMerged) setShowMerged(true); if (hiddenStale) setShowStale(true); }}>Show</button>
+            </>
+          ) : 'No sessions from this source right now.'}
         </div>
       ) : (
         <div class="as-list">

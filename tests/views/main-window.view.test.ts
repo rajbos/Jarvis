@@ -10,6 +10,7 @@ import {
   GROUP_ACME,
   RUDDR_UNLINKED_PROJECT,
   GROUP_GLOBEX,
+  MERGED_AOE_SNAPSHOT,
   NO_SESSIONS_SNAPSHOT,
   ORG_ACME,
   ORG_GLOBEX,
@@ -235,6 +236,25 @@ describe('main window — Agent of Empires setup', () => {
     expect((await view.calls('saveAoeSettings')).map((c) => c.args)).toEqual([[URL, 'fixture-token', '', '']]);
     expect(await page.locator('#aoe-step').innerText()).toContain('Not reachable');
     expect(await page.getByLabel('Token').inputValue()).toBe('');
+
+    // The last sweep was before the save, but the hint must not ask for a setup that is done.
+    await tab(page, /Agent Sessions/).click();
+    await expect.poll(() => page.locator('.as-pills').count()).toBe(1);
+    expect(await page.locator('.as-hint').count()).toBe(0);
+    await expectCleanRender(view);
+  });
+
+  it('says that sessions are hidden instead of showing a bare 0, and shows them on request', async () => {
+    const view = await harness.open('index', { responses: { getActiveSessions: MERGED_AOE_SNAPSHOT } });
+    const { page } = view;
+    await tab(page, /Agent Sessions/).click();
+    const pill = page.getByRole('button', { name: /^AoE/ });
+    await expect.poll(() => pill.innerText()).toContain('+1 hidden');
+    await pill.click();
+    await expect.poll(() => page.locator('.adh-empty').innerText()).toContain('No open sessions — 1 merged hidden.');
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect.poll(() => page.locator('.as-list').innerText()).toContain('Grease the wheel bearings');
+    expect(await pill.innerText()).not.toContain('hidden');
     await expectCleanRender(view);
   });
 

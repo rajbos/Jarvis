@@ -1165,7 +1165,7 @@ function App() {
       {/* ── Agent sessions tab ───────────────────────────────────────────── */}
       {activeTab === 'agent-sessions' && (
         <ErrorBoundary key="agent-sessions" label="Agent Sessions">
-          <ActiveSessionsPanel onOpenAoeSetup={handleOpenAoeSetup} aoeStart={aoeStart} />
+          <ActiveSessionsPanel onOpenAoeSetup={handleOpenAoeSetup} aoeStart={aoeStart} aoeSetUp={aoeStatus !== null && aoeStatus.state !== 'not_configured'} />
         </ErrorBoundary>
       )}
 

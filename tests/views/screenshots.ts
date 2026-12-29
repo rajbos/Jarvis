@@ -19,7 +19,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { useViewHarness, type OpenViewOptions, type ViewName } from './harness/view-harness';
-import { NO_SESSIONS_SNAPSHOT, ORG_ACME, REPO_ROCKET } from './harness/fixtures';
+import { MERGED_AOE_SNAPSHOT, NO_SESSIONS_SNAPSHOT, ORG_ACME, REPO_ROCKET } from './harness/fixtures';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const OUT_DIR = path.resolve(ROOT, process.env.JARVIS_SCREENSHOT_DIR ?? 'screenshots');
@@ -105,6 +105,10 @@ const SHOTS: Shot[] = [
   {
     name: 'agent-sessions-aoe-hint', view: 'index', tab: /Agent Sessions/, waitFor: ['Using Agent of Empires'],
     open: { responses: { getActiveSessions: NO_SESSIONS_SNAPSHOT } },
+  },
+  {
+    name: 'agent-sessions-aoe-merged', view: 'index', tab: /Agent Sessions/, waitFor: ['+1 hidden', '1 merged hidden'],
+    open: { responses: { getActiveSessions: MERGED_AOE_SNAPSHOT } },
   },
   {
     name: 'agent-sessions-aoe-start', view: 'index', tab: /Agent Sessions/, waitFor: ['Start VM', 'Azure could not start'],
