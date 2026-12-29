@@ -150,7 +150,7 @@ export function pruneIneligibleRepoSecrets(
      AND (secrets_scanned_at IS NOT NULL OR secrets_scan_status IS NOT NULL
        OR id IN (SELECT github_repo_id FROM repo_secrets))`,
   );
-  let n = 0;
+  let n: number;
   try {
     stmt.bind(params);
     stmt.step();
