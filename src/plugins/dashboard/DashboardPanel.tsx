@@ -11,6 +11,7 @@ import {
 import { AgentSelector } from '../agents/AgentSelector';
 import { apiUrlToWebUrl, repoWebUrl } from '../shared/github-urls';
 import { useTimeouts } from '../shared/timeouts';
+import { sortRepos, type SortMode } from './repo-sort';
 // ── Failure hint helpers ──────────────────────────────────────────────────────────
 
 interface FailureHint {
@@ -647,8 +648,6 @@ function DashboardNotificationTriage({
 
 /** The active card filter drives what appears below the cards. */
 type CardFilter = 'all' | 'healthy' | 'warnings' | 'notifications' | 'human-notifications' | 'failed-runs';
-
-type SortMode = 'attention' | 'local-activity' | 'remote-activity';
 
 function SummaryCards({
   summary,
@@ -1348,26 +1347,7 @@ export function DashboardPanel({ dismissedNotifIds }: { dismissedNotifIds?: Read
   ).length;
 
   // Sort based on selected mode
-  const sorted = [...displayRepos].sort((a, b) => {
-    if (sortMode === 'local-activity') {
-      // Most recent local commit first; null goes to bottom
-      const aT = a.lastCommitAt ? new Date(a.lastCommitAt).getTime() : 0;
-      const bT = b.lastCommitAt ? new Date(b.lastCommitAt).getTime() : 0;
-      return bT - aT;
-    }
-    if (sortMode === 'remote-activity') {
-      // Most recent GitHub push first; null goes to bottom
-      const aT = a.lastPushedAt ? new Date(a.lastPushedAt).getTime() : 0;
-      const bT = b.lastPushedAt ? new Date(b.lastPushedAt).getTime() : 0;
-      return bT - aT;
-    }
-    // 'attention': repos with warnings first, then alphabetical
-    const aW = warningMap.get(a.localRepoId)?.length ?? 0;
-    const bW = warningMap.get(b.localRepoId)?.length ?? 0;
-    if (aW > 0 && bW === 0) return -1;
-    if (aW === 0 && bW > 0) return 1;
-    return a.repoName.localeCompare(b.repoName);
-  });
+  const sorted = sortRepos(displayRepos, warningMap, sortMode);
 
   return (
     <div class="dash-with-side">
