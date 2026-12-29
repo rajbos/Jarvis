@@ -10,6 +10,7 @@ import {
   listSecretsForRepo,
   runSecretsBatch,
   setOrgSecretScan,
+  pruneIneligibleRepoSecrets,
   countReposNeedingSecretsScan,
   SECRET_SCAN_MAX_AUTO_ORG_REPOS,
 } from '../../src/services/github-secrets';
@@ -475,5 +476,74 @@ describe('runSecretsBatch timestamps', () => {
     expect(row.updated_at).toBe('2025-02-01T00:00:00Z');
     expect(row.archived).toBe(0);
     db.close();
+  });
+});
+
+describe('pruning stored secrets when a repo leaves scan scope', () => {
+  let db: SqlJsDatabase;
+
+  const scanMarker = (id: number): string | null => {
+    const r = db.exec(`SELECT secrets_scanned_at FROM github_repos WHERE id = ${id}`);
+    return r[0].values[0][0] as string | null;
+  };
+
+  beforeEach(async () => {
+    const SQL = await initSqlJs();
+    db = new SQL.Database();
+    db.run(getSchema());
+  });
+
+  afterEach(() => db.close());
+
+  it('clears a repo\'s secrets and scan markers when its favorite is removed', () => {
+    insertRepo(db, { id: 1, fullName: 'acme/widgets' });
+    addSecretFavorite(db, 'repo', 'acme/widgets');
+    insertSecret(db, 1, 'TOKEN');
+    db.run(`UPDATE github_repos SET secrets_scanned_at = datetime('now'), secrets_scan_status = 'ok' WHERE id = 1`);
+
+    removeSecretFavorite(db, 'acme/widgets');
+
+    expect(listSecretsForRepo(db, 'acme/widgets')).toHaveLength(0);
+    expect(scanMarker(1)).toBeNull();
+  });
+
+  it('keeps secrets of a personal repo when an unrelated favorite is removed', () => {
+    insertRepo(db, { id: 1, fullName: 'alice/mine' });
+    insertRepo(db, { id: 2, fullName: 'acme/widgets' });
+    addSecretFavorite(db, 'repo', 'acme/widgets');
+    insertSecret(db, 1, 'KEEP');
+    insertSecret(db, 2, 'DROP');
+
+    removeSecretFavorite(db, 'acme/widgets');
+
+    expect(listSecretsForRepo(db, 'alice/mine')).toHaveLength(1);
+    expect(listSecretsForRepo(db, 'acme/widgets')).toHaveLength(0);
+  });
+
+  it('clears the secrets of every repo in an org that is switched off', () => {
+    insertOrg(db, 10, 'northwind');
+    insertOrg(db, 11, 'globex');
+    insertOrgRepos(db, 10, 'northwind', 2, 100);
+    insertOrgRepos(db, 11, 'globex', 1, 200);
+    setOrgSecretScan(db, 'northwind', true);
+    setOrgSecretScan(db, 'globex', true);
+    for (const id of [100, 101, 200]) insertSecret(db, id, 'S');
+
+    setOrgSecretScan(db, 'northwind', false);
+
+    expect(searchSecrets(db, '').map((r) => r.full_name)).toEqual(['globex/repo-0']);
+  });
+
+  it('clears secrets of repos in an org whose discovery is disabled and scan setting is automatic', () => {
+    insertOrg(db, 10, 'northwind');
+    insertOrgRepos(db, 10, 'northwind', 1, 100);
+    db.run('UPDATE github_orgs SET discovery_enabled = 1 WHERE id = 10');
+    insertSecret(db, 100, 'S');
+    expect(pruneIneligibleRepoSecrets(db, 'alice')).toBe(0);
+    expect(listSecretsForRepo(db, 'northwind/repo-0')).toHaveLength(1);
+
+    db.run('UPDATE github_orgs SET discovery_enabled = 0 WHERE id = 10');
+    expect(pruneIneligibleRepoSecrets(db, 'alice')).toBe(1);
+    expect(listSecretsForRepo(db, 'northwind/repo-0')).toHaveLength(0);
   });
 });
