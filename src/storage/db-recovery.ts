@@ -4,12 +4,43 @@
 // aside before the caller gets a chance to save over it.
 
 import fs from 'fs';
+import path from 'path';
 import type { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js';
 import { DbFormatVersionError, DbKeyError, decryptDbFileBytes, isDecryptableWithCurrentKey, isEncryptedDbFile } from './db-file';
 import { logger } from '../services/logger';
 
 /** Number of rotating daily backups kept next to the database (.bak.1 is newest). */
 export const BACKUP_COUNT = 3;
+
+/** Number of preserved unreadable originals (jarvis.db.corrupt-*) kept; older ones are deleted. */
+export const CORRUPT_COPY_COUNT = 3;
+
+/**
+ * Deletes all but the newest `keep` preserved copies of `filePath`. Names embed
+ * an ISO timestamp, so they sort chronologically. Never throws: failing to
+ * prune must not block recovery. Returns the deleted paths.
+ */
+export function pruneCorruptCopies(filePath: string, keep: number = CORRUPT_COPY_COUNT): string[] {
+  const dir = path.dirname(filePath);
+  const prefix = `${path.basename(filePath)}.corrupt-`;
+  const removed: string[] = [];
+  try {
+    const names = fs.readdirSync(dir).filter((n) => n.startsWith(prefix)).sort();
+    for (const name of names.slice(0, Math.max(0, names.length - keep))) {
+      const full = path.join(dir, name);
+      try {
+        fs.unlinkSync(full);
+        removed.push(full);
+      } catch (err) {
+        logger.warn(`[DB] Could not delete old preserved copy ${full}:`, (err as Error).message);
+      }
+    }
+  } catch (err) {
+    logger.warn(`[DB] Could not prune preserved copies of ${filePath}:`, (err as Error).message);
+  }
+  if (removed.length > 0) logger.info(`[DB] Deleted ${removed.length} old preserved database cop${removed.length === 1 ? 'y' : 'ies'}`);
+  return removed;
+}
 
 export function backupPath(filePath: string, n: number): string {
   return `${filePath}.bak.${n}`;
@@ -94,6 +125,7 @@ export function openDatabaseFile(
       const preservedPath = `${filePath}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       fs.copyFileSync(filePath, preservedPath, fs.constants.COPYFILE_EXCL);
       logger.warn(`[DB] Restored from backup ${candidate} (${backupDate.toISOString()}); the unreadable file was kept as ${preservedPath}`);
+      pruneCorruptCopies(filePath);
       return { database, recovery: { backupPath: candidate, backupDate, preservedPath } };
     } catch (err) {
       database.close();
