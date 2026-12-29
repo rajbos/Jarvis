@@ -89,13 +89,15 @@ Every call needs `Authorization: Bearer <token>`.
     "branch": "fix/brakes",
     "pullRequest": { "repository": "example-org/widget", "number": 7 },
     "createdAt": "2026-03-01T10:00:00+00:00",
-    "updatedAt": "2026-03-01T11:00:00+00:00"
+    "updatedAt": "2026-03-01T11:00:00+00:00",
+    "url": "https://aoe.example.com/sessions/0123456789abcdef"
   }]
 }
 ```
 
 - `status` is aoe's own status in lower case: `running`, `waiting`, `idle`, `stopped`, `error`, …
 - `repository`, `branch` and `pullRequest` may be `null`.
+- `url` is optional (`http` or `https`). When present, the row gets an **Open in aoe** button that opens it in the browser.
 
 `POST /sessions/<id>/message` with `{ "message": "…" }` answers `{ "sent": true }`, or an error status with
 `{ "error": "<code>" }`. The service must refuse an agent that is working (`busy`) or that has an open

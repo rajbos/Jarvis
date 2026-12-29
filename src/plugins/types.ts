@@ -1049,6 +1049,8 @@ export interface ActiveAgentSession {
   steerable?: boolean;
   /** Agent of Empires: its machine did not answer, so this is the last known state. */
   offline?: boolean;
+  /** Agent of Empires: web address of the session, when the sessions API reports one. */
+  aoeUrl?: string | null;
   /**
    * Mistral Vibe: the session that started this one (its `spawned_by_session_id`), when it is
    * still around. A follow-up prompt goes to that orchestrator, which steers this session.
