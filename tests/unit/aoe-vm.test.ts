@@ -34,7 +34,7 @@ describe('the power state', () => {
     const { request, reader } = setup({ statuses: [{ code: 'ProvisioningState/succeeded' }, { code: 'PowerState/deallocated' }] });
     expect(await reader.status(VM)).toEqual({ name: 'vm-example', power: 'deallocated', checkedAt: new Date(NOW).toISOString() });
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request.mock.calls[0][1]).toMatch(new RegExp(`^${ARM}${VM}/instanceView\\?`));
+    expect(request.mock.calls[0][1].split('?')[0]).toBe(`${ARM}${VM}/instanceView`);
     expect(request.mock.calls[0][2].method ?? 'GET').toBe('GET');
   });
 
@@ -50,7 +50,7 @@ describe('the costs', () => {
     const { request, reader } = setup(costs([]));
     await reader.costs(VM);
     const [, url, options] = request.mock.calls[0];
-    expect(url).toMatch(new RegExp(`^${ARM}${GROUP}/providers/Microsoft\\.CostManagement/query\\?api-version=`));
+    expect(url.split('?api-version=')[0]).toBe(`${ARM}${GROUP}/providers/Microsoft.CostManagement/query`);
     expect(options).toMatchObject({
       method: 'POST',
       body: {
