@@ -123,6 +123,23 @@ export const NO_SESSIONS_SNAPSHOT: ActiveSessionsSnapshot = {
   refreshedAt: '2030-01-16T14:30:00.000Z',
 };
 
+/** One Agent of Empires session, whose PR is merged: hidden until the user asks for it. */
+export const MERGED_AOE_SNAPSHOT: ActiveSessionsSnapshot = {
+  ...NO_SESSIONS_SNAPSHOT,
+  sources: { ...NO_SESSIONS_SNAPSHOT.sources, aoe: { ok: true, count: 1 } },
+  entries: [{
+    session: {
+      key: 'aoe:0123456789abcdef', provider: 'claude', origin: 'aoe', client: 'Agent of Empires · claude',
+      sessionId: '0123456789abcdef', title: 'Grease the wheel bearings', cwd: null, repoFullName: null, branch: 'fix/wheel-bearings',
+      activity: 'idle', startedAt: null, updatedAt: null,
+    },
+    agent: { light: 'green', label: 'Idle', detail: '', blocking: false },
+    pr: null,
+    verdict: 'merged',
+    verdictLabel: 'Merged',
+  }],
+};
+
 /**
  * Builds the default dataset. `now` is passed in (instead of calling Date.now()
  * everywhere) so a test can pin it and so relative times like "resets in 2h"
