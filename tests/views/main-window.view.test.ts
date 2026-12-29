@@ -590,7 +590,7 @@ describe('main window — driving the fake API', () => {
     const view = await harness.open('index', { responses: { getActiveSessions: MERGED_AOE_SNAPSHOT } });
     const { page } = view;
     const badge = page.locator('.bg-status-sessions');
-    await expect.poll(() => badge.locator('.bg-status-rate-limit').innerText()).toBe('🤖 0 active');
+    await expect.poll(() => badge.locator('.bg-status-rate-limit').innerText()).toBe('🤖 0 active · 0 ready');
     expect(await page.locator('.bg-status-right > *').nth(1).getAttribute('class')).toContain('bg-status-sessions');
 
     const updated = await page.evaluate((at) => `Updated ${new Date(at).toLocaleString()}`, MERGED_AOE_SNAPSHOT.refreshedAt);
@@ -620,6 +620,7 @@ describe('main window — driving the fake API', () => {
     const delivered = await view.emit('onActiveSessionsUpdated', { ...snapshot, readyCount: 4 });
     expect(delivered).toBeGreaterThan(0);
     await expect.poll(() => tab(page, /Agent Sessions/).locator('.tab-badge').innerText()).toBe('4');
+    expect(await page.locator('.bg-status-sessions-ready').innerText()).toBe('4 ready');
 
     await view.emit('onBackgroundStatus', 'Fixture background job finished');
     await expect.poll(() => page.locator('body').innerText()).toContain('Fixture background job finished');
