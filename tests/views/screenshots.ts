@@ -107,6 +107,30 @@ const SHOTS: Shot[] = [
     open: { responses: { getActiveSessions: NO_SESSIONS_SNAPSHOT } },
   },
   {
+    name: 'agent-sessions-aoe-start', view: 'index', tab: /Agent Sessions/, waitFor: ['Start VM', 'Azure could not start'],
+    prepare: (page) => page.getByRole('button', { name: 'Start VM' }).click(),
+    open: {
+      responses: {
+        getActiveSessions: {
+          ...NO_SESSIONS_SNAPSHOT,
+          sources: { ...NO_SESSIONS_SNAPSHOT.sources, aoe: { ok: true, count: 0, offline: true, startable: 'vm' } },
+        },
+        startAoe: { ok: false, error: 'Azure could not start the VM (AllocationFailed): there is no capacity for this size right now.' },
+      },
+    },
+  },
+  {
+    name: 'setup-aoe-start', view: 'index', tab: /Setup/, waitFor: ['Not reachable', 'Start VM'], prepare: openAoe,
+    open: {
+      responses: {
+        getAoeStatus: {
+          state: 'offline', url: 'http://10.0.0.4:8090', hasToken: true, vpn: 'example-vpn',
+          vm: '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-example/providers/Microsoft.Compute/virtualMachines/vm-example',
+        },
+      },
+    },
+  },
+  {
     name: 'setup-aoe-not-set-up', view: 'index', tab: /Setup/, waitFor: ['Not set up', 'Test connection'], prepare: openAoe,
     open: { responses: { getAoeStatus: { state: 'not_configured', url: null, hasToken: false } } },
   },

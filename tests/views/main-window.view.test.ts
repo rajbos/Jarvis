@@ -232,7 +232,7 @@ describe('main window — Agent of Empires setup', () => {
 
     await save.click();
     await expect.poll(() => page.locator('.aoe-message').innerText()).toContain('Saved.');
-    expect((await view.calls('saveAoeSettings')).map((c) => c.args)).toEqual([[URL, 'fixture-token']]);
+    expect((await view.calls('saveAoeSettings')).map((c) => c.args)).toEqual([[URL, 'fixture-token', '', '']]);
     expect(await page.locator('#aoe-step').innerText()).toContain('Not reachable');
     expect(await page.getByLabel('Token').inputValue()).toBe('');
     await expectCleanRender(view);
@@ -270,6 +270,33 @@ describe('main window — Agent of Empires setup', () => {
     await expect.poll(() => page.locator('.aoe-message--error').innerText()).toBe('Enter the token again: fixture');
     expect(await page.getByLabel('Address').inputValue()).toBe('http://10.0.0.5:8090');
     expect(await page.locator('#aoe-step').innerText()).toContain('Connected');
+    await expectCleanRender(view);
+  });
+
+  it('starts the machine from Agent Sessions and shows what it is doing or what went wrong', async () => {
+    const sources = { ...NO_SESSIONS_SNAPSHOT.sources, aoe: { ok: true, count: 0, offline: true, startable: 'vm' as const } };
+    const view = await harness.open('index', {
+      responses: { getActiveSessions: { ...NO_SESSIONS_SNAPSHOT, sources }, startAoe: { ok: false, error: 'Fixture: no capacity' } },
+    });
+    const { page } = view;
+    await tab(page, /Agent Sessions/).click();
+    expect(await view.calls('startAoe')).toEqual([]);
+    await page.getByRole('button', { name: 'Start VM' }).click();
+    await expect.poll(() => page.locator('.as-start').innerText()).toContain('Fixture: no capacity');
+    expect(await view.calls('startAoe')).toHaveLength(1);
+    await expectCleanRender(view);
+  });
+
+  it('starts the VPN from the card and then shows the connection', async () => {
+    const offline = { state: 'offline', url: URL, hasToken: true, vpn: 'work-vpn' } as const;
+    const view = await harness.open('index', { responses: { getAoeStatus: offline, startAoe: { ...offline, state: 'connected', sessionCount: 3 } } });
+    const { page } = view;
+    await tab(page, /Setup/).click();
+    await page.locator('#aoe-step').click();
+    expect(await page.getByLabel('VPN connection').inputValue()).toBe('work-vpn');
+    await page.getByRole('button', { name: 'Connect VPN' }).click();
+    await expect.poll(() => page.locator('#aoe-step').innerText()).toContain('3 sessions');
+    expect(await page.getByRole('button', { name: 'Connect VPN' }).count()).toBe(0);
     await expectCleanRender(view);
   });
 

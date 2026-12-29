@@ -8,7 +8,7 @@ aoe can run on another machine.
 
 1. Open **Setup → Agent of Empires**. While nothing is set up, **Agent Sessions** also has a link to it.
 2. Enter the address and the API token. Or paste the whole settings snippet
-   (`"agentOfEmpires": { "url": "…", "token": "…" }`) into either field: it fills both.
+   (`"agentOfEmpires": { "url": "…", "token": "…" }`) into any field: it fills them all.
 3. **Test connection** tries them without saving. **Save** stores them and refreshes the sessions; no restart is
    needed. You can save while the machine is off.
 
@@ -48,6 +48,26 @@ Add this to `%APPDATA%\Jarvis\config.json`:
 
 The token does not stay in `config.json`: on the next sweep Jarvis encrypts it into `aoe-token.bin` in the
 same folder and removes it here. Add `token` again to replace it; remove `url` to turn this source off.
+
+## Start the machine from Jarvis
+
+When the machine is an Azure VM or sits behind a Windows VPN, Jarvis can bring it back. Enter one or both on
+the card, or as `vm` and `vpn` in the settings snippet or `config.json`:
+
+| Field | `config.json` | Value |
+|-------|---------------|-------|
+| Azure VM | `vm` | Its resource ID: `/subscriptions/…/resourceGroups/…/providers/Microsoft.Compute/virtualMachines/…` |
+| VPN connection | `vpn` | The name of the connection in Windows |
+
+While the API does not answer, the card and **Agent Sessions** then have a **Start VM** button (**Connect VPN**
+without a VM). It starts the VM, connects the VPN and waits until the API answers. This only happens on a
+click, because a running VM costs money. Jarvis does not turn the VM off again.
+
+- **Azure:** Jarvis asks the Azure CLI for a short-lived token and calls the Azure REST API with it. It stores
+  no Azure credentials. Install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) and run
+  `az login` once, with an account that may start the VM.
+- **VPN:** Jarvis dials with Windows' `rasdial.exe`. The connection must work without a password prompt, for
+  example with a certificate or saved credentials.
 
 ## The API
 

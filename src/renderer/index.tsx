@@ -40,6 +40,7 @@ import { ClaudeStep } from '../plugins/claude/ClaudeStep';
 import { ClaudePanel } from '../plugins/claude/ClaudePanel';
 import { AoeStep } from '../plugins/active-sessions/AoeStep';
 import { AoePanel } from '../plugins/active-sessions/AoePanel';
+import { useAoeStart } from '../plugins/active-sessions/aoe-start-button';
 import { CopilotUsageBadge } from '../plugins/copilot-usage/CopilotUsageBadge';
 import { GitHubRateLimitBadge } from '../plugins/github-auth/GitHubRateLimitBadge';
 import { UsageHistoryDialog, historyTriggerProps } from '../plugins/shared/UsageHistoryDialog';
@@ -1041,6 +1042,9 @@ function App() {
     setAoeStatusError(null);
   };
 
+  // Kept here so that a start stays visible when switching between Setup and Agent Sessions.
+  const aoeStart = useAoeStart(applyAoeStatus);
+
   const refreshAoeStatus = async () => {
     const request = ++aoeStatusRequest.current;
     let result: AoeStatus | IpcErrorResponse;
@@ -1161,7 +1165,7 @@ function App() {
       {/* ── Agent sessions tab ───────────────────────────────────────────── */}
       {activeTab === 'agent-sessions' && (
         <ErrorBoundary key="agent-sessions" label="Agent Sessions">
-          <ActiveSessionsPanel onOpenAoeSetup={handleOpenAoeSetup} />
+          <ActiveSessionsPanel onOpenAoeSetup={handleOpenAoeSetup} aoeStart={aoeStart} />
         </ErrorBoundary>
       )}
 
@@ -1508,7 +1512,7 @@ function App() {
         </div>
         {showAoePanel && (aoeStatus || aoeStatusError) && (
           <ErrorBoundary key="aoe" label="Agent of Empires" onClose={() => setShowAoePanel(false)}>
-            <AoePanel status={aoeStatus} onStatus={applyAoeStatus} onClose={() => setShowAoePanel(false)} />
+            <AoePanel status={aoeStatus} onStatus={applyAoeStatus} start={aoeStart} onClose={() => setShowAoePanel(false)} />
           </ErrorBoundary>
         )}
       </div>

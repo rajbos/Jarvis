@@ -54,6 +54,10 @@ export interface JarvisConfig {
     url?: string;
     /** Only an inbox, like `webhookRelay.token`: moved to the encrypted `aoe-token.bin`. */
     token?: string;
+    /** Azure resource ID of the VM that Jarvis may start on a click. */
+    vm?: string;
+    /** Name of the Windows VPN connection that leads to it. */
+    vpn?: string;
   };
 }
 
@@ -301,11 +305,15 @@ function originOf(url: string): string | null {
 }
 
 /** What is stored for Agent of Empires, complete or not. The token itself is left out. */
-export function getAoeSettings(): { url: string | null; hasToken: boolean; urlAllowed: boolean } {
+export function getAoeSettings(): { url: string | null; hasToken: boolean; urlAllowed: boolean; vm?: string; vpn?: string } {
   readRawConfig(); // reports a broken file without quoting it
   const config = loadConfig();
   const url = config.agentOfEmpires?.url?.trim().replace(/\/+$/, '') || null;
-  return { url, hasToken: resolveToken(AOE_TOKEN, config) !== null, urlAllowed: url !== null && isSafeTokenUrl(url) };
+  const { vm, vpn } = config.agentOfEmpires ?? {};
+  return {
+    url, hasToken: resolveToken(AOE_TOKEN, config) !== null, urlAllowed: url !== null && isSafeTokenUrl(url),
+    ...(vm ? { vm } : {}), ...(vpn ? { vpn } : {}),
+  };
 }
 
 /**
@@ -346,14 +354,19 @@ export function resolveAoeInput(urlInput: string, tokenInput: string): { url: st
  * Stores the address in config.json and the token in its encrypted file. Either
  * both change or neither does, so a new token is never paired with an old address.
  * Returns whether the address now points at another server.
+ * `start` is what Jarvis may start, already checked; null removes it.
  */
-export function saveAoeConfig(urlInput: string, tokenInput: string): { serverChanged: boolean } {
+export function saveAoeConfig(urlInput: string, tokenInput: string, start: { vm: string | null; vpn: string | null } | null): { serverChanged: boolean } {
   const { url, token } = resolveAoeInput(urlInput, tokenInput);
   const before = readRawConfig();
   fs.mkdirSync(getConfigDir(), { recursive: true });
   const commitToken = stageToken(AOE_TOKEN, token);
   const section = { ...before.agentOfEmpires, url };
   delete section.token;
+  delete section.vm;
+  delete section.vpn;
+  if (start?.vm) section.vm = start.vm;
+  if (start?.vpn) section.vpn = start.vpn;
   writeRawConfig({ ...before, agentOfEmpires: section });
   try {
     commitToken();

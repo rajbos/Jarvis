@@ -234,6 +234,7 @@ const EXPECTED_CHANNELS = [
   'aoe:test-connection',
   'aoe:save',
   'aoe:disconnect',
+  'aoe:start',
   'github:api-call-stats',
   // background tasks
   'tasks:list',

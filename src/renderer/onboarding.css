@@ -6234,6 +6234,42 @@ h5.ec-heading { font-size: 0.9375rem; }
   cursor: default;
 }
 
+.aoe-start-row {
+  margin-top: 0.75rem;
+}
+
+.as-start {
+  padding: 0.35rem 1rem;
+  font-size: 0.8125rem;
+  color: #99aabb;
+}
+
+.as-start,
+.aoe-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.aoe-start button {
+  font-size: 0.8125rem;
+  padding: 0.3rem 0.8rem;
+  color: #51cf66;
+  background: #0a3d1f;
+  border: 1px solid #2b8a3e;
+  border-radius: 5px;
+}
+
+.aoe-start button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.aoe-start .aoe-message {
+  margin-top: 0;
+}
+
 .aoe-message {
   margin-top: 0.6rem;
   font-size: 0.8125rem;

@@ -1137,6 +1137,8 @@ export interface ActiveSessionSourceStatus {
   skipped?: boolean;
   /** The source did not answer; the entries are the last known ones. */
   offline?: boolean;
+  /** Not reachable, but Jarvis can start the VM, or only connect the VPN. */
+  startable?: 'vm' | 'vpn';
   error?: string;
 }
 /** Result of one call to the Agent of Empires sessions API. */
@@ -1151,7 +1153,13 @@ export interface AoeStatus extends Omit<AoeConnection, 'state'> {
   state: AoeConnection['state'] | 'not_configured' | 'token_missing' | 'url_not_allowed';
   url: string | null;
   hasToken: boolean;
+  /** Azure resource ID of the VM that Jarvis may start. */
+  vm?: string;
+  /** Windows VPN connection that Jarvis may connect. */
+  vpn?: string;
 }
+/** What starting the Agent of Empires machine is doing: the VM, the VPN, or waiting for the sessions API. */
+export type AoeStartStep = 'vm' | 'vpn' | 'api';
 /** Follow-up a user can hand to an agent session (see services/agent-actions.ts). */
 export type AgentActionKind = 'open' | 'nudge' | 'fix_checks' | 'resolve_conflicts';
 export type AgentActionResult =
@@ -2116,8 +2124,12 @@ export interface JarvisApi {
   // Agent of Empires setup. An empty token means "the stored one", for the same address only.
   getAoeStatus(): Promise<AoeStatus | IpcErrorResponse>;
   testAoeConnection(url: string, token: string): Promise<AoeConnection | IpcErrorResponse>;
-  saveAoeSettings(url: string, token: string): Promise<AoeStatus | IpcErrorResponse>;
+  /** `vm` and `vpn` may be empty: then there is nothing to start. */
+  saveAoeSettings(url: string, token: string, vm: string, vpn: string): Promise<AoeStatus | IpcErrorResponse>;
   disconnectAoe(): Promise<AoeStatus | IpcErrorResponse>;
+  /** Starts the VM and connects the VPN; resolves once the sessions API answers. A second call joins the first. */
+  startAoe(): Promise<AoeStatus | IpcErrorResponse>;
+  onAoeStartStep(cb: (step: AoeStartStep) => void): () => void;
   /** Jarvis' own GitHub API calls in the last `windowMs` (1h / 4h / 24h). */
   getGitHubApiCallStats(windowMs: number): Promise<GitHubApiCallStats | IpcErrorResponse>;
   // Auto-dismiss log
