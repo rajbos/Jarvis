@@ -1859,6 +1859,10 @@ function BackgroundStatusBar({
                   showLimit={false}
                   initialRangeMs={24 * 60 * 60 * 1000}
                   footnote="sampled every 2 minutes while Jarvis runs"
+                  resets={{
+                    five_hour: describeClaudeReset(claudeBadge.fiveHour?.reset ?? null),
+                    seven_day: describeClaudeReset(claudeBadge.sevenDay?.reset ?? null),
+                  }}
                   onClose={() => setClaudeHistoryOpen(false)}
                 />
               )}
@@ -1874,6 +1878,12 @@ function BackgroundStatusBar({
       )}
     </div>
   );
+}
+
+/** "in 2h 10m · 4:30 PM" for a window reset (unix seconds), or null when unknown. */
+function describeClaudeReset(reset: number | null): string | null {
+  if (reset === null) return null;
+  return `${formatDurationUntil(reset)} · ${new Date(reset * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
 }
 
 const CLAUDE_HISTORY_SERIES = [
