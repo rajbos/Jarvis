@@ -244,17 +244,28 @@ describe('main window — Agent of Empires setup', () => {
     await expectCleanRender(view);
   });
 
-  it('says that sessions are hidden instead of showing a bare 0, and shows them on request', async () => {
-    const view = await harness.open('index', { responses: { getActiveSessions: MERGED_AOE_SNAPSHOT } });
+  it('says on the card how many of the sessions are merged, also when that is known later', async () => {
+    const connected = { state: 'connected', url: URL, hasToken: true, sessionCount: 4 } as const;
+    const view = await harness.open('index', {
+      responses: { getActiveSessions: NO_SESSIONS_SNAPSHOT, getAoeStatus: connected, saveAoeSettings: connected },
+    });
     const { page } = view;
-    await tab(page, /Agent Sessions/).click();
-    const pill = page.getByRole('button', { name: /^AoE/ });
-    await expect.poll(() => pill.innerText()).toContain('+1 hidden');
-    await pill.click();
-    await expect.poll(() => page.locator('.adh-empty').innerText()).toContain('No open sessions — 1 merged hidden.');
-    await page.getByRole('button', { name: 'Show', exact: true }).click();
-    await expect.poll(() => page.locator('.as-list').innerText()).toContain('Grease the wheel bearings');
-    expect(await pill.innerText()).not.toContain('hidden');
+    await tab(page, /Setup/).click();
+    await page.locator('#aoe-step').click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => page.locator('.aoe-message').innerText()).toBe('Connected: 4 sessions. Saved.');
+
+    await view.emit('onActiveSessionsUpdated', MERGED_AOE_SNAPSHOT);
+    await expect.poll(() => page.locator('.aoe-message').innerText()).toBe('Connected: 4 sessions, 1 merged. Saved.');
+    expect(await page.locator('#aoe-step').innerText()).toContain(`4 sessions, 1 merged on ${URL}`);
+    await expectCleanRender(view);
+  });
+
+  it('counts only open sessions in Agent Sessions', async () => {
+    const view = await harness.open('index', { responses: { getActiveSessions: MERGED_AOE_SNAPSHOT } });
+    await tab(view.page, /Agent Sessions/).click();
+    const pill = view.page.getByRole('button', { name: /^AoE/ });
+    await expect.poll(async () => (await pill.innerText()).replace(/\s+/g, ' ')).toBe('AoE 0');
     await expectCleanRender(view);
   });
 

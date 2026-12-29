@@ -9,6 +9,8 @@ interface AoePanelProps {
   /** Called with the new status after saving or disconnecting. */
   onStatus: (status: AoeStatus) => void;
   start: AoeStart;
+  /** How many of the sessions have a merged PR, as of the last sweep. */
+  mergedCount: number;
   onClose: () => void;
 }
 
@@ -16,11 +18,13 @@ const DOCS_URL = 'https://github.com/rajbos/Jarvis/blob/main/docs/AGENT-OF-EMPIR
 
 type Action = 'test' | 'save' | 'disconnect';
 interface Message { tone: 'ok' | 'info' | 'error'; text: string }
+/** Turned into text when shown: the merged count arrives after the connection does. */
+interface ConnectionResult { connection: AoeConnection | AoeStatus; suffix: string }
 
 /** What one call to the machine showed. `suffix` says what happens next, or what was stored. */
-function connectionMessage(connection: AoeConnection | AoeStatus, suffix: string): Message {
+function connectionMessage({ connection, suffix }: ConnectionResult, mergedCount: number): Message {
   switch (connection.state) {
-    case 'connected': return { tone: 'ok', text: `Connected: ${sessionCountLabel(connection.sessionCount ?? 0)}. ${suffix}` };
+    case 'connected': return { tone: 'ok', text: `Connected: ${sessionCountLabel(connection.sessionCount ?? 0, mergedCount)}. ${suffix}` };
     case 'offline': return { tone: 'info', text: `Not reachable: the machine is off or the VPN is down. ${suffix}` };
     case 'token_refused': return { tone: 'error', text: `The machine answers, but does not accept this token. ${suffix}` };
     default: return { tone: 'error', text: `${connection.error ?? 'The API did not answer as expected'}. ${suffix}` };
@@ -35,17 +39,17 @@ function sameServer(a: string, b: string): boolean {
   }
 }
 
-export function AoePanel({ status, onStatus, start, onClose }: AoePanelProps) {
+export function AoePanel({ status, onStatus, start, mergedCount, onClose }: AoePanelProps) {
   const [url, setUrl] = useState(status?.url ?? '');
   const [token, setToken] = useState('');
   const [vm, setVm] = useState(status?.vm ?? '');
   const [vpn, setVpn] = useState(status?.vpn ?? '');
   const [busy, setBusy] = useState<Action | null>(null);
-  const [message, setMessage] = useState<Message | null>(null);
+  const [result, setMessage] = useState<Message | ConnectionResult | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   // The card is the last one on the tab, so it, or a new message at its end, may be below the fold.
-  useEffect(() => { panelRef.current?.scrollIntoView({ block: 'nearest' }); }, [message]);
+  useEffect(() => { panelRef.current?.scrollIntoView({ block: 'nearest' }); }, [result]);
 
   const handlePaste = (event: ClipboardEvent) => {
     const snippet = parseAoeSnippet(event.clipboardData?.getData('text') ?? '');
@@ -74,7 +78,7 @@ export function AoePanel({ status, onStatus, start, onClose }: AoePanelProps) {
 
   const test = () => run('test', () => window.jarvis.testAoeConnection(url, token), (connection) => {
     const saved = token === '' && url.trim() === status?.url;
-    setMessage(connectionMessage(connection, saved ? '' : 'Not saved yet.'));
+    setMessage({ connection, suffix: saved ? '' : 'Not saved yet.' });
   });
 
   const save = () => run('save', () => window.jarvis.saveAoeSettings(url, token, vm, vpn), (next) => {
@@ -83,7 +87,7 @@ export function AoePanel({ status, onStatus, start, onClose }: AoePanelProps) {
     setToken('');
     setVm(next.vm ?? '');
     setVpn(next.vpn ?? '');
-    setMessage(connectionMessage(next, 'Saved.'));
+    setMessage({ connection: next, suffix: 'Saved.' });
   });
 
   const disconnect = () => run('disconnect', () => window.jarvis.disconnectAoe(), (next) => {
@@ -100,6 +104,10 @@ export function AoePanel({ status, onStatus, start, onClose }: AoePanelProps) {
   // The main process enforces this; here it only decides what the form asks for.
   const keepsToken = hasToken && sameServer(url.trim(), status?.url ?? '');
   const incomplete = !url.trim() || (!token.trim() && !keepsToken);
+  // The sweep only knows the sessions of the saved address.
+  const message = result && 'connection' in result
+    ? connectionMessage(result, sameServer(url.trim(), status?.url ?? '') ? mergedCount : 0)
+    : result;
   let tokenHint = 'API token';
   if (keepsToken) tokenHint = 'A token is stored. Leave empty to keep it';
   else if (hasToken) tokenHint = 'Enter the token again for this address';

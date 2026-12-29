@@ -5,6 +5,8 @@ interface AoeStepProps {
   status: AoeStatus | null;
   /** Why the status could not be read at all. */
   error: string | null;
+  /** How many of the sessions have a merged PR, as of the last sweep. */
+  mergedCount: number;
   /** Whether the panel this tile toggles is open. */
   open: boolean;
   onToggle: () => void;
@@ -12,16 +14,19 @@ interface AoeStepProps {
 
 type Badge = 'pending' | 'completed' | 'in-progress' | 'error';
 
-export function sessionCountLabel(count: number): string {
-  return `${count} session${count === 1 ? '' : 's'}`;
+/** Names the merged ones, because Agent Sessions leaves those out. */
+export function sessionCountLabel(count: number, mergedCount: number): string {
+  // The sweep may be older than the count.
+  const merged = Math.min(count, mergedCount);
+  return `${count} session${count === 1 ? '' : 's'}${merged > 0 ? `, ${merged} merged` : ''}`;
 }
 
-function describe(status: AoeStatus): { badge: Badge; label: string; detail: string } {
+function describe(status: AoeStatus, mergedCount: number): { badge: Badge; label: string; detail: string } {
   switch (status.state) {
     case 'not_configured':
       return { badge: 'pending', label: 'Not set up', detail: 'Optional: show the agent sessions of Agent of Empires, also from another machine.' };
     case 'connected':
-      return { badge: 'completed', label: 'Connected', detail: `${sessionCountLabel(status.sessionCount ?? 0)} on ${status.url}` };
+      return { badge: 'completed', label: 'Connected', detail: `${sessionCountLabel(status.sessionCount ?? 0, mergedCount)} on ${status.url}` };
     case 'offline':
       return { badge: 'in-progress', label: 'Not reachable', detail: 'The machine is off or the VPN is down. Jarvis shows the last known sessions and connects when it is back.' };
     case 'token_refused':
@@ -35,10 +40,10 @@ function describe(status: AoeStatus): { badge: Badge; label: string; detail: str
   }
 }
 
-export function AoeStep({ status, error, open, onToggle }: AoeStepProps) {
+export function AoeStep({ status, error, mergedCount, open, onToggle }: AoeStepProps) {
   let view: ReturnType<typeof describe> = { badge: 'in-progress', label: 'Checking...', detail: 'Looking for the Agent of Empires sessions API…' };
   if (error) view = { badge: 'error', label: 'Error', detail: error };
-  else if (status) view = describe(status);
+  else if (status) view = describe(status, mergedCount);
   const ready = status !== null || error !== null;
 
   return (

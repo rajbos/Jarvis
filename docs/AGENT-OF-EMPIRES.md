@@ -20,7 +20,7 @@ The card shows how it is going:
 | State | Meaning |
 |-------|---------|
 | Not set up | No address yet |
-| Connected | The API answered, with this number of sessions |
+| Connected | The API answered, with this number of sessions. Those with a merged PR are counted separately: **Agent Sessions** hides them |
 | Not reachable | The machine is off or the VPN is down. Nothing is wrong with the settings |
 | Token refused | The API answered, but does not accept the token |
 | Token missing | There is an address, but no readable token |
