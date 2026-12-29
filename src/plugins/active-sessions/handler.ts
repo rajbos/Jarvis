@@ -25,7 +25,7 @@ import { sendCopilotSessionMessage } from '../../services/copilot-session-messag
 import { apiBaseForHost } from '../../services/github-host';
 import { discoverAoeSessions, sendAoeMessage } from '../../services/aoe-sessions';
 import { getAoeConfig } from '../../agent/config';
-import { aoeSessionStore, registerAoeSetupHandlers } from './aoe-setup';
+import { aoeSessionStore, aoeStartable, registerAoeSetupHandlers } from './aoe-setup';
 
 let latestSnapshot: ActiveSessionsSnapshot | null = null;
 let inFlight: Promise<ActiveSessionsSnapshot> | null = null;
@@ -123,7 +123,12 @@ export async function refreshActiveSessions(
     const snapshot = await collectActiveSessions({
       timer,
       strict: true,
-      discoverAoe: aoe && (() => discoverAoeSessions(aoe, aoeSessionStore(db, aoe))),
+      discoverAoe: aoe && (async () => {
+        const discovery = await discoverAoeSessions(aoe, aoeSessionStore(db, aoe));
+        const startable = aoeStartable();
+        if (discovery.status.offline && startable) discovery.status.startable = startable;
+        return discovery;
+      }),
       accessToken: primary?.token ?? null,
       accessAccount: primary?.id ?? null,
       // When that account's token can't see the repo (e.g. not SSO-authorized for
@@ -292,7 +297,7 @@ export async function executeAgentAction(db: SqlJsDatabase, entry: ActiveSession
 }
 
 export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWindow | null): void {
-  registerAoeSetupHandlers(db, () => refreshWithNewSettings(db, getWindow));
+  registerAoeSetupHandlers(db, getWindow, () => refreshWithNewSettings(db, getWindow));
   safeHandle('active-sessions:get', () => latestSnapshot);
   safeHandle('active-sessions:refresh', () => refreshActiveSessions(db, getWindow));
   safeHandle('active-sessions:run-action', async (_event, sessionKey: unknown, kind: unknown): Promise<AgentActionResult> => {

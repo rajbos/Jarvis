@@ -3,6 +3,7 @@
 // working on, and traffic lights for the stages that gate human review:
 //   Agent (informational) · Checks · Copilot review  →  verdict
 import { useEffect, useState } from 'preact/hooks';
+import { AoeStartButton, type AoeStart } from './aoe-start-button';
 import type {
   ActiveSessionEntry,
   ActiveSessionSourceStatus,
@@ -403,7 +404,7 @@ function AoeHint({ onOpenSetup }: { onOpenSetup: () => void }) {
   );
 }
 
-export function ActiveSessionsPanel({ onOpenAoeSetup }: { onOpenAoeSetup: () => void }) {
+export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart }: { onOpenAoeSetup: () => void; aoeStart: AoeStart }) {
   const [snapshot, setSnapshot] = useState<ActiveSessionsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -452,6 +453,8 @@ export function ActiveSessionsPanel({ onOpenAoeSetup }: { onOpenAoeSetup: () => 
     return () => { cancelled = true; unsubscribe(); };
   }, []);
 
+  // After a start, this snapshot still says "not reachable" until the next sweep is done.
+  const startable = snapshot && !(aoeStart.connectedAt > Date.parse(snapshot.refreshedAt)) && snapshot.sources.aoe.startable;
   const sourceErrors = snapshot
     ? Object.entries(snapshot.sources).filter(([, s]) => !s.ok && s.error).map(([name, s]) => `${name}: ${s.error}`)
     : [];
@@ -501,6 +504,12 @@ export function ActiveSessionsPanel({ onOpenAoeSetup }: { onOpenAoeSetup: () => 
       )}
 
       {snapshot?.sources.aoe.skipped && <AoeHint onOpenSetup={onOpenAoeSetup} />}
+      {startable && (
+        <div class="as-start">
+          <span>Agent of Empires is not reachable.</span>
+          <AoeStartButton start={aoeStart} what={startable} />
+        </div>
+      )}
 
       {error && <div class="as-error">Refresh failed: {error}</div>}
       {sourceErrors.map((e) => <div key={e} class="as-error">{e}</div>)}

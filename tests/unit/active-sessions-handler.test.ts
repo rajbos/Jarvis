@@ -47,6 +47,11 @@ vi.mock('../../src/services/github-repo-access', () => ({
   ghCliFallbacks: vi.fn(async () => []),
 }));
 
+vi.mock('../../src/services/aoe-start', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/services/aoe-start')>()),
+  startAoeMachine: vi.fn(),
+}));
+
 vi.mock('../../src/services/active-sessions', () => ({
   collectActiveSessions: vi.fn(),
 }));
@@ -65,6 +70,7 @@ import {
 } from '../../src/plugins/active-sessions/handler';
 import { collectActiveSessions } from '../../src/services/active-sessions';
 import { getAoeConfig } from '../../src/agent/config';
+import { startAoeMachine } from '../../src/services/aoe-start';
 import { logger } from '../../src/services/logger';
 import { getConfigValue, saveDatabase, setConfigValue } from '../../src/storage/database';
 import { ghCliFallbacks } from '../../src/services/github-repo-access';
@@ -252,7 +258,9 @@ describe('Agent of Empires setup', () => {
   let url: string;
   let seen: Array<string | undefined>;
 
-  const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args);
+  // Most tests save without anything to start.
+  const call = (channel: string, ...args: unknown[]) =>
+    handlers.get(channel)!({}, ...args, ...(channel === 'aoe:save' && args.length === 2 ? ['', ''] : []));
   const readConfig = () => JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf-8'));
   const writeConfig = (value: unknown) => fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(value));
   const stop = () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); });
@@ -403,6 +411,89 @@ describe('Agent of Empires setup', () => {
     // A sweep that was still waiting for its answer does not bring the list back.
     await lateSweep();
     expect(getConfigValue(db, SESSIONS_KEY)).toBeNull();
+  });
+});
+
+describe('starting the Agent of Empires machine', () => {
+  const VM = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-example/providers/Microsoft.Compute/virtualMachines/vm-example';
+  const URL = 'http://127.0.0.1:1';
+  let dir: string;
+  const send = vi.fn();
+  const window = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send } };
+  const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args);
+  const section = () => JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf-8')).agentOfEmpires;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-aoe-start-'));
+    vi.stubEnv('JARVIS_CONFIG_DIR', dir);
+    vi.mocked(startAoeMachine).mockReset();
+    vi.mocked(collectActiveSessions).mockResolvedValue(snapshotWith([]));
+    registerHandlers(db, () => window as never);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('keeps what to start next to the address, and removes it when it is emptied', async () => {
+    expect(await call('aoe:save', URL, 'tok', ` ${VM} `, ' work-vpn ')).toEqual({ state: 'offline', url: URL, hasToken: true, vm: VM, vpn: 'work-vpn' });
+    expect(section()).toEqual({ url: URL, vm: VM, vpn: 'work-vpn' });
+    expect(await call('aoe:save', URL, '', '', '')).toEqual({ state: 'offline', url: URL, hasToken: true });
+    expect(section()).toEqual({ url: URL });
+  });
+
+  it('saves nothing when the VM or the VPN name is not valid', async () => {
+    expect(await call('aoe:save', URL, 'tok', 'my-vm', '')).toMatchObject({ ok: false, error: expect.stringContaining('resource ID') });
+    expect(await call('aoe:save', URL, 'tok', '', '/disconnect')).toMatchObject({ ok: false, error: expect.stringContaining('VPN') });
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it('marks the unreachable source as startable only when there is something to start', async () => {
+    const status = async () => {
+      await call('active-sessions:refresh');
+      return (await vi.mocked(collectActiveSessions).mock.calls.at(-1)![0].discoverAoe!()).status;
+    };
+    await call('aoe:save', URL, 'tok', '', '');
+    expect(await status()).toEqual({ ok: true, offline: true, count: 0 });
+    await call('aoe:save', URL, 'tok', '', 'work-vpn');
+    expect(await status()).toMatchObject({ offline: true, startable: 'vpn' });
+    await call('aoe:save', URL, 'tok', VM, 'work-vpn');
+    expect(await status()).toMatchObject({ offline: true, startable: 'vm' });
+  });
+
+  it('starts once for two clicks, reports the steps, and sweeps afterwards', async () => {
+    await call('aoe:save', URL, 'tok', VM, 'work-vpn');
+    await vi.waitFor(() => expect(collectActiveSessions).toHaveBeenCalledTimes(1));
+    let finish!: () => void;
+    vi.mocked(startAoeMachine).mockImplementation(async (_config, _target, onStep) => {
+      onStep('vm');
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return { state: 'connected', sessionCount: 2 };
+    });
+    const clicks = [call('aoe:start'), call('aoe:start')];
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('aoe:start-step', 'vm'));
+    finish();
+    const connected = { state: 'connected', sessionCount: 2, url: URL, hasToken: true, vm: VM, vpn: 'work-vpn' };
+    expect(await Promise.all(clicks)).toEqual([connected, connected]);
+    expect(startAoeMachine).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(startAoeMachine).mock.calls[0].slice(0, 2)).toEqual([{ url: URL, token: 'tok' }, { vm: VM, vpn: 'work-vpn' }]);
+    await vi.waitFor(() => expect(collectActiveSessions).toHaveBeenCalledTimes(2));
+  });
+
+  it('can be tried again after a failure', async () => {
+    await call('aoe:save', URL, 'tok', VM, '');
+    vi.mocked(startAoeMachine).mockRejectedValueOnce(new Error('no capacity')).mockResolvedValueOnce({ state: 'connected', sessionCount: 0 });
+    expect(await call('aoe:start')).toEqual({ ok: false, error: 'no capacity' });
+    expect(await call('aoe:start')).toMatchObject({ state: 'connected' });
+  });
+
+  it('starts nothing without settings, or with a VM in config.json that is not valid', async () => {
+    expect(await call('aoe:start')).toMatchObject({ ok: false, error: expect.stringContaining('first') });
+    await call('aoe:save', URL, 'tok', '', '');
+    expect(await call('aoe:start')).toMatchObject({ ok: false, error: expect.stringContaining('Azure VM') });
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ agentOfEmpires: { url: URL, vm: '../other' } }));
+    expect(await call('aoe:start')).toMatchObject({ ok: false, error: expect.stringContaining('resource ID') });
+    expect(startAoeMachine).not.toHaveBeenCalled();
   });
 });
 

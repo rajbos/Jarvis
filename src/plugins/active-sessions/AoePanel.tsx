@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { isIpcError, type AoeConnection, type AoeStatus, type IpcErrorResponse } from '../types';
 import { parseAoeSnippet } from './aoe-settings-snippet';
 import { sessionCountLabel } from './AoeStep';
+import { AoeStartButton, startableOf, type AoeStart } from './aoe-start-button';
 
 interface AoePanelProps {
   status: AoeStatus | null;
   /** Called with the new status after saving or disconnecting. */
   onStatus: (status: AoeStatus) => void;
+  start: AoeStart;
   onClose: () => void;
 }
 
@@ -33,9 +35,11 @@ function sameServer(a: string, b: string): boolean {
   }
 }
 
-export function AoePanel({ status, onStatus, onClose }: AoePanelProps) {
+export function AoePanel({ status, onStatus, start, onClose }: AoePanelProps) {
   const [url, setUrl] = useState(status?.url ?? '');
   const [token, setToken] = useState('');
+  const [vm, setVm] = useState(status?.vm ?? '');
+  const [vpn, setVpn] = useState(status?.vpn ?? '');
   const [busy, setBusy] = useState<Action | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -49,7 +53,9 @@ export function AoePanel({ status, onStatus, onClose }: AoePanelProps) {
     event.preventDefault();
     setUrl(snippet.url);
     setToken(snippet.token);
-    setMessage({ tone: 'info', text: 'Filled in the address and the token from the pasted settings. Not saved yet.' });
+    if (snippet.vm) setVm(snippet.vm);
+    if (snippet.vpn) setVpn(snippet.vpn);
+    setMessage({ tone: 'info', text: 'Filled in the fields from the pasted settings. Not saved yet.' });
   };
 
   async function run<T extends object>(action: Action, call: () => Promise<T | IpcErrorResponse>, onDone: (result: T) => void): Promise<void> {
@@ -71,10 +77,12 @@ export function AoePanel({ status, onStatus, onClose }: AoePanelProps) {
     setMessage(connectionMessage(connection, saved ? '' : 'Not saved yet.'));
   });
 
-  const save = () => run('save', () => window.jarvis.saveAoeSettings(url, token), (next) => {
+  const save = () => run('save', () => window.jarvis.saveAoeSettings(url, token, vm, vpn), (next) => {
     onStatus(next);
     setUrl(next.url ?? '');
     setToken('');
+    setVm(next.vm ?? '');
+    setVpn(next.vpn ?? '');
     setMessage(connectionMessage(next, 'Saved.'));
   });
 
@@ -82,9 +90,12 @@ export function AoePanel({ status, onStatus, onClose }: AoePanelProps) {
     onStatus(next);
     setUrl('');
     setToken('');
+    setVm('');
+    setVpn('');
     setMessage({ tone: 'info', text: 'Disconnected. The address, the token and the remembered sessions are removed.' });
   });
 
+  const startable = status && startableOf(status);
   const hasToken = status?.hasToken ?? false;
   // The main process enforces this; here it only decides what the form asks for.
   const keepsToken = hasToken && sameServer(url.trim(), status?.url ?? '');
@@ -126,7 +137,31 @@ export function AoePanel({ status, onStatus, onClose }: AoePanelProps) {
             onInput={(e) => setToken(e.currentTarget.value)}
           />
         </label>
-        <p style={{ marginBottom: 0 }}>You can also paste the whole <code>"agentOfEmpires"</code> settings snippet into either field.</p>
+        <p>To start the machine from Jarvis, also enter one or both of these. A running Azure VM costs money; Jarvis only starts it when you click.</p>
+        <label class="aoe-field">
+          Azure VM (optional)
+          <input
+            type="text"
+            value={vm}
+            placeholder="/subscriptions/…/virtualMachines/…"
+            title="The resource ID of the VM. Jarvis starts it with the sign-in of the Azure CLI."
+            spellcheck={false}
+            onPaste={handlePaste}
+            onInput={(e) => setVm(e.currentTarget.value)}
+          />
+        </label>
+        <label class="aoe-field">
+          VPN connection (optional)
+          <input
+            type="text"
+            value={vpn}
+            placeholder="Its name in Windows"
+            spellcheck={false}
+            onPaste={handlePaste}
+            onInput={(e) => setVpn(e.currentTarget.value)}
+          />
+        </label>
+        <p style={{ marginBottom: 0 }}>You can also paste the whole <code>"agentOfEmpires"</code> settings snippet into any field.</p>
         <div class="aoe-actions">
           <button type="submit" class="aoe-save" disabled={busy !== null || incomplete}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
           <button type="button" disabled={busy !== null || incomplete} onClick={() => void test()}>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>
@@ -143,6 +178,7 @@ export function AoePanel({ status, onStatus, onClose }: AoePanelProps) {
           )}
         </div>
       </form>
+      {startable && <div class="aoe-start-row"><AoeStartButton start={start} what={startable} /></div>}
       {message && <div class={`aoe-message aoe-message--${message.tone}`} role="status">{message.text}</div>}
     </div>
   );

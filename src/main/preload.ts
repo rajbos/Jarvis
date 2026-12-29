@@ -405,8 +405,14 @@ contextBridge.exposeInMainWorld('jarvis', {
   runAgentSessionAction: (sessionKey: string, kind: string) => ipcRenderer.invoke('active-sessions:run-action', sessionKey, kind),
   getAoeStatus: () => ipcRenderer.invoke('aoe:status'),
   testAoeConnection: (url: string, token: string) => ipcRenderer.invoke('aoe:test-connection', url, token),
-  saveAoeSettings: (url: string, token: string) => ipcRenderer.invoke('aoe:save', url, token),
+  saveAoeSettings: (url: string, token: string, vm: string, vpn: string) => ipcRenderer.invoke('aoe:save', url, token, vm, vpn),
   disconnectAoe: () => ipcRenderer.invoke('aoe:disconnect'),
+  startAoe: () => ipcRenderer.invoke('aoe:start'),
+  onAoeStartStep: (callback: (step: unknown) => void) => {
+    const listener = (_event: unknown, step: unknown) => callback(step);
+    ipcRenderer.on('aoe:start-step', listener);
+    return () => { ipcRenderer.removeListener('aoe:start-step', listener); };
+  },
   getGitHubApiCallStats: (windowMs: number) => ipcRenderer.invoke('github:api-call-stats', windowMs),
   onActiveSessionsUpdated: (callback: (snapshot: unknown) => void) => {
     const listener = (_event: unknown, snapshot: unknown) => callback(snapshot);
