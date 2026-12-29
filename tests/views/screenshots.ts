@@ -73,6 +73,10 @@ const SHOTS: Shot[] = [
     waitFor: ['Teach the rocket sled to brake', 'Running 17/21', 'Failed 2/9', 'Not pushed', 'PR lookup failed', 'No PR yet'],
   },
   {
+    name: 'status-bar-agent-sessions', view: 'index', tab: /Agent Sessions/, waitFor: ['Teach the rocket sled to brake', 'ready for review'],
+    prepare: (page) => page.locator('.bg-status-sessions').hover(),
+  },
+  {
     // A prompt that could only be put on the clipboard (Mistral Vibe): the row tells the user where to paste it.
     name: 'agent-sessions-clipboard-prompt', view: 'index', tab: /Agent Sessions/, waitFor: ['Teach the rocket sled to brake', 'paste'],
     prepare: (page) => page.getByRole('button', { name: /Fix \d+ failing check/ }).first().click(),

@@ -47,6 +47,7 @@ import { UsageHistoryDialog, historyTriggerProps } from '../plugins/shared/Usage
 import { UsageHistorySparkline } from '../plugins/shared/UsageHistorySparkline';
 import { ClaudeIcon } from '../plugins/shared/BrandIcons';
 import { ActiveSessionsPanel } from '../plugins/active-sessions/ActiveSessionsPanel';
+import { ActiveSessionsBadge } from '../plugins/active-sessions/ActiveSessionsBadge';
 import { repoWebUrl } from '../plugins/shared/github-urls';
 
 // ── Types (imported from single source of truth in plugins/types.ts) ─────────
@@ -191,13 +192,14 @@ function App() {
   // Tab state
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
 
-  // Agent sessions: ready-for-review count shown on the tab label
-  const [agentSessionsReady, setAgentSessionsReady] = useState(0);
+  // Agent sessions: ready-for-review count on the tab label, active count in the status bar
+  const [agentSessions, setAgentSessions] = useState<ActiveSessionsSnapshot | null>(null);
+  const agentSessionsReady = agentSessions?.readyCount ?? 0;
   useEffect(() => {
     window.jarvis.getActiveSessions()
-      .then((s) => { if (s && !isIpcError(s)) setAgentSessionsReady(s.readyCount); })
+      .then((s) => { if (s && !isIpcError(s)) setAgentSessions((pushed) => pushed ?? s); })
       .catch((err: unknown) => console.warn('[Jarvis] Active sessions load failed:', err));
-    return window.jarvis.onActiveSessionsUpdated((s) => setAgentSessionsReady(s.readyCount));
+    return window.jarvis.onActiveSessionsUpdated(setAgentSessions);
   }, []);
 
   // Dismissed tab: today's auto-dismiss count, refreshed after every auto-dismiss
@@ -1574,6 +1576,7 @@ function App() {
       </ErrorBoundary>
       </div>{/* end app-main-area */}
       <BackgroundStatusBar
+        agentSessions={agentSessions}
         notifFetching={notifFetching}
         discoveryProgress={discoveryProgress}
         discoveryFinished={discoveryFinished}
@@ -1593,6 +1596,7 @@ function App() {
 // ── Background status bar ─────────────────────────────────────────────────────
 
 interface BackgroundStatusBarProps {
+  agentSessions: ActiveSessionsSnapshot | null;
   notifFetching: boolean;
   discoveryProgress: DiscoveryProgress | null;
   discoveryFinished: boolean;
@@ -1607,6 +1611,7 @@ interface BackgroundStatusBarProps {
 }
 
 function BackgroundStatusBar({
+  agentSessions,
   notifFetching,
   discoveryProgress,
   discoveryFinished,
@@ -1729,7 +1734,7 @@ function BackgroundStatusBar({
     };
   });
 
-  if (!message && !hasAnyBadge && backgroundTasks.length === 0) return null;
+  if (!message && !hasAnyBadge && !agentSessions && backgroundTasks.length === 0) return null;
 
   return (
     <div class="bg-status-bar" ref={barRef} aria-live="polite">
@@ -1739,7 +1744,7 @@ function BackgroundStatusBar({
           <span class="bg-status-text">{message}</span>
         </>
       )}
-      {(backgroundTasks.length > 0 || hasAnyBadge) && (
+      {(backgroundTasks.length > 0 || hasAnyBadge || agentSessions) && (
         <div class="bg-status-right">
           {backgroundTasks.length > 0 && (
             <div class="bg-status-tasks">
@@ -1780,6 +1785,7 @@ function BackgroundStatusBar({
               </div>
             </div>
           )}
+          {agentSessions && <ActiveSessionsBadge snapshot={agentSessions} />}
           {copilotBadge && (
             <CopilotUsageBadge
               usage={copilotBadge}
