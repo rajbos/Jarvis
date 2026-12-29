@@ -5,7 +5,8 @@
 // deleted, but only once the encrypted database has proved readable: until then
 // a plaintext copy may be the only one left.
 //
-// Other copies (jarvis.db.corrupt-*, the file index) are left alone.
+// Other copies (the file index) are left alone. jarvis.db.corrupt-* copies are
+// capped by pruneCorruptCopies() in db-recovery.ts when a new one is created.
 
 import fs from 'fs';
 import path from 'path';
