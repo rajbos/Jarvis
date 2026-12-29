@@ -51,6 +51,8 @@ interface Props {
   absolute?: boolean;
   initialRangeMs?: number;
   footnote?: string;
+  /** Optional per-series text for a "Resets" column (e.g. when the current window resets), keyed by series key. */
+  resets?: Readonly<Record<string, string | null>>;
   onClose: () => void;
 }
 
@@ -75,7 +77,7 @@ const when = (ms: number) => new Date(ms).toLocaleString([], { weekday: 'short',
  * to the other extreme, so short dips and spikes stay visible when zoomed out.
  */
 export function UsageHistoryDialog({
-  title, metric, series, mode, format = formatNumber, showLimit = true, absolute = false, initialRangeMs, footnote, onClose,
+  title, metric, series, mode, format = formatNumber, showLimit = true, absolute = false, initialRangeMs, footnote, resets, onClose,
 }: Props) {
   const [rangeMs, setRangeMs] = useState<number>(initialRangeMs ?? RANGES[0].ms);
   const [data, setData] = useState<UsageHistoryRange | null>(null);
@@ -291,7 +293,7 @@ export function UsageHistoryDialog({
           {view && (
             <table class="bg-rlh-table">
               <thead>
-                <tr><th>Series</th><th>{mode === 'remaining' ? 'Lowest' : 'Highest'} in range</th><th>When</th></tr>
+                <tr><th>Series</th><th>{mode === 'remaining' ? 'Lowest' : 'Highest'} in range</th><th>When</th>{resets && <th>Resets</th>}</tr>
               </thead>
               <tbody>
                 {series.map((s) => {
@@ -304,6 +306,7 @@ export function UsageHistoryDialog({
                         {p && p.limit && showLimit ? ` (${Math.round((p.value / p.limit) * 100)}%)` : ''}
                       </td>
                       <td>{p ? when(p.at) : '–'}</td>
+                      {resets && <td>{resets[s.key] ?? '–'}</td>}
                     </tr>
                   );
                 })}
