@@ -4753,6 +4753,23 @@ h5.ec-heading { font-size: 0.9375rem; }
   height: 10px;
 }
 
+/* The agent sessions badge only has two short lines to show. */
+.bg-status-sessions {
+  color: #a0c8ff;
+}
+
+.bg-status-sessions-pop {
+  min-width: 0;
+  padding: 0.4rem 0.7rem;
+  font-size: var(--type-meta);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.bg-status-sessions-updated {
+  color: var(--text-muted);
+}
+
 .bg-status-claude:hover .bg-status-claude-pop,
 .bg-status-claude:focus-within .bg-status-claude-pop {
   display: block;
@@ -6084,12 +6101,46 @@ h5.ec-heading { font-size: 0.9375rem; }
   color: #a0c8ff;
 }
 
+.as-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid #1e3a5a;
+}
+
 .as-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid #1e3a5a;
+}
+
+.as-updated {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: #7a8fb0;
+  white-space: nowrap;
+}
+
+.as-refresh {
+  padding: 0 0.3rem;
+  border: none;
+  background: none;
+  color: #a0c8ff;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.as-refresh:hover:not(:disabled) {
+  color: #e0ecff;
+}
+
+.as-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .as-pill {

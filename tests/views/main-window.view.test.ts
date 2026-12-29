@@ -586,6 +586,31 @@ describe('main window — driving the fake API', () => {
     await expectCleanRender(view);
   });
 
+  it('shows the active sessions in the status bar and the update time there and beside the filters', async () => {
+    const view = await harness.open('index', { responses: { getActiveSessions: MERGED_AOE_SNAPSHOT } });
+    const { page } = view;
+    const badge = page.locator('.bg-status-sessions');
+    await expect.poll(() => badge.locator('.bg-status-rate-limit').innerText()).toBe('🤖 0 active');
+    expect(await page.locator('.bg-status-right > *').nth(1).getAttribute('class')).toContain('bg-status-sessions');
+
+    const updated = await page.evaluate((at) => `Updated ${new Date(at).toLocaleString()}`, MERGED_AOE_SNAPSHOT.refreshedAt);
+    const hover = badge.getByRole('tooltip');
+    expect(await hover.isVisible()).toBe(false);
+    await badge.hover();
+    await expect.poll(() => hover.innerText()).toContain(updated);
+
+    await tab(page, /Agent Sessions/).click();
+    await expect.poll(() => page.locator('.as-updated').innerText()).toContain(updated);
+    // At the right edge of the view, not next to the last filter.
+    const edge = await page.locator('.as-toolbar').evaluate((el) =>
+      el.getBoundingClientRect().right - el.querySelector('.as-updated')!.getBoundingClientRect().right);
+    expect(edge).toBeLessThan(24);
+
+    await page.getByRole('button', { name: 'Refresh agent sessions' }).click();
+    await expect.poll(async () => (await view.calls('refreshActiveSessions')).length).toBe(1);
+    await expectCleanRender(view);
+  });
+
   it('reacts to push events from the main process', async () => {
     const view = await harness.open('index');
     const { page } = view;

@@ -467,41 +467,31 @@ export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart, aoeSetUp }: { on
 
   return (
     <div class="adh-panel as-panel">
-      <div class="adh-header">
-        <div class="adh-header-left">
-          <span class="adh-title">Agent Sessions</span>
-          {snapshot && (
-            <span class="adh-subtitle">
-              {listed.length} active · {snapshot.readyCount} ready for review · updated {new Date(snapshot.refreshedAt).toLocaleTimeString()}
-            </span>
-          )}
-        </div>
-        <div class="adh-header-right">
-          <button class="adh-tab" disabled={refreshing} onClick={() => void refresh()}>
-            {refreshing ? 'Checking…' : '↻ Refresh'}
-          </button>
-        </div>
-      </div>
-
       <div class="as-legend">
         A PR is <strong>ready for review</strong> once every check on its latest commit has finished and, when a
         Copilot code review is attached, Copilot has reviewed that latest commit.
       </div>
 
-      {snapshot && (
-        <SourcePills
-          snapshot={snapshot}
-          entries={listed}
-          filter={filter}
-          onChange={setFilter}
-          showMerged={showMerged}
-          mergedCount={mergedCount}
-          onToggleMerged={() => setShowMerged((v) => !v)}
-          showStale={showStale}
-          staleCount={staleCount}
-          onToggleStale={() => setShowStale((v) => !v)}
-        />
-      )}
+      <div class="as-toolbar">
+        {snapshot && (
+          <SourcePills
+            snapshot={snapshot}
+            entries={listed}
+            filter={filter}
+            onChange={setFilter}
+            showMerged={showMerged}
+            mergedCount={mergedCount}
+            onToggleMerged={() => setShowMerged((v) => !v)}
+            showStale={showStale}
+            staleCount={staleCount}
+            onToggleStale={() => setShowStale((v) => !v)}
+          />
+        )}
+        <div class="as-updated">
+          {refreshing ? 'Checking…' : snapshot && `Updated ${new Date(snapshot.refreshedAt).toLocaleString()}`}
+          <button class="as-refresh" disabled={refreshing} title="Refresh" aria-label="Refresh agent sessions" onClick={() => void refresh()}>↻</button>
+        </div>
+      </div>
 
       {snapshot?.sources.aoe.skipped && !aoeSetUp && <AoeHint onOpenSetup={onOpenAoeSetup} />}
       {startable && (
