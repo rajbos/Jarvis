@@ -25,7 +25,8 @@ import { sendCopilotSessionMessage } from '../../services/copilot-session-messag
 import { apiBaseForHost } from '../../services/github-host';
 import { discoverAoeSessions, sendAoeMessage } from '../../services/aoe-sessions';
 import { getAoeConfig } from '../../agent/config';
-import { aoeSessionStore, aoeStartable, registerAoeSetupHandlers } from './aoe-setup';
+import { attachPrCosts, recordSessionUsage } from '../../services/aoe-pr-costs';
+import { aoeSessionStore, aoeStartable, registerAoeSetupHandlers, updateVmCosts } from './aoe-setup';
 
 let latestSnapshot: ActiveSessionsSnapshot | null = null;
 let inFlight: Promise<ActiveSessionsSnapshot> | null = null;
@@ -39,6 +40,21 @@ export function getLatestActiveSessionsSnapshot(): ActiveSessionsSnapshot | null
 export function resetActiveSessionsState(): void {
   latestSnapshot = null;
   inFlight = null;
+}
+
+function attachCosts(db: SqlJsDatabase, snapshot: ActiveSessionsSnapshot): void {
+  try {
+    attachPrCosts(db, snapshot.entries, aoeStartable() === 'vm');
+  } catch (err) {
+    logger.warn('[ActiveSessions] Failed to read the costs per PR:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** Asks Azure for new VM costs when that is useful, and then shows them. Not awaited: a sweep does not wait for Azure. */
+async function refreshPrCosts(db: SqlJsDatabase, getWindow: () => BrowserWindow | null): Promise<void> {
+  if (!(await updateVmCosts(db)) || !latestSnapshot) return;
+  attachCosts(db, latestSnapshot);
+  safeSend(getWindow(), 'active-sessions:updated', latestSnapshot);
 }
 
 /** Linked agent activities that may still push commits — hold the "ready" notification until they settle. */
@@ -144,6 +160,14 @@ export async function refreshActiveSessions(
       },
     });
 
+    // Before the save below, so that it is included.
+    try {
+      timer.sync('recordAoeUsage', () => recordSessionUsage(db, snapshot.entries));
+    } catch (err) {
+      logger.warn('[ActiveSessions] Failed to store the usage of Agent of Empires sessions:', err instanceof Error ? err.message : String(err));
+    }
+    timer.sync('prCosts', () => attachCosts(db, snapshot));
+
     const openPrs = new Map<string, PrReadiness>();
     const holdNotify = new Set<string>();
     for (const entry of snapshot.entries) {
@@ -168,6 +192,7 @@ export async function refreshActiveSessions(
     latestSnapshot = snapshot;
     const win = getWindow();
     safeSend(win, 'active-sessions:updated', snapshot);
+    if (aoe) void refreshPrCosts(db, getWindow);
     logger.debug(`[ActiveSessions] ${snapshot.entries.length} session(s), ${snapshot.readyCount} ready for review`);
     logger.debug(`[ActiveSessions] sweep took ${Date.now() - startedAt}ms: ${timer.summary()}`);
     const apiCalls = summarizeGitHubApiCalls(startedAt);

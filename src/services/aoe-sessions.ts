@@ -94,8 +94,8 @@ function providerOf(agent: string | null): AgentProvider {
 /** The same shape as the usage of a local session, so both are shown the same way. */
 function toUsage(usage: AoeSession['usage']): LocalSessionUsage | null {
   if (!usage || usage.totalTokens === 0) return null;
-  const { models, totalTokens, estimatedUsd, updatedAt } = usage;
-  return { primaryModel: models[0] ?? null, models, totalTokens, credits: null, estimatedUsd, updatedAt };
+  const { models, totalTokens, estimatedUsd, updatedAt, days } = usage;
+  return { primaryModel: models[0] ?? null, models, totalTokens, credits: null, estimatedUsd, updatedAt, days };
 }
 
 function toSession(row: AoeSession, offline: boolean): ActiveAgentSession {

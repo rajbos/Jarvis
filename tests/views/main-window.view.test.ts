@@ -10,6 +10,7 @@ import {
   GROUP_ACME,
   RUDDR_UNLINKED_PROJECT,
   GROUP_GLOBEX,
+  AOE_PR_SNAPSHOT,
   MERGED_AOE_SNAPSHOT,
   NO_SESSIONS_SNAPSHOT,
   ORG_ACME,
@@ -280,6 +281,22 @@ describe('main window — Agent of Empires setup', () => {
     expect(title).toContain('Estimated at API list prices from 3.2M tokens — not a bill');
     expect(title).toContain('Sub-agents included. Calculated ');
     await expectCleanRender(view);
+  });
+
+  it('shows what the pull request of an Agent of Empires session cost, with the days on hover', async () => {
+    const view = await harness.open('index', { responses: { getActiveSessions: AOE_PR_SNAPSHOT } });
+    await tab(view.page, /Agent Sessions/).click();
+    const chip = view.page.locator('.as-chip--pr-cost');
+    await expect.poll(() => chip.allInnerTexts()).toEqual(['PR ~$4.10 + EUR 1.23* VM']);
+    const title = await chip.getAttribute('title');
+    expect(title).toContain('2 sessions, deleted ones included');
+    expect(title).toContain('~$1.50 · VM EUR 0.40*');
+    expect(title).toContain('~$1.50 · VM not known');
+    await expectCleanRender(view);
+
+    // Without stored costs there is nothing to show.
+    await view.emit('onActiveSessionsUpdated', { ...AOE_PR_SNAPSHOT, entries: [{ ...AOE_PR_SNAPSHOT.entries[0], prCost: null }] });
+    await expect.poll(() => chip.count()).toBe(0);
   });
 
   it('counts only open sessions in Agent Sessions', async () => {

@@ -6591,6 +6591,13 @@ h5.ec-heading { font-size: 0.9375rem; }
   white-space: nowrap;
 }
 
+.as-chip--pr-cost {
+  border-color: #2e6e4f;
+  color: #9fd8b4;
+  background: transparent;
+  white-space: nowrap;
+}
+
 .as-chip--draft {
   border-color: #55607a;
   color: #aab4c8;

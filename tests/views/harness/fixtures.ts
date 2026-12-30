@@ -142,6 +142,39 @@ export const MERGED_AOE_SNAPSHOT: ActiveSessionsSnapshot = {
   }],
 };
 
+/** An Agent of Empires session whose PR has costs of several days: known, not final yet and not known. */
+export const AOE_PR_SNAPSHOT: ActiveSessionsSnapshot = {
+  ...NO_SESSIONS_SNAPSHOT,
+  sources: { ...NO_SESSIONS_SNAPSHOT.sources, aoe: { ok: true, count: 1 } },
+  entries: [{
+    session: {
+      key: 'aoe:0123456789abcdef', provider: 'claude', origin: 'aoe', client: 'Agent of Empires · claude',
+      sessionId: '0123456789abcdef', title: 'Grease the wheel bearings', cwd: '/home/dev/code/rocket-sled',
+      repoFullName: REPO_ROCKET, branch: 'fix/wheel-bearings', activity: 'idle', startedAt: null, updatedAt: null,
+      localUsage: { primaryModel: 'claude-sonnet-5.5', models: ['claude-sonnet-5.5'], totalTokens: 2_000_000, credits: null, estimatedUsd: 3 },
+    },
+    agent: { light: 'green', label: 'Idle', detail: '', blocking: false },
+    pr: {
+      repoFullName: REPO_ROCKET, prNumber: 78, title: 'Grease the wheel bearings',
+      url: `https://github.com/${REPO_ROCKET}/pull/78`, state: 'OPEN', isDraft: false,
+      headSha: 'abc7878', headRef: 'fix/wheel-bearings',
+      checks: { light: 'green', label: 'Passed', detail: 'All checks passed', blocking: false, total: 3, pending: 0, failed: 0, passed: 3 },
+      copilotReview: { light: 'grey', label: 'Not requested', detail: '', blocking: false, status: 'not_requested' },
+      ready: true, waitingOn: [], checkedAt: '2030-01-16T14:30:00.000Z',
+    },
+    verdict: 'ready',
+    verdictLabel: 'Ready for review',
+    prCost: {
+      sessionCount: 2,
+      days: [
+        { date: '2030-01-16', totalTokens: 1_000_000, estimatedUsd: 1.5, unpricedTokens: 0, vm: [], vmIncomplete: false },
+        { date: '2030-01-15', totalTokens: 1_000_000, estimatedUsd: 1.5, unpricedTokens: 0, vm: [{ currency: 'EUR', amount: 0.4 }], vmIncomplete: true },
+        { date: '2030-01-10', totalTokens: 900_000, estimatedUsd: 1.1, unpricedTokens: 0, vm: [{ currency: 'EUR', amount: 0.83 }], vmIncomplete: false },
+      ],
+    },
+  }],
+};
+
 /**
  * Builds the default dataset. `now` is passed in (instead of calling Date.now()
  * everywhere) so a test can pin it and so relative times like "resets in 2h"

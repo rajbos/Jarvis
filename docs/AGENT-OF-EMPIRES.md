@@ -94,7 +94,8 @@ to report costs. These are the amounts Azure reports, never an estimate by Jarvi
 - **Permission:** Reader on the VM for the state, and
   [Cost Management Reader](https://learn.microsoft.com/azure/cost-management-billing/costs/assign-access-acm-data)
   on the resource group for the costs. Some agreements also have a setting that lets users see charges.
-- **How often:** Jarvis asks for costs on hover, and then keeps them for 6 hours in memory.
+- **How often:** Jarvis asks for costs on hover, and then keeps them for 6 hours in memory. For the
+  [costs per pull request](#what-a-pull-request-costs) it also asks by itself, under the same limit.
   [Azure limits these queries](https://learn.microsoft.com/azure/cost-management-billing/costs/manage-automation)
   and refreshes the data every 4 hours at most. After a failure Jarvis waits before it asks again, as long as
   Azure says when it is throttled. The flyout shows from when.
@@ -109,6 +110,32 @@ Claude session. Hover it for the tokens, all models and the time of the calculat
 It is an **estimate at API list prices**, not a bill: a subscription has no bill per session. Sub-agents are
 included. A session with a model without a known price shows its tokens instead. While the machine is off, the
 last known usage stays.
+
+## What a pull request costs
+
+Next to the pull request of a session, a second amount shows what that pull request cost so far, for example
+`PR ~$4.10 + EUR 1.23* VM`. Hover it for the amounts per day. There are two amounts, which are never added up:
+
+- **Tokens:** the estimates of all sessions that worked on the pull request, in USD.
+- **VM:** a share of what Azure reports for the resource group of the VM, in the currency of Azure. The costs of
+  each UTC day are divided over all sessions used that day, in proportion to their estimated token cost. Sessions
+  without a pull request take their share too. If no session was used that day, nobody gets the costs. For a session
+  without a known price, its tokens count at the average price of the others that day.
+
+A `*` means that the amount is not final or not complete; the hover text says why:
+
+- Azure can take up to 72 hours to report costs.
+- For some days no VM cost is known, for example because Jarvis did not run in the week after. Those days are not
+  estimated. `VM ?` means that no day has a known cost.
+- Some tokens have no known price.
+
+Jarvis stores the usage and the VM costs per day in its database, so the total stays when a session is deleted.
+It only knows what it has seen: sessions deleted before that are missing. When a session moves on to another pull
+request, its earlier days stay with the previous one. **Disconnect** keeps these stored costs.
+
+Jarvis asks Azure for the VM costs during the regular check of the sessions, but only when a session was used in
+the last 7 days and those costs are not final yet. That is at most once every 6 hours, and at most once an hour
+when it fails.
 
 ## The API
 

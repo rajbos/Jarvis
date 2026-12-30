@@ -53,7 +53,7 @@ vi.mock('../../src/services/aoe-start', async (importOriginal) => ({
 }));
 
 const vmReader = vi.hoisted(() => ({ status: vi.fn(), costs: vi.fn() }));
-vi.mock('../../src/services/aoe-vm', () => ({ createAoeVmReader: () => vmReader }));
+vi.mock('../../src/services/aoe-vm', () => ({ COST_DAYS: 7, createAoeVmReader: () => vmReader }));
 
 vi.mock('../../src/services/active-sessions', () => ({
   collectActiveSessions: vi.fn(),
@@ -73,6 +73,7 @@ import {
 } from '../../src/plugins/active-sessions/handler';
 import { collectActiveSessions } from '../../src/services/active-sessions';
 import { getAoeConfig } from '../../src/agent/config';
+import { resetVmCostCheck } from '../../src/plugins/active-sessions/aoe-setup';
 import { startAoeMachine } from '../../src/services/aoe-start';
 import { logger } from '../../src/services/logger';
 import { getConfigValue, saveDatabase, setConfigValue } from '../../src/storage/database';
@@ -513,6 +514,62 @@ describe('starting the Agent of Empires machine', () => {
     expect(vmReader.status).toHaveBeenCalledWith(VM);
     expect(vmReader.costs).toHaveBeenCalledWith(VM);
     expect(startAoeMachine).not.toHaveBeenCalled();
+  });
+
+  describe('costs per PR', () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const costs = {
+      days: [{ date: today, incomplete: true }], fetchedAt: new Date().toISOString(),
+      tables: [{ currency: 'EUR', resources: [], totals: [2] }],
+    };
+    const send = vi.fn();
+    const window = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send } } as unknown as Electron.BrowserWindow;
+    const withUsage = (): ActiveSessionsSnapshot => {
+      const snapshot = snapshotWith([pr()]);
+      Object.assign(snapshot.entries[0].session, {
+        origin: 'aoe', sessionId: '0123456789abcdef',
+        localUsage: {
+          primaryModel: null, models: [], totalTokens: 10, credits: null, estimatedUsd: 1,
+          days: [{ date: today, totalTokens: 10, estimatedUsd: 1 }],
+        },
+      });
+      return snapshot;
+    };
+
+    beforeEach(async () => {
+      resetVmCostCheck();
+      vmReader.costs.mockReset().mockResolvedValue(costs);
+      await call('aoe:save', URL, 'tok', VM, '');
+      await vi.waitFor(() => expect(collectActiveSessions).toHaveBeenCalled());
+      await refreshActiveSessions(db, () => null);
+      vi.mocked(collectActiveSessions).mockImplementation(async () => withUsage());
+      send.mockReset();
+    });
+
+    it('shows the token cost at once and adds the VM cost when Azure has answered', async () => {
+      expect(vmReader.costs).not.toHaveBeenCalled();
+      const snapshot = await refreshActiveSessions(db, () => window);
+      expect(snapshot.entries[0].prCost).toMatchObject({ sessionCount: 1, days: [{ date: today, estimatedUsd: 1 }] });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(send.mock.calls[1][1].entries[0].prCost.days[0]).toMatchObject({ vm: [{ currency: 'EUR', amount: 2 }], vmIncomplete: true });
+    });
+
+    it('does not ask Azure on every sweep, nor after a restart when the stored costs are recent', async () => {
+      await refreshActiveSessions(db, () => window);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      await refreshActiveSessions(db, () => window);
+      resetVmCostCheck();
+      await refreshActiveSessions(db, () => window);
+      expect(vmReader.costs).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits after a failure, and stores nothing of it', async () => {
+      vmReader.costs.mockResolvedValue({ days: [], tables: [], fetchedAt: null, error: 'Run "az login"' });
+      await refreshActiveSessions(db, () => window);
+      await refreshActiveSessions(db, () => window);
+      expect(vmReader.costs).toHaveBeenCalledTimes(1);
+      expect(db.exec('SELECT * FROM aoe_vm_costs')).toEqual([]);
+    });
   });
 });
 

@@ -465,6 +465,8 @@ export function getSchema(): string {
     ${USAGE_SAMPLES_TABLE_SQL};
 
     ${CHAT_MESSAGES_TABLE_SQL};
+
+    ${AOE_COST_TABLES_SQL};
   `;
 }
 
@@ -479,6 +481,29 @@ export const USAGE_SAMPLES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS usage_samples
         data   TEXT NOT NULL,
         PRIMARY KEY (metric, at)
     )`;
+
+/**
+ * What a PR cost in Agent of Empires (see services/aoe-pr-costs.ts), kept because sessions get deleted
+ * and Azure is only asked for the last week. Dates are UTC days. `incomplete`: Azure could still change the amount.
+ */
+export const AOE_COST_TABLES_SQL = `
+  CREATE TABLE IF NOT EXISTS aoe_session_usage (
+    session_id     TEXT NOT NULL,
+    date           TEXT NOT NULL,
+    total_tokens   INTEGER NOT NULL,
+    estimated_usd  REAL,
+    repo_full_name TEXT,
+    pr_number      INTEGER,
+    PRIMARY KEY (session_id, date)
+  );
+  CREATE TABLE IF NOT EXISTS aoe_vm_costs (
+    date       TEXT NOT NULL,
+    currency   TEXT NOT NULL,
+    amount     REAL NOT NULL,
+    incomplete INTEGER NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (date, currency)
+  )`;
 
 /** The single current plain chat conversation (position = order in the thread). */
 export const CHAT_MESSAGES_TABLE_SQL = `

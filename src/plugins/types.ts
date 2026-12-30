@@ -1072,6 +1072,27 @@ export interface LocalSessionUsage {
   estimatedUsd: number | null;
   /** Agent of Empires: when its machine calculated this. */
   updatedAt?: string;
+  /** Agent of Empires: the same per UTC day. */
+  days?: Array<{ date: string; totalTokens: number; estimatedUsd: number | null }>;
+}
+/** One UTC day of an `AoePrCost`. */
+export interface AoePrCostDay {
+  date: string;
+  totalTokens: number;
+  /** Estimated token cost in USD; null when none of the tokens has a known price. */
+  estimatedUsd: number | null;
+  /** Tokens that are not in `estimatedUsd`. */
+  unpricedTokens: number;
+  /** Share of the VM costs, per currency. Empty: not known for this day. Null: no VM. */
+  vm: Array<{ currency: string; amount: number }> | null;
+  /** Azure could still report more when these VM costs were last read. */
+  vmIncomplete: boolean;
+}
+/** What a PR cost in Agent of Empires, over all sessions that worked on it, deleted ones included. */
+export interface AoePrCost {
+  sessionCount: number;
+  /** Latest first. */
+  days: AoePrCostDay[];
 }
 export interface ReadinessStage {
   light: ReadinessLight;
@@ -1141,6 +1162,8 @@ export interface ActiveSessionEntry {
   prAccount?: string | null;
   verdict: ActiveSessionVerdict;
   verdictLabel: string;
+  /** Agent of Empires sessions with a PR: what that PR cost so far. */
+  prCost?: AoePrCost | null;
 }
 export interface ActiveSessionSourceStatus {
   ok: boolean;
