@@ -7,7 +7,9 @@
 //                                  repository, branch, pullRequest, createdAt, updatedAt, usage }] }
 //   POST /sessions/<id>/message  { message } → { sent: true } or { error: <code> }
 //
-// Both need the bearer token. The machine may be off to save money, so the last
+// Starting a session is in `aoe-new-session.ts`.
+//
+// All calls need the bearer token. The machine may be off to save money, so the last
 // known list is kept: the PRs of those sessions are still worth checking.
 
 import { z } from 'zod';
@@ -33,11 +35,11 @@ export interface AoeDiscovery {
 export type AoeMessageResult = { ok: true } | { ok: false; error: string };
 
 /** Unreachable is normal (machine off, VPN down), so a sweep must not wait long for it. */
-const LIST_TIMEOUT_MS = 5_000;
+export const LIST_TIMEOUT_MS = 5_000;
 /** aoe waits for the agent's input box before it accepts a message. */
 const MESSAGE_TIMEOUT_MS = 30_000;
 const MAX_MESSAGE_CHARS = 8_000;
-const SESSION_ID = /^[0-9a-f]{8,64}$/;
+export const SESSION_ID = /^[0-9a-f]{8,64}$/;
 
 const text = z.string().nullish().transform((v) => v || null);
 
@@ -51,6 +53,9 @@ const usageSchema = z.object({
   days: z.array(z.object({ date: z.iso.date(), ...amounts })),
 });
 
+/** An address the user may open in the browser. */
+export const httpUrl = z.string().url().refine((u) => /^https?:\/\//i.test(u));
+
 const sessionSchema = z.object({
   id: z.string().regex(SESSION_ID),
   title: text,
@@ -63,7 +68,7 @@ const sessionSchema = z.object({
   createdAt: text,
   updatedAt: text,
   /** Optional address that opens the session in aoe; anything but http(s) is dropped. */
-  url: z.string().url().refine((u) => /^https?:\/\//i.test(u)).nullish().catch(null),
+  url: httpUrl.nullish().catch(null),
   /** Tokens and estimated cost, sub-agents included. An older API does not send it. */
   usage: usageSchema.nullish().catch(null),
 });
@@ -130,10 +135,10 @@ function parseList(value: string): AoeSession[] | null {
   }
 }
 
-async function request(config: AoeConfig, path: string, timeoutMs: number, body?: unknown): Promise<Response> {
+export async function aoeRequest(config: AoeConfig, path: string, timeoutMs: number, body?: unknown, headers?: Record<string, string>): Promise<Response> {
   return fetch(`${config.url}${path}`, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: { Authorization: `Bearer ${config.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    headers: { ...headers, Authorization: `Bearer ${config.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     // A redirect would send the token somewhere else.
     redirect: 'error',
@@ -150,7 +155,7 @@ type AoeList =
 async function fetchList(config: AoeConfig): Promise<AoeList> {
   let body: string;
   try {
-    const response = await request(config, '/sessions', LIST_TIMEOUT_MS);
+    const response = await aoeRequest(config, '/sessions', LIST_TIMEOUT_MS);
     if (response.status === 401) return { kind: 'token_refused', error: 'The Agent of Empires API did not accept the token' };
     if (!response.ok) return { kind: 'error', error: `The Agent of Empires API answered HTTP ${response.status}` };
     body = await response.text();
@@ -202,7 +207,7 @@ export async function sendAoeMessage(config: AoeConfig, sessionId: string, conte
   if (!message || !SESSION_ID.test(sessionId)) return { ok: false, error: 'Nothing to send.' };
   let response: Response;
   try {
-    response = await request(config, `/sessions/${sessionId}/message`, MESSAGE_TIMEOUT_MS, { message });
+    response = await aoeRequest(config, `/sessions/${sessionId}/message`, MESSAGE_TIMEOUT_MS, { message });
   } catch (err) {
     // After a timeout the message may have arrived; a refused or failed connection never delivered it.
     const error = err instanceof Error && err.name === 'TimeoutError'

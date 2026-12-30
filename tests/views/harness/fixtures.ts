@@ -17,6 +17,7 @@ import type {
   BrowserSkill,
   BrowserSkillRun,
   ClaudeRateLimit,
+  AoeRepositories,
   AoeStatus,
   AoeVmCosts,
   AoeVmStatus,
@@ -671,6 +672,7 @@ export function createFixtures(now: number) {
   };
 
   const aoeStatus: AoeStatus = { state: 'connected', url: 'http://10.0.0.4:8090', hasToken: true, sessionCount: 1 };
+  const aoeRepositories: AoeRepositories = { state: 'ok', repositories: [REPO_HAMMOCK, REPO_ROCKET] };
   const aoeVmStatus: AoeVmStatus = { name: 'vm-example', power: 'running', checkedAt: new Date(now).toISOString() };
   // Made-up amounts. The last day has no costs yet.
   const vmDays = Array.from({ length: 7 }, (_, i) => new Date(now - (6 - i) * DAY).toISOString().slice(0, 10));
@@ -1008,7 +1010,7 @@ export function createFixtures(now: number) {
     ruddrHoursWeek, ruddrHoursSummary,
     localRepos, pruneCandidates, notifications, notificationCounts, digest, localSemanticSearch, localFileSearch,
     orgs, reposByOrg, scanFolders, dashboard, ciHealth,
-    workflowSummary, groups, groupDetails, ruddrBudget, secrets, ollama, rateLimit, usageStored, aoeStatus, aoeVmStatus, aoeVmCosts, claudeStatus,
+    workflowSummary, groups, groupDetails, ruddrBudget, secrets, ollama, rateLimit, usageStored, aoeStatus, aoeRepositories, aoeVmStatus, aoeVmCosts, claudeStatus,
     claudeRateLimit, copilotUsage, githubAccounts, githubAccountsUsage, activeSessions, autoDismissLog, autoDismissStats, backgroundTasks,
     browserSkills, browserRuns, agents, onedriveRoots, localIndexStatus, mcpConfig,
   };

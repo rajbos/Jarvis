@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'preact/hooks';
 import { relativeAge, notifDescription, isDirect } from '../shared/utils';
-import { isIpcError, type StoredNotification } from '../types';
+import { isIpcError, type StoredNotification, type WorkflowRun } from '../types';
 import { AgentSelector } from '../agents/AgentSelector';
 import { apiUrlToWebUrl, repoWebUrl } from '../shared/github-urls';
+import { StartAoeSessionButton } from '../active-sessions/AoeSessionStart';
+import { failedRunDraft, issueDraft, latestFailedRun } from '../active-sessions/aoe-session-draft';
 
 // Minimum notifications in a group to show the Analyse button
 const ANALYSE_THRESHOLD = 1;
@@ -166,6 +168,7 @@ function NotifRow({ n, onContextMenu, workflowFilterUrl }: { n: StoredNotificati
       <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap', paddingLeft: '1.4rem' }}>
         <span class="repo-card-badge">{notifDescription(n.subject_type, n.reason)}</span>
         <span class="repo-card-date">{relativeAge(n.updated_at)}</span>
+        <StartAoeSessionButton draft={issueDraft(n)} />
       </div>
     </div>
   );
@@ -189,6 +192,7 @@ export function NotifRepoPanel({ repoFullName, notifications, onClose, onRefresh
   const [agentTarget, setAgentTarget] = useState<{ workflowFilter?: string } | null>(null);
   const [recoveryMap, setRecoveryMap] = useState<Map<string, boolean>>(new Map());
   const [failureHintMap, setFailureHintMap] = useState<Map<string, FailureHint>>(new Map());
+  const [failedRunMap, setFailedRunMap] = useState<Map<string, WorkflowRun>>(new Map());
   const [workflowPathMap, setWorkflowPathMap] = useState<Map<string, string | null>>(new Map());
   const [checkingRecovery, setCheckingRecovery] = useState(false);
   const [dismissingGroup, setDismissingGroup] = useState<string | null>(null);
@@ -224,6 +228,7 @@ export function NotifRepoPanel({ repoFullName, notifications, onClose, onRefresh
 
         const newMap = new Map<string, boolean>();
         const newHints = new Map<string, FailureHint>();
+        const newFailedRuns = new Map<string, WorkflowRun>();
         for (const group of ciGroups) {
           const latestNotifTime = Math.max(...group.notifications.map((n) => new Date(n.updated_at).getTime()));
           const recovered = summary.recent_runs.some(
@@ -235,6 +240,8 @@ export function NotifRepoPanel({ repoFullName, notifications, onClose, onRefresh
           );
           newMap.set(group.workflowName!, recovered);
           if (!recovered) {
+            const startable = latestFailedRun(summary.recent_runs, group.workflowName, group.branch);
+            if (startable) newFailedRuns.set(group.workflowName!, startable);
             // Find most recent failed run for this workflow and extract a hint
             const failedRun = summary.recent_runs.find(
               (r) =>
@@ -254,6 +261,7 @@ export function NotifRepoPanel({ repoFullName, notifications, onClose, onRefresh
         }
         setRecoveryMap(newMap);
         setFailureHintMap(newHints);
+        setFailedRunMap(newFailedRuns);
 
         const newPathMap = new Map<string, string | null>();
         for (const run of summary.recent_runs) {
@@ -370,6 +378,9 @@ export function NotifRepoPanel({ repoFullName, notifications, onClose, onRefresh
                     {dismissingGroup === group.workflowName ? <span class="dismiss-spinner" /> : 'Dismiss all'}
                   </button>
                 </>
+              )}
+              {group.workflowName && !checkingRecovery && failedRunMap.has(group.workflowName) && (
+                <StartAoeSessionButton draft={failedRunDraft(failedRunMap.get(group.workflowName)!, group.notifications[0]?.host)} />
               )}
               {group.workflowName && group.notifications.length >= ANALYSE_THRESHOLD && (
                 <button

@@ -235,6 +235,8 @@ const EXPECTED_CHANNELS = [
   'aoe:save',
   'aoe:disconnect',
   'aoe:start',
+  'aoe:repositories',
+  'aoe:start-session',
   'aoe:vm-status',
   'aoe:vm-costs',
   'github:api-call-stats',

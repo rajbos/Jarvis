@@ -3,6 +3,7 @@
 // working on, and traffic lights for the stages that gate human review:
 //   Agent (informational) · Checks · Copilot review  →  verdict
 import { useEffect, useState } from 'preact/hooks';
+import { NewAoeSessionButton } from './AoeSessionStart';
 import { AoeStartButton, type AoeStart } from './aoe-start-button';
 import type {
   ActiveSessionEntry,
@@ -498,6 +499,7 @@ export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart, aoeSetUp }: { on
             onToggleStale={() => setShowStale((v) => !v)}
           />
         )}
+        <NewAoeSessionButton />
         <div class="as-updated">
           {refreshing ? 'Checking…' : snapshot && `Updated ${new Date(snapshot.refreshedAt).toLocaleString()}`}
           <button class="as-refresh" disabled={refreshing} title="Refresh" aria-label="Refresh agent sessions" onClick={() => void refresh()}>↻</button>

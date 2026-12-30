@@ -1220,6 +1220,26 @@ export interface AoeVmCosts {
 }
 /** What starting the Agent of Empires machine is doing: the VM, the VPN, or waiting for the sessions API. */
 export type AoeStartStep = 'vm' | 'vpn' | 'api';
+/** The repositories on the Agent of Empires machine, in which a session can start. */
+export interface AoeRepositories {
+  /** `outdated`: the API on the machine cannot start sessions yet. `offline` and `error` come with the last known repositories. */
+  state: 'ok' | 'offline' | 'outdated' | 'error' | 'not_configured';
+  repositories: string[];
+  /** Not reachable, but Jarvis can start the VM, or only connect the VPN. */
+  startable?: 'vm' | 'vpn';
+  error?: string;
+}
+export interface AoeStartSessionInput {
+  repository: string;
+  prompt: string;
+  title: string;
+  /** UUID of this attempt. A retry with the same one never starts a second session. */
+  attemptId: string;
+}
+export type AoeStartSessionResult =
+  | { ok: true; id: string; url: string | null }
+  /** `uncertain`: the session may have started. */
+  | { ok: false; error: string; uncertain?: true };
 /** Follow-up a user can hand to an agent session (see services/agent-actions.ts). */
 export type AgentActionKind = 'open' | 'nudge' | 'fix_checks' | 'resolve_conflicts';
 export type AgentActionResult =
@@ -2190,6 +2210,9 @@ export interface JarvisApi {
   /** Starts the VM and connects the VPN; resolves once the sessions API answers. A second call joins the first. */
   startAoe(): Promise<AoeStatus | IpcErrorResponse>;
   onAoeStartStep(cb: (step: AoeStartStep) => void): () => void;
+  getAoeRepositories(): Promise<AoeRepositories | IpcErrorResponse>;
+  /** Starts a session on the Agent of Empires machine, which costs money. Only for a click in the start dialog. */
+  startAoeSession(input: AoeStartSessionInput): Promise<AoeStartSessionResult>;
   /** Null when no VM is set up. */
   getAoeVmStatus(): Promise<AoeVmStatus | null | IpcErrorResponse>;
   /** Kept for hours in the main process, so calling this often does not mean more queries. */

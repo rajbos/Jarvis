@@ -1,7 +1,7 @@
 # Agent of Empires sessions
 
 Jarvis can list the sessions of [Agent of Empires](https://github.com/agent-of-empires/agent-of-empires)
-(aoe) in **Active agent sessions**, link them to their pull requests, and send a prompt to an idle one.
+(aoe) in **Active agent sessions**, link them to their pull requests, send a prompt to an idle one, and start a new one.
 aoe can run on another machine.
 
 ## Set up
@@ -68,6 +68,31 @@ click, because a running VM costs money. Jarvis does not turn the VM off again.
   `az login` once, with an account that may start the VM.
 - **VPN:** Jarvis dials with Windows' `rasdial.exe`. The connection must work without a password prompt, for
   example with a certificate or saved credentials.
+
+## Start a session
+
+Jarvis can start a new session on the machine, in one of the repositories that are checked out there:
+
+| From | Button |
+|------|--------|
+| An issue | **Start in aoe** at the notification of the issue |
+| A failed workflow run | **Start in aoe** at a workflow that is still failing, for its newest failed run |
+| Your own prompt | **New aoe session** in **Agent Sessions** |
+
+**Start in aoe** is only there for repositories on github.com that the machine has. Jarvis remembers that list, so
+the button is also there while the machine is off.
+
+The button opens a dialog with the repository, an optional title and the prompt. You can change the title and the
+prompt, and nothing starts until you choose **Start session**. When the machine is off, the dialog first offers
+**Start VM**. Jarvis never starts a session on its own, on a schedule or through the MCP server.
+
+Others write the titles of issues and the names of workflows. So the prompt only gets the link, the number and the title,
+with the title marked as a quote. Jarvis does not copy the text of an issue or the logs of a run; the agent reads them
+behind the link. What you see in the dialog is the complete prompt.
+
+Starting can take up to two minutes. After that, **Open in aoe** opens the session, and it appears in **Agent
+Sessions**. If the answer gets lost, Jarvis says that the session may have started: check that first. **Try again**
+in the same dialog, without changes, never starts a second session.
 
 ## VM status and costs
 
@@ -142,6 +167,10 @@ when it fails.
 aoe's own API reports neither the repository nor the branch, so Jarvis expects a small service next to it.
 Every call needs `Authorization: Bearer <token>`.
 
+Whoever has the token can list the sessions and repositories, send a prompt to an idle session, and **start new
+sessions** with any prompt in every repository on the machine. That runs an agent with the access that sessions have
+there, and it costs money. So keep the token secret. It gives no access to the rest of aoe.
+
 `GET /sessions`:
 
 ```json
@@ -181,6 +210,29 @@ Every call needs `Authorization: Bearer <token>`.
 `{ "error": "<code>" }`. The service must refuse an agent that is working (`busy`) or that has an open
 question (`needs_answer`), because the text could answer that question.
 
+`GET /repositories` answers the repositories in which a session can start:
+
+```json
+{ "repositories": [{ "repository": "example-org/widget" }] }
+```
+
+An API that answers 404 is from before this call: Jarvis then says that the VM needs an update.
+
+`POST /sessions` starts a session and answers 201 with `{ "id": "…", "url": "…" }`:
+
+```json
+{ "repository": "example-org/widget", "prompt": "Fix the brakes", "title": "Brakes" }
+```
+
+- `title` is optional, with at most 100 characters. `prompt` has at most 8000.
+- Jarvis sends an `Idempotency-Key` header with a UUID per attempt. The same key with the same content must return
+  the first session instead of starting another one.
+- Jarvis waits 120 seconds for the answer.
+- An error status comes with `{ "error": "<code>" }`. Nothing started with `unknown_repository`, `prompt_empty`,
+  `prompt_too_long`, `too_many_sessions`, `aoe_unavailable`, `start_failed` (for example when the repository has hooks
+  that nobody approved in the aoe dashboard), `unauthorized` or `invalid_json`. With `delivery_unknown`, `internal`, or
+  no answer at all, the session may exist.
+
 ## When the machine is off
 
 Jarvis keeps the last known sessions and shows them as *Not connected*. Their pull requests are still
@@ -190,5 +242,5 @@ checked, because that comes from GitHub. The prompt buttons are hidden until the
 
 Agents that use the [Jarvis MCP server](MCP-SERVER.md) see these sessions and their pull requests in
 `triage_active_sessions`, with `origin: "aoe"`. This is read-only: the tool cannot send a prompt, and it never marks
-these sessions as eligible for follow-up. Only sessions with Claude or Copilot are included; `sources.aoe.omitted`
+these sessions as eligible for follow-up. No tool can start a session. Only sessions with Claude or Copilot are included; `sources.aoe.omitted`
 counts the others. The API address and token are not in this data.
