@@ -65,12 +65,19 @@ function describeSession(entry: CachedActiveSession, snapshot: Snapshot, query: 
     }
   }
   if (isStale(snapshot.refreshedAt, now, query.maxAgeSeconds)) deferredReasons.push('stale_snapshot');
-  const source = session.origin === 'cloud' ? snapshot.sources.copilotCloud :
+  const source = session.origin === 'aoe' ? snapshot.sources.aoe :
+    session.origin === 'cloud' ? snapshot.sources.copilotCloud :
     session.provider === 'claude' ? snapshot.sources.claudeLocal : snapshot.sources.copilotLocal;
-  if (!source.ok || source.skipped) deferredReasons.push('source_unavailable');
+  if (!source?.ok || source.skipped) deferredReasons.push('source_unavailable');
+  // Always present for these sessions, so they are never eligible: a controller works on
+  // local editor windows, and this session runs on another machine.
+  if (session.origin === 'aoe') {
+    deferredReasons.push('remote_aoe_session');
+    if (session.offline) deferredReasons.push('remote_machine_offline');
+  }
   if (session.origin !== 'local') deferredReasons.push('not_a_local_editor_session');
   if (session.activity !== 'idle' && session.activity !== 'completed') deferredReasons.push('agent_not_idle');
-  if (!session.cwd) deferredReasons.push('worktree_unknown');
+  if (!(session.origin === 'aoe' ? session.remotePath : session.cwd)) deferredReasons.push('worktree_unknown');
   if (entry.prLookupFailed) deferredReasons.push('pr_lookup_failed');
   if (!pr || pr.state !== 'OPEN') deferredReasons.push('no_open_pr');
   if (pr) {
@@ -98,6 +105,15 @@ function describeSession(entry: CachedActiveSession, snapshot: Snapshot, query: 
   };
 }
 
+/**
+ * Whether the sweep covered every source. Agent of Empires is optional, so "not set up" is
+ * complete; an older snapshot without it, last known sessions or left-out sessions are not.
+ */
+function isComplete({ aoe, ...others }: Snapshot['sources']): boolean {
+  return Object.values(others).every((s) => s.ok && !s.skipped) &&
+    !!aoe && aoe.ok && !aoe.offline && aoe.omitted === 0;
+}
+
 export function triageActiveSessions(db: SqlJsDatabase, options: ActiveSessionQuery = {}) {
   const query = activeSessionQuerySchema.safeParse(options);
   if (!query.success) {
@@ -120,10 +136,11 @@ export function triageActiveSessions(db: SqlJsDatabase, options: ActiveSessionQu
   }
   const snapshot = parsed.data;
   const q = query.data;
-  if (q.sessionKey && !snapshot.entries.some((e) => e.session.key === q.sessionKey)) {
+  const sessions: CachedActiveSession[] = [...snapshot.entries, ...snapshot.remoteEntries];
+  if (q.sessionKey && !sessions.some((e) => e.session.key === q.sessionKey)) {
     return { ok: false, error: 'The requested session key is not in the latest snapshot. Refresh and select an existing session.' } as const;
   }
-  let entries = snapshot.entries.filter((entry) => {
+  let entries = sessions.filter((entry) => {
     if (q.sessionKey && entry.session.key !== q.sessionKey) return false;
     if (q.provider && entry.session.provider !== q.provider) return false;
     if (!q.repo) return true;
@@ -140,7 +157,7 @@ export function triageActiveSessions(db: SqlJsDatabase, options: ActiveSessionQu
     stale: isStale(snapshot.refreshedAt, now, q.maxAgeSeconds),
     maxAgeSeconds: q.maxAgeSeconds,
     sources: snapshot.sources,
-    complete: Object.values(snapshot.sources).every((s) => s.ok && !s.skipped),
+    complete: isComplete(snapshot.sources),
     unsupportedProviders: ['mistral-vibe'],
     humanOnlyChecks: q.humanOnlyChecks,
     total: entries.length,
