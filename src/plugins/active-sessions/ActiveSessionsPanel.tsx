@@ -16,6 +16,7 @@ import type {
 } from '../types';
 import type { CloudTaskSession } from '../../services/copilot-agent-tasks';
 import { isIpcError } from '../types';
+import { formatEstimatedUsd, formatPrCost, formatTokens } from './cost-format';
 import { ClaudeIcon, CopilotIcon } from '../shared/BrandIcons';
 
 function ProviderIcon({ provider }: { provider: AgentProvider }) {
@@ -71,12 +72,6 @@ function formatCreditAmount(amount: number): string {
   return `${amount >= 10 ? amount.toFixed(0) : amount.toFixed(2)} credits`;
 }
 
-function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
-  return String(tokens);
-}
-
 /** Chip text for a local or Agent of Empires session: exact Copilot credits, an estimated dollar cost, or tokens when no price is known. */
 function formatLocalUsage(usage: LocalSessionUsage): { label: string; title: string } {
   const model = usage.primaryModel ?? 'session';
@@ -98,9 +93,8 @@ Models: ${models}`,
 Models: ${models}`,
     };
   }
-  const usd = usage.estimatedUsd >= 10 ? usage.estimatedUsd.toFixed(0) : usage.estimatedUsd.toFixed(2);
   return {
-    label: `${model}${more} · ~$${usd}`,
+    label: `${model}${more} · ${formatEstimatedUsd(usage.estimatedUsd)}`,
     title: `Estimated at API list prices from ${tokens} — not a bill
 Models: ${models}`,
   };
@@ -228,6 +222,7 @@ const ORIGIN_LABELS: Record<ActiveSessionEntry['session']['origin'], string> = {
 
 function SessionRow({ entry }: { entry: ActiveSessionEntry }) {
   const { session, pr } = entry;
+  const prCost = pr && entry.prCost ? formatPrCost(entry.prCost) : null;
   const folder = session.cwd?.split(/[\\/]/).filter(Boolean).pop() ?? null;
   const title = session.title ?? pr?.title ?? folder ?? session.sessionId.slice(0, 8);
 
@@ -270,6 +265,7 @@ function SessionRow({ entry }: { entry: ActiveSessionEntry }) {
               #{pr.prNumber}
             </button>
           )}
+          {prCost && <span class="as-chip as-chip--pr-cost" title={prCost.title}>{prCost.label}</span>}
           {pr?.isDraft && <span class="as-chip as-chip--draft">Draft</span>}
           {pr?.state === 'OPEN' && pr.mergeable === 'CONFLICTING' && (
             <span class="as-chip as-chip--conflicts" title={`This PR has merge conflicts with ${pr.baseRef ?? 'its base branch'} and cannot be merged until they are resolved.`}>

@@ -9,6 +9,7 @@ import { safeHandle, safeHandleValidated, safeSend } from '../ipc-utils';
 import { clearAoeConfig, getAoeConfig, getAoeSettings, resolveAoeInput, saveAoeConfig } from '../../agent/config';
 import { checkAoeConnection, type AoeConfig, type AoeSessionStore } from '../../services/aoe-sessions';
 import { parseStartTarget, startAoeMachine, type AoeStartTarget } from '../../services/aoe-start';
+import { needsVmCosts, recordVmCosts } from '../../services/aoe-pr-costs';
 import { createAoeVmReader } from '../../services/aoe-vm';
 import { logger } from '../../services/logger';
 import { getConfigValue, saveDatabase, setConfigValue } from '../../storage/database';
@@ -61,6 +62,43 @@ function configuredVm(): string | null {
   return parseStartTarget(getAoeSettings().vm, undefined)?.vm ?? null;
 }
 
+/** The daily costs, which are also stored for the costs per PR. The reader decides whether to ask Azure. */
+async function readVmCosts(db: SqlJsDatabase, vm: string): Promise<AoeVmCosts> {
+  const setting = getAoeSettings().vm;
+  const costs = await vmReader.costs(vm);
+  // The user may have set another VM while Azure was answering.
+  if (!costs.error && getAoeSettings().vm === setting) {
+    recordVmCosts(db, costs);
+    saveDatabase();
+  }
+  return costs;
+}
+
+const HOUR_MS = 60 * 60_000;
+let nextCostCheck = 0;
+
+/** Exposed for tests. */
+export function resetVmCostCheck(): void {
+  nextCostCheck = 0;
+}
+
+/**
+ * Reads the VM costs for the sweep, so that the costs per PR do not depend on someone hovering the badge.
+ * Only when they can say something new about a day with usage. Returns whether there may be new costs. Never rejects.
+ */
+export async function updateVmCosts(db: SqlJsDatabase): Promise<boolean> {
+  try {
+    const vm = configuredVm();
+    if (!vm || Date.now() < nextCostCheck || !needsVmCosts(db)) return false;
+    // Also covers a second sweep during this one, and waits longer than the reader after a failure: nobody is looking.
+    nextCostCheck = Date.now() + HOUR_MS;
+    return !(await readVmCosts(db, vm)).error;
+  } catch (err) {
+    logger.warn('[AoeVm] updating the costs failed:', err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
 const inputSchema = z.tuple([z.string().max(2_000), z.string().max(8_000)]);
 const saveSchema = z.tuple([z.string().max(2_000), z.string().max(8_000), z.string().max(1_000), z.string().max(1_000)]);
 
@@ -102,7 +140,7 @@ export function registerAoeSetupHandlers(db: SqlJsDatabase, getWindow: () => Bro
   });
   safeHandle('aoe:vm-costs', async (): Promise<AoeVmCosts | null> => {
     const vm = configuredVm();
-    return vm ? vmReader.costs(vm) : null;
+    return vm ? readVmCosts(db, vm) : null;
   });
 
   const start = async (): Promise<AoeStatus> => {

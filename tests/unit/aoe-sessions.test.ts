@@ -110,7 +110,7 @@ describe('usage of a session', () => {
     days: [{ date: '2026-03-01', totalTokens: 1_250_000, estimatedUsd: 1.85 }],
   };
   const localUsage = {
-    primaryModel: 'claude-sonnet-5.5', models: usage.models, totalTokens: 1_250_000, credits: null, estimatedUsd: 1.85, updatedAt: usage.updatedAt,
+    primaryModel: 'claude-sonnet-5.5', models: usage.models, totalTokens: 1_250_000, credits: null, estimatedUsd: 1.85, updatedAt: usage.updatedAt, days: usage.days,
   };
 
   it('reads it, and keeps it while the machine is off', async () => {
