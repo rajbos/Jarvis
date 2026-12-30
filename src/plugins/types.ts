@@ -1094,6 +1094,13 @@ export interface PrCheckDetail {
   runAttempt: number | null;
   runUrl: string | null;
 }
+/** Review comments placed after the last push, in threads that are not resolved. */
+export interface PrNewComments {
+  count: number;
+  authors: string[];
+  /** The oldest of them. */
+  url: string;
+}
 export interface PrReadiness {
   repoFullName: string;
   prNumber: number;
@@ -1118,6 +1125,8 @@ export interface PrReadiness {
   /** Open PR where every gating stage has finished — ready for a human reviewer. */
   ready: boolean;
   waitingOn: Array<'checks' | 'copilot_review'>;
+  /** Only for information, like the agent light. Absent when there are none, or when they could not be read. */
+  newComments?: PrNewComments;
   checkedAt: string;
 }
 export type ActiveSessionVerdict = 'ready' | 'waiting' | 'no_pr' | 'stale' | 'merged' | 'closed';

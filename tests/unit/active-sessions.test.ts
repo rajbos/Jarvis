@@ -25,6 +25,9 @@ vi.mock('../../src/services/pr-readiness', async (importOriginal) => {
   return { ...actual, fetchPullRequests: vi.fn() };
 });
 
+vi.mock('../../src/services/pr-comments', () => ({ fetchNewComments: vi.fn() }));
+
+import { fetchNewComments } from '../../src/services/pr-comments';
 import { collectActiveSessions, describeAgentActivity, resetCloudTaskCache } from '../../src/services/active-sessions';
 import { discoverClaudeLocalSessions, discoverCopilotLocalSessions } from '../../src/services/local-agent-sessions';
 import { resolveGitContext, type GitContext } from '../../src/services/git-context';
@@ -240,6 +243,32 @@ describe('collectActiveSessions', () => {
     const org = snap.entries.find((e) => e.session.key === 'local:copilot:s2')!;
     expect(mine).toMatchObject({ prAccount: 'me', verdict: 'ready' });
     expect(org).toMatchObject({ prAccount: 'me-org', prError: 'Could not resolve to a Repository (checked as @me-org)' });
+  });
+
+  it('marks open PRs with new comments, read with the token that found the PR, and survives a failure', async () => {
+    vi.mocked(discoverCopilotLocalSessions).mockResolvedValue({
+      sessions: [localSession({}), localSession({ key: 'local:copilot:s2', sessionId: 's2', cwd: 'C:\\src\\done' })], mirroredTasks: new Map(),
+    });
+    vi.mocked(resolveGitContext).mockImplementation((cwd) => gitCtx(cwd.endsWith('done') ? 'done' : 'feature'));
+    vi.mocked(fetchPullRequests).mockImplementation(async (token, lookups) => new Map(lookups.map((l) => [
+      prLookupKey(l),
+      token === 'tok'
+        ? { ok: false as const, error: 'no access' }
+        : { ok: true as const, pr: rawPr(l.kind === 'branch' && l.branch === 'done' ? { id: 'PR_done', state: 'MERGED' } : { id: 'PR_open' }) },
+    ])));
+    const comments = { count: 2, authors: ['reviewer'], url: 'https://github.com/me/repo/pull/5#r1' };
+    vi.mocked(fetchNewComments).mockResolvedValueOnce(new Map([['PR_open', comments]])).mockRejectedValueOnce(new Error('boom'));
+    const sweep = () => collectActiveSessions({
+      accessToken: null, now: () => NOW,
+      accessForRepo: async () => ({ token: 'tok', account: 'me', fallbacks: async () => [{ token: 'tok-cli', account: 'me' }] }),
+    });
+    const find = (snap: Awaited<ReturnType<typeof sweep>>) => snap.entries.find((e) => e.session.key === 'local:copilot:s1');
+
+    expect(find(await sweep())?.pr?.newComments).toEqual(comments);
+    expect(vi.mocked(fetchNewComments).mock.calls).toEqual([['tok-cli', ['PR_open']]]);
+    const failed = find(await sweep());
+    expect(failed).toMatchObject({ verdict: 'ready', prError: null });
+    expect(failed?.pr?.newComments).toBeUndefined();
   });
 
   it('retries a lookup the account token cannot see with the fallback credentials', async () => {

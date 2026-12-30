@@ -261,6 +261,15 @@ describe('main window — Agent of Empires setup', () => {
     await expectCleanRender(view);
   });
 
+  it('marks a PR with new review comments, and opens the oldest', async () => {
+    const view = await harness.open('index');
+    await tab(view.page, /Agent Sessions/).click();
+    await view.page.getByRole('button', { name: '2 new comments' }).click();
+    await expect.poll(async () => (await view.calls('openUrl')).map((c) => c.args[0])).toEqual([expect.stringMatching(/\/pull\/77#discussion_r1$/)]);
+    expect(await view.page.locator('.as-chip--comments').count()).toBe(1);
+    await expectCleanRender(view);
+  });
+
   it('counts only open sessions in Agent Sessions', async () => {
     const view = await harness.open('index', { responses: { getActiveSessions: MERGED_AOE_SNAPSHOT } });
     await tab(view.page, /Agent Sessions/).click();

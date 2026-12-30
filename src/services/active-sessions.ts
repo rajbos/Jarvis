@@ -31,6 +31,8 @@ import {
   type CloudAgentTask,
 } from './copilot-agent-tasks';
 import { evaluatePrReadiness, fetchPullRequests, prLookupKey, type PrLookup, type PrLookupResult, type RawPullRequest } from './pr-readiness';
+import { fetchNewComments } from './pr-comments';
+import { logger } from './logger';
 import { PhaseTimer } from './phase-timer';
 
 /** A token for a repo and the account it belongs to. */
@@ -227,10 +229,11 @@ async function fetchWithAccounts(
   cloud: RepoAccess | null,
   accessForRepo: (repoFullName: string) => Promise<RepoAccess | null>,
   timer: PhaseTimer,
-): Promise<{ results: Map<string, PrLookupResult>; accountOf: Map<string, string> }> {
+): Promise<{ results: Map<string, PrLookupResult>; accountOf: Map<string, string>; tokenOf: Map<string, string> }> {
   const byRepo = new Map<string, Promise<RepoAccess | null>>();
   const groups = new Map<string, { access: RepoAccess; lookups: PrLookup[] }>();
   const accountOf = new Map<string, string>();
+  const tokenOf = new Map<string, string>();
   for (const lookup of lookups) {
     let access: RepoAccess | null;
     if (lookup.kind === 'node') {
@@ -242,6 +245,7 @@ async function fetchWithAccounts(
     }
     if (!access) continue;
     accountOf.set(prLookupKey(lookup), access.account);
+    tokenOf.set(prLookupKey(lookup), access.token);
     const group = groups.get(access.token) ?? { access, lookups: [] };
     group.lookups.push(lookup);
     groups.set(access.token, group);
@@ -265,11 +269,28 @@ async function fetchWithAccounts(
         if (!result?.ok) return true;
         results.set(key, result);
         accountOf.set(key, fallback.account);
+        tokenOf.set(key, fallback.token);
         return false;
       });
     }
   }
-  return { results, accountOf };
+  return { results, accountOf, tokenOf };
+}
+
+/** Marks the PRs that got review comments after their last push. Without an answer from GitHub they stay unmarked. */
+async function addNewComments(prs: Array<{ id: string; token: string; pr: PrReadiness }>, timer: PhaseTimer): Promise<void> {
+  for (const token of new Set(prs.map((p) => p.token))) {
+    const mine = prs.filter((p) => p.token === token);
+    try {
+      const found = await timer.time('prComments', () => fetchNewComments(token, mine.map((p) => p.id)));
+      for (const { id, pr } of mine) {
+        const comments = found.get(id);
+        if (comments) pr.newComments = comments;
+      }
+    } catch (err) {
+      logger.warn('[ActiveSessions] could not read review comments:', err instanceof Error ? err.message : String(err));
+    }
+  }
 }
 
 /**
@@ -439,7 +460,7 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
 
   // ── PR linking + readiness ──────────────────────────────────────────────────
   const cloudAccess: RepoAccess | null = token ? { token, account: options.accessAccount ?? '' } : null;
-  const { results, accountOf } = await fetchWithAccounts(
+  const { results, accountOf, tokenOf } = await fetchWithAccounts(
     links.flatMap((l) => l.lookups),
     cloudAccess,
     options.accessForRepo ?? (async () => cloudAccess),
@@ -448,6 +469,7 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
   const checkedAt = new Date(now).toISOString();
 
   const entries: ActiveSessionEntry[] = [];
+  const openPrs: Array<{ id: string; token: string; pr: PrReadiness }> = [];
   let hiddenCloud = 0;
   for (const { session, lookups, noLookupLabel: emptyLabel } of links) {
     let pr: PrReadiness | null = null;
@@ -471,6 +493,8 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
         pr = timer.sync('readiness', () => evaluatePrReadiness(found, checkedAt));
         prAccount = accountOf.get(key) || null;
         prError = null;
+        const prToken = tokenOf.get(key);
+        if (pr.state === 'OPEN' && found.id && prToken) openPrs.push({ id: found.id, token: prToken, pr });
         break;
       }
     }
@@ -502,6 +526,8 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
             : verdictFor(pr)),
     });
   }
+
+  await addNewComments(openPrs, timer);
 
   // Report what is actually listed, so the source counts match the rows.
   if (sources.copilotCloud.ok && !sources.copilotCloud.skipped) {

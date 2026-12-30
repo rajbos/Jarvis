@@ -23,7 +23,7 @@ export function isCopilotReviewerLogin(login: string | null | undefined): boolea
 
 // Team{…} is deliberately not selected — it requires read:org and fails otherwise.
 const PR_FIELDS = `
-  number title url state isDraft headRefName headRefOid baseRefName mergeable baseRefOid closedAt
+  id number title url state isDraft headRefName headRefOid baseRefName mergeable baseRefOid closedAt
   headRepositoryOwner { login }
   repository { nameWithOwner }
   commits(last: 1) {
@@ -97,6 +97,8 @@ interface RawCheckRun {
 }
 
 export interface RawPullRequest {
+  /** Node id. Absent in older fixtures / cached payloads. */
+  id?: string;
   number: number;
   title: string;
   url: string;
