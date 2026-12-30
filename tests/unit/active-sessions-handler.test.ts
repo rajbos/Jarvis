@@ -686,3 +686,106 @@ describe('active-sessions:run-action', () => {
     expect(vi.mocked(shell.openExternal)).not.toHaveBeenCalled();
   });
 });
+
+describe('starting an Agent of Empires session', () => {
+  const VM = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-example/providers/Microsoft.Compute/virtualMachines/vm-example';
+  const TOKEN = 'secret-token';
+  const PROMPT = 'Fix the secret brakes';
+  const input = { repository: 'example-org/widget', prompt: PROMPT, title: ' Brakes ', attemptId: '7b3f8f0e-6f0f-4c55-9a9e-0a2b6d1c3e4f' };
+  let dir: string;
+  let server: http.Server;
+  let url: string;
+  let repositories: { status: number; body: unknown };
+  let started: { status: number; body: unknown };
+  let posts: unknown[];
+  const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args);
+  const stop = () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); });
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-aoe-new-'));
+    vi.stubEnv('JARVIS_CONFIG_DIR', dir);
+    posts = [];
+    repositories = { status: 200, body: { repositories: [{ repository: 'example-org/widget' }] } };
+    started = { status: 201, body: { id: '0123456789abcdef', url: 'http://localhost:18080/session/0123456789abcdef' } };
+    server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        if (req.method === 'POST') posts.push(JSON.parse(body));
+        const answer = req.method === 'POST' ? started : req.url === '/repositories' ? repositories : { status: 200, body: { version: 1, sessions: [] } };
+        res.writeHead(answer.status).end(JSON.stringify(answer.body));
+      });
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    vi.mocked(collectActiveSessions).mockResolvedValue(snapshotWith([]));
+    registerHandlers(db, () => null);
+    await call('aoe:save', url, TOKEN, VM, '');
+    await vi.waitFor(() => expect(collectActiveSessions).toHaveBeenCalledTimes(1));
+  });
+  afterEach(async () => {
+    await stop();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('remembers the repositories while the VM is off, and forgets them on disconnect', async () => {
+    expect(await call('aoe:repositories')).toEqual({ state: 'ok', repositories: ['example-org/widget'] });
+    await stop();
+    expect(await call('aoe:repositories')).toEqual({ state: 'offline', repositories: ['example-org/widget'], startable: 'vm' });
+    expect(startAoeMachine).not.toHaveBeenCalled();
+    await call('aoe:disconnect');
+    expect(await call('aoe:repositories')).toEqual({ state: 'not_configured', repositories: [] });
+    expect(getConfigValue(db, 'aoe_repositories_v1')).toBeNull();
+  });
+
+  it('has no repositories for an API that cannot start sessions', async () => {
+    await call('aoe:repositories');
+    repositories = { status: 404, body: { error: 'not_found' } };
+    expect(await call('aoe:repositories')).toEqual({ state: 'outdated', repositories: [] });
+  });
+
+  it('starts one, refreshes the list, and logs neither the prompt nor the token', async () => {
+    const logs = (['debug', 'info', 'warn', 'error'] as const).map((level) => vi.spyOn(logger, level).mockImplementation(() => undefined));
+    await call('aoe:repositories');
+    expect(await call('aoe:start-session', { ...input, repository: 'Example-Org/Widget' }))
+      .toEqual({ ok: true, id: '0123456789abcdef', url: 'http://localhost:18080/session/0123456789abcdef' });
+    expect(posts).toEqual([{ repository: 'example-org/widget', prompt: PROMPT, title: 'Brakes' }]);
+    await vi.waitFor(() => expect(collectActiveSessions).toHaveBeenCalledTimes(2));
+    started = { status: 502, body: { error: 'start_failed' } };
+    await call('aoe:start-session', input);
+    await call('aoe:start-session', { ...input, prompt: PROMPT.repeat(1000) });
+    const logged = JSON.stringify(logs.flatMap((log) => log.mock.calls));
+    expect(logged).toContain('example-org/widget');
+    expect(logged).not.toContain(PROMPT);
+    expect(logged).not.toContain(TOKEN);
+  });
+
+  it('also refreshes the list when the session may have started, but not when it did not', async () => {
+    await call('aoe:repositories');
+    started = { status: 429, body: { error: 'too_many_sessions' } };
+    expect(await call('aoe:start-session', input)).toMatchObject({ ok: false });
+    started = { status: 502, body: { error: 'delivery_unknown' } };
+    expect(await call('aoe:start-session', input)).toMatchObject({ ok: false, uncertain: true });
+    await vi.waitFor(() => expect(collectActiveSessions).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    ['an unknown repository', { repository: 'example-org/other' }],
+    ['an empty prompt', { prompt: ' \n ' }],
+    ['a prompt that is too long', { prompt: 'x'.repeat(8001) }],
+    ['a title that is too long', { title: 'x'.repeat(101) }],
+    ['an attempt without a UUID', { attemptId: 'again' }],
+    ['a prompt that is not text', { prompt: { text: 'x' } }],
+  ])('refuses %s without asking the VM', async (_name, change) => {
+    await call('aoe:repositories');
+    expect(await call('aoe:start-session', { ...input, ...change })).toMatchObject({ ok: false, error: expect.any(String) });
+    expect(posts).toEqual([]);
+  });
+
+  it('accepts 8000 emoji, like the API', async () => {
+    await call('aoe:repositories');
+    expect(await call('aoe:start-session', { ...input, prompt: '🏰'.repeat(8000) })).toMatchObject({ ok: true });
+  });
+});

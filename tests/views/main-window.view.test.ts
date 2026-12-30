@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Page } from 'playwright';
 import type { AgentSession, CopilotUsage, GitHubAccountInfo, GitHubAccountUsage } from '../../src/plugins/types';
-import { useViewHarness, type OpenedView } from './harness/view-harness';
+import { useViewHarness, type OpenedView, type OpenViewOptions } from './harness/view-harness';
 import {
   GROUP_ACME,
   RUDDR_UNLINKED_PROJECT,
@@ -15,6 +15,7 @@ import {
   NO_SESSIONS_SNAPSHOT,
   ORG_ACME,
   ORG_GLOBEX,
+  REPO_HAMMOCK,
   REPO_ROCKET,
 } from './harness/fixtures';
 
@@ -811,5 +812,133 @@ describe('main window — agent analysis cancellation', () => {
     await view.emit('onAgentSessionCancelled', { sessionId: 42 });
     await expect.poll(() => page.locator('.ec-agent-stop').count()).toBe(0);
     await expectCleanRender(view);
+  });
+});
+
+describe('main window — starting an Agent of Empires session', () => {
+  const dialog = (page: Page) => page.getByRole('dialog', { name: 'Start an Agent of Empires session' });
+  const prompt = (page: Page) => dialog(page).getByLabel('Prompt');
+  const confirm = (page: Page) => dialog(page).getByRole('button', { name: /^(Start session|Try again)$/ });
+  const START = /Start in aoe/;
+  const offline = { state: 'offline' as const, repositories: [REPO_ROCKET, REPO_HAMMOCK], startable: 'vm' as const };
+
+  async function openIssue(responses: OpenViewOptions['responses'] = {}) {
+    const view = await harness.open('index', { responses });
+    const row = view.page.locator('.dash-repo-row', { hasText: 'hammock' });
+    await row.locator('.dash-repo-summary').click();
+    await view.page.locator('.dash-notif-item', { hasText: 'Hammock swings' }).getByRole('button', { name: START }).click();
+    return view;
+  }
+  async function openFree(responses: OpenViewOptions['responses'] = {}) {
+    const view = await harness.open('index', { responses });
+    await view.page.getByRole('button', { name: /Agent Sessions/ }).click();
+    await view.page.getByRole('button', { name: /New aoe session/ }).click();
+    return view;
+  }
+
+  it('starts from an issue only after the confirmation, with the prompt as the user left it', async () => {
+    const view = await openIssue();
+    const { page } = view;
+    const text = await prompt(page).inputValue();
+    expect(text).toContain(`https://github.com/${REPO_HAMMOCK}/issues/9003`);
+    expect(text).toContain('"Hammock swings too far to the left"');
+    expect(await dialog(page).innerText()).toContain(REPO_HAMMOCK);
+    expect(await view.calls('startAoeSession')).toEqual([]);
+
+    await prompt(page).fill('Shorten the ropes');
+    await confirm(page).click();
+    await expect.poll(() => dialog(page).innerText()).toContain(`Started in ${REPO_HAMMOCK}`);
+    const calls = await view.calls('startAoeSession');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args[0]).toEqual({
+      repository: REPO_HAMMOCK, title: '#9003 Hammock swings too far to the left', prompt: 'Shorten the ropes', attemptId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    await dialog(page).getByRole('button', { name: /Open in aoe/ }).click();
+    expect((await view.calls('openUrl')).at(-1)!.args).toEqual(['http://localhost:18080/session/abcdef0123456789']);
+    expect(view.errors).toEqual([]);
+  });
+
+  it('starts from a failed workflow run, without its logs', async () => {
+    const at = '2030-01-01T00:00:00.000Z';
+    const run = {
+      id: '7002', repo_full_name: REPO_ROCKET, workflow_name: 'Launch tests', workflow_id: '72', workflow_path: null, head_branch: 'main', head_sha: 'abc1234',
+      event: 'push', status: 'completed', conclusion: 'failure', run_number: 43, run_started_at: at, updated_at: at, html_url: '', fetched_at: at,
+    };
+    const job = { id: '1', run_id: '7002', repo_full_name: REPO_ROCKET, name: 'unit', status: 'completed', conclusion: 'failure', log_excerpt: 'error: fixture log line' };
+    const { page } = await harness.open('index', {
+      responses: { githubGetWorkflowSummary: { repo_full_name: REPO_ROCKET, total_runs: 1, recent_runs: [run], jobs_by_run: { 7002: [job] } } as never },
+    });
+    await page.locator('.dash-repo-row', { hasText: 'rocket-sled' }).locator('.dash-repo-summary').click();
+    await page.locator('.dash-notif-group-header', { hasText: 'Launch tests' }).getByRole('button', { name: START }).click();
+    const text = await prompt(page).inputValue();
+    expect(text).toContain(`https://github.com/${REPO_ROCKET}/actions/runs/7002`);
+    expect(text).toContain('"Launch tests"');
+    expect(text).not.toContain('fixture log line');
+  });
+
+  it('starts from a free prompt in a repository of the VM', async () => {
+    const view = await openFree();
+    const { page } = view;
+    expect(await confirm(page).isDisabled()).toBe(true);
+    expect(await dialog(page).getByLabel('Repository').locator('option').allInnerTexts()).toEqual(['Choose a repository on the VM', REPO_HAMMOCK, REPO_ROCKET]);
+    await dialog(page).getByLabel('Repository').selectOption(REPO_ROCKET);
+    await prompt(page).fill('x'.repeat(8001));
+    expect(await confirm(page).isDisabled()).toBe(true);
+    await prompt(page).fill('Paint it red');
+    await confirm(page).click();
+    await expect.poll(() => view.calls('startAoeSession')).toHaveLength(1);
+    expect((await view.calls('startAoeSession'))[0].args[0]).toMatchObject({ repository: REPO_ROCKET, prompt: 'Paint it red', title: '' });
+  });
+
+  it('is not offered for a repository that the VM does not have', async () => {
+    const view = await harness.open('index', { responses: { getAoeRepositories: { state: 'ok', repositories: [REPO_ROCKET] } } });
+    await view.page.locator('.dash-repo-row', { hasText: 'hammock' }).locator('.dash-repo-summary').click();
+    await view.page.locator('.dash-notif-item', { hasText: 'Hammock swings' }).waitFor();
+    expect(await view.page.getByRole('button', { name: START }).count()).toBe(0);
+  });
+
+  it('is not offered at all without Agent of Empires', async () => {
+    const { page } = await harness.open('index', { responses: { getAoeRepositories: { state: 'not_configured', repositories: [] } } });
+    await page.getByRole('button', { name: /Agent Sessions/ }).click();
+    await page.getByText('Teach the rocket sled to brake').first().waitFor();
+    expect(await page.getByRole('button', { name: /New aoe session/ }).count()).toBe(0);
+  });
+
+  it('says that an older API needs an update', async () => {
+    const { page } = await openFree({ getAoeRepositories: { state: 'outdated', repositories: [] } });
+    await expect.poll(() => dialog(page).innerText()).toContain('Update the VM first');
+    expect(await confirm(page).isDisabled()).toBe(true);
+  });
+
+  it('offers to start the VM first, and never does that by itself', async () => {
+    const view = await openIssue({ getAoeRepositories: offline });
+    const { page } = view;
+    await expect.poll(() => dialog(page).innerText()).toContain('not reachable');
+    expect(await confirm(page).isDisabled()).toBe(true);
+    expect(await view.calls('startAoe')).toEqual([]);
+    const asked = (await view.calls('getAoeRepositories')).length;
+    await dialog(page).getByRole('button', { name: 'Start VM' }).click();
+    await expect.poll(async () => (await view.calls('getAoeRepositories')).length).toBeGreaterThan(asked);
+    expect(await view.calls('startAoe')).toHaveLength(1);
+    expect(await view.calls('startAoeSession')).toEqual([]);
+    // The text is still there for when the VM is on.
+    expect(await prompt(page).inputValue()).toContain('issues/9003');
+  });
+
+  it('warns when the session may have started, and retries with the same key until the text changes', async () => {
+    const view = await openIssue({ startAoeSession: { ok: false, uncertain: true, error: 'Fixture: it may have started, check first.' } });
+    const { page } = view;
+    const keys = async () => (await view.calls('startAoeSession')).map((c) => (c.args[0] as { attemptId: string }).attemptId);
+    await confirm(page).click();
+    await expect.poll(() => dialog(page).getByRole('alert').innerText()).toContain('may have started, check first');
+    await confirm(page).click();
+    await expect.poll(keys).toHaveLength(2);
+    await expect.poll(() => confirm(page).isEnabled()).toBe(true);
+    await prompt(page).fill('Something else');
+    await confirm(page).click();
+    await expect.poll(keys).toHaveLength(3);
+    const [first, retry, other] = await keys();
+    expect(retry).toBe(first);
+    expect(other).not.toBe(first);
   });
 });

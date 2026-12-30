@@ -7,9 +7,12 @@ import {
   type StoredNotification,
   type CiHealthReport,
   type CiWorkflowHealth,
+  type WorkflowRun,
 } from '../types';
 import { AgentSelector } from '../agents/AgentSelector';
 import { apiUrlToWebUrl, repoWebUrl } from '../shared/github-urls';
+import { StartAoeSessionButton } from '../active-sessions/AoeSessionStart';
+import { failedRunDraft, issueDraft, latestFailedRun } from '../active-sessions/aoe-session-draft';
 import { useTimeouts } from '../shared/timeouts';
 import { sortRepos, type SortMode } from './repo-sort';
 // ── Failure hint helpers ──────────────────────────────────────────────────────────
@@ -208,6 +211,7 @@ function NotificationList({ repoFullName, dismissedNotifIds, workflowFilter }: {
   const [recoveryMap, setRecoveryMap] = useState<Map<string, boolean>>(new Map());
   const [checkingRecovery, setCheckingRecovery] = useState(false);
   const [failureHintMap, setFailureHintMap] = useState<Map<string, FailureHint>>(new Map());
+  const [failedRunMap, setFailedRunMap] = useState<Map<string, WorkflowRun>>(new Map());
   const [workflowPathMap, setWorkflowPathMap] = useState<Map<string, string | null>>(new Map());
   const [dismissingGroup, setDismissingGroup] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -267,6 +271,7 @@ function NotificationList({ repoFullName, dismissedNotifIds, workflowFilter }: {
 
         const newMap = new Map<string, boolean>();
         const newHints = new Map<string, FailureHint>();
+        const newFailedRuns = new Map<string, WorkflowRun>();
         for (const group of ciGroups) {
           const latestNotifTime = Math.max(...group.notifications.map((n) => new Date(n.updated_at).getTime()));
           const recovered = summary.recent_runs.some(
@@ -278,6 +283,8 @@ function NotificationList({ repoFullName, dismissedNotifIds, workflowFilter }: {
           );
           newMap.set(group.workflowName!, recovered);
           if (!recovered) {
+            const startable = latestFailedRun(summary.recent_runs, group.workflowName, group.branch);
+            if (startable) newFailedRuns.set(group.workflowName!, startable);
             const failedRun = summary.recent_runs.find(
               (r) =>
                 r.workflow_name === group.workflowName &&
@@ -302,6 +309,7 @@ function NotificationList({ repoFullName, dismissedNotifIds, workflowFilter }: {
         }
         setRecoveryMap(newMap);
         setFailureHintMap(newHints);
+        setFailedRunMap(newFailedRuns);
         setWorkflowPathMap(newPathMap);
       } catch {
         // best-effort; ignore errors
@@ -416,6 +424,7 @@ function NotificationList({ repoFullName, dismissedNotifIds, workflowFilter }: {
         </span>
       </div>
       <div class="dash-notif-actions">
+        <StartAoeSessionButton draft={issueDraft(n)} />
         <button
           class="dash-action-btn dash-notif-btn"
           onClick={(e) => { e.stopPropagation(); handleOpenOnGitHub(n); }}
@@ -478,6 +487,9 @@ function NotificationList({ repoFullName, dismissedNotifIds, workflowFilter }: {
                   >
                     {'🤖 Analyse'}
                   </button>
+                  {failedRunMap.has(group.workflowName) && (
+                    <StartAoeSessionButton draft={failedRunDraft(failedRunMap.get(group.workflowName)!, group.notifications[0]?.host)} />
+                  )}
                 </>
               )}
               {group.workflowName && !checkingRecovery && recoveryMap.get(group.workflowName) === true && (
@@ -617,6 +629,7 @@ function DashboardNotificationTriage({
                   </div>
                 </div>
                 <div class="dash-notif-actions">
+                  <StartAoeSessionButton draft={issueDraft(notification)} />
                   <button
                     class="dash-action-btn dash-notif-btn"
                     onClick={() => void openNotificationSubject(notification)}

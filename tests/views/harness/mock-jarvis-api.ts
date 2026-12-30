@@ -294,6 +294,8 @@ function defaultResponses(f: Fixtures): Responses {
     testAoeConnection: { state: 'connected', sessionCount: 1 },
     saveAoeSettings: f.aoeStatus,
     startAoe: f.aoeStatus,
+    getAoeRepositories: f.aoeRepositories,
+    startAoeSession: { ok: true, id: 'abcdef0123456789', url: 'http://localhost:18080/session/abcdef0123456789' },
     getAoeVmStatus: f.aoeVmStatus,
     getAoeVmCosts: f.aoeVmCosts,
     disconnectAoe: { state: 'not_configured', url: null, hasToken: false },

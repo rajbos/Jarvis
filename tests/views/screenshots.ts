@@ -19,7 +19,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { useViewHarness, type OpenViewOptions, type ViewName } from './harness/view-harness';
-import { AOE_PR_SNAPSHOT, MERGED_AOE_SNAPSHOT, NO_SESSIONS_SNAPSHOT, ORG_ACME, REPO_ROCKET } from './harness/fixtures';
+import { AOE_PR_SNAPSHOT, MERGED_AOE_SNAPSHOT, NO_SESSIONS_SNAPSHOT, ORG_ACME, REPO_HAMMOCK, REPO_ROCKET } from './harness/fixtures';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const OUT_DIR = path.resolve(ROOT, process.env.JARVIS_SCREENSHOT_DIR ?? 'screenshots');
@@ -44,7 +44,37 @@ interface Shot {
 
 const openAoe = (page: Page) => page.locator('#aoe-step').getByRole('button').click();
 
+const openHammock = (page: Page) => page.locator('.dash-repo-row', { hasText: 'hammock' }).locator('.dash-repo-summary').click();
+const openIssueDialog = async (page: Page) => { await openHammock(page); await page.getByRole('button', { name: /Start in aoe/ }).click(); };
+
 const SHOTS: Shot[] = [
+  { name: 'repo-dashboard-issue', view: 'index', waitFor: ['Start in aoe', 'Hammock swings'], prepare: openHammock },
+  {
+    name: 'aoe-start-issue', view: 'index', waitFor: ['Start session', 'Repository:'],
+    prepare: openIssueDialog,
+  },
+  {
+    name: 'aoe-start-vm-off', view: 'index', waitFor: ['Start VM', 'not reachable'],
+    prepare: openIssueDialog,
+    open: { responses: { getAoeRepositories: { state: 'offline', repositories: [REPO_HAMMOCK], startable: 'vm' } } },
+  },
+  {
+    name: 'aoe-start-uncertain', view: 'index', waitFor: ['Try again', 'may have started'],
+    prepare: async (page) => { await openIssueDialog(page); await page.getByRole('button', { name: 'Start session' }).click(); },
+    open: {
+      responses: {
+        startAoeSession: { ok: false, uncertain: true, error: 'No confirmation from Agent of Empires. The session may have started, so check Agent of Empires first.' },
+      },
+    },
+  },
+  {
+    name: 'aoe-start-free', view: 'index', tab: /Agent Sessions/, waitFor: ['Choose a repository'],
+    prepare: (page) => page.getByRole('button', { name: /New aoe session/ }).click(),
+  },
+  {
+    name: 'aoe-start-done', view: 'index', waitFor: ['Started in', 'Open in aoe'],
+    prepare: async (page) => { await openIssueDialog(page); await page.getByRole('button', { name: 'Start session' }).click(); },
+  },
   { name: 'repo-dashboard', view: 'index', waitFor: ['rocket-sled', 'anvil-api', 'hammock'] },
   {
     // A repo row expanded by keyboard, with the focus ring on its name.

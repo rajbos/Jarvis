@@ -2,6 +2,8 @@ import { useState, useEffect } from 'preact/hooks';
 import { relativeAge, notifDescription, isDirect } from '../shared/utils';
 import type { StoredNotification } from '../types';
 import { apiUrlToWebUrl, repoWebUrl } from '../shared/github-urls';
+import { StartAoeSessionButton } from '../active-sessions/AoeSessionStart';
+import { issueDraft } from '../active-sessions/aoe-session-draft';
 
 const TYPE_ICON: Record<string, string> = {
   Issue: '\uD83D\uDC1B',
@@ -208,6 +210,7 @@ export function OrgNotifPanel({ title, notifications, loading, onClose, onRefres
               <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap', paddingLeft: '1.4rem' }}>
                 <span class="repo-card-badge">{notifDescription(n.subject_type, n.reason)}</span>
                 <span class="repo-card-date">{relativeAge(n.updated_at)}</span>
+                <StartAoeSessionButton draft={issueDraft(n)} />
               </div>
             </div>
           ))}

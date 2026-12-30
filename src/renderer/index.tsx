@@ -41,6 +41,7 @@ import { ClaudePanel } from '../plugins/claude/ClaudePanel';
 import { AoeStep } from '../plugins/active-sessions/AoeStep';
 import { AoePanel } from '../plugins/active-sessions/AoePanel';
 import { useAoeStart } from '../plugins/active-sessions/aoe-start-button';
+import { AoeSessionStartProvider } from '../plugins/active-sessions/AoeSessionStart';
 import { AoeVmBadge, useAoeVmStatus } from '../plugins/active-sessions/AoeVmBadge';
 import { CopilotUsageBadge } from '../plugins/copilot-usage/CopilotUsageBadge';
 import { GitHubRateLimitBadge } from '../plugins/github-auth/GitHubRateLimitBadge';
@@ -1112,6 +1113,7 @@ function App() {
   };
 
   return (
+    <AoeSessionStartProvider status={aoeStatus} start={aoeStart}>
     <div class="app-shell">
       <div class="app-main-area">
         <div class="main-scroll" ref={mainScrollRef}>
@@ -1595,6 +1597,7 @@ function App() {
         onRefreshAccountsUsage={reloadAccountsUsage}
       />
     </div>
+    </AoeSessionStartProvider>
   );
 }
 
