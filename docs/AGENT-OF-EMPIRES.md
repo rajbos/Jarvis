@@ -158,3 +158,10 @@ question (`needs_answer`), because the text could answer that question.
 
 Jarvis keeps the last known sessions and shows them as *Not connected*. Their pull requests are still
 checked, because that comes from GitHub. The prompt buttons are hidden until the machine answers again.
+
+## In the MCP server
+
+Agents that use the [Jarvis MCP server](MCP-SERVER.md) see these sessions and their pull requests in
+`triage_active_sessions`, with `origin: "aoe"`. This is read-only: the tool cannot send a prompt, and it never marks
+these sessions as eligible for follow-up. Only sessions with Claude or Copilot are included; `sources.aoe.omitted`
+counts the others. The API address and token are not in this data.

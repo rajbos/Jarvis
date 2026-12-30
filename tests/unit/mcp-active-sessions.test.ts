@@ -1,7 +1,7 @@
 /// <reference path="../../src/types/sql.js.d.ts" />
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
-import type { ActiveSessionsSnapshot, PrCheckDetail } from '../../src/plugins/types';
+import type { ActiveSessionEntry, ActiveSessionsSnapshot, PrCheckDetail } from '../../src/plugins/types';
 import { getSchema } from '../../src/storage/schema';
 import { ACTIVE_SESSION_SNAPSHOT_KEY, recordActiveSessionSnapshot } from '../../src/storage/active-session-snapshot';
 import { triageActiveSessions, type ActiveSessionQuery } from '../../src/mcp-server/tools/active-sessions';
@@ -51,6 +51,25 @@ function snapshot(checks = [check()]): ActiveSessionsSnapshot {
   };
 }
 
+/** The snapshot above plus one idle Agent of Empires session with the same failing PR. */
+function withAoe(session: Partial<ActiveSessionEntry['session']> = {}): ActiveSessionsSnapshot {
+  const value = snapshot();
+  value.entries.push(aoeEntry(session));
+  value.sources.aoe = { ok: true, count: 1 };
+  return value;
+}
+
+function aoeEntry(session: Partial<ActiveSessionEntry['session']> = {}): ActiveSessionEntry {
+  const base = structuredClone(snapshot().entries[0]);
+  return {
+    ...base,
+    session: {
+      ...base.session, key: 'aoe:0123456789abcdef', origin: 'aoe', client: 'Agent of Empires · claude',
+      sessionId: '0123456789abcdef', cwd: '/home/dev/code/widget', entrypoint: undefined, steerable: true, ...session,
+    },
+  };
+}
+
 describe('MCP active-session snapshot', () => {
   let db: SqlJsDatabase;
   beforeEach(async () => {
@@ -66,11 +85,109 @@ describe('MCP active-session snapshot', () => {
     return result.value;
   }
 
-  it('leaves Agent of Empires sessions out: readers act on local editor sessions', () => {
-    const value = snapshot();
-    value.entries.push({ ...value.entries[0], session: { ...value.entries[0].session, key: 'aoe:0123456789abcdef', origin: 'aoe' } });
-    recordActiveSessionSnapshot(db, value);
-    expect(read().items.map((i) => i.session.origin)).toEqual(['local']);
+  function stored(): Record<string, unknown> & { entries: unknown[]; sources: Record<string, unknown> } {
+    return JSON.parse(db.exec('SELECT value FROM config WHERE key = ?', [ACTIVE_SESSION_SNAPSHOT_KEY])[0].values[0][0] as string);
+  }
+
+  function store(value: unknown): void {
+    db.run('INSERT OR REPLACE INTO config (key,value) VALUES (?,?)', [ACTIVE_SESSION_SNAPSHOT_KEY, JSON.stringify(value)]);
+  }
+
+  describe('Agent of Empires sessions', () => {
+    it('returns them with their PR and attention, marked as remote and never eligible', () => {
+      recordActiveSessionSnapshot(db, withAoe());
+      const result = read({ attentionOnly: true });
+      expect(result).toMatchObject({ total: 2, complete: true, sources: { aoe: { ok: true, count: 1, skipped: false, offline: false, omitted: 0 } } });
+      const [local, remote] = result.items;
+      expect(local.followUp.eligible).toBe(true);
+      expect(remote).toMatchObject({
+        session: { key: 'aoe:0123456789abcdef', origin: 'aoe', cwd: null, remotePath: '/home/dev/code/widget', offline: false },
+        pr: { prNumber: 42, checks: { failed: 1, details: [{ name: 'build', classification: 'ci_failure' }] } },
+        attention: ['ci_failure'],
+      });
+      // An idle session with a fixable PR: being remote is all that holds it back.
+      expect(remote.followUp).toEqual({
+        actions: ['fix_checks'], eligible: false, deferredReasons: ['remote_aoe_session', 'not_a_local_editor_session'],
+      });
+    });
+
+    it('can be selected by key, repository and provider', () => {
+      recordActiveSessionSnapshot(db, withAoe({ provider: 'copilot' }));
+      for (const query of [{ sessionKey: 'aoe:0123456789abcdef' }, { provider: 'copilot' as const }, { repo: 'example-org/widget', offset: 1 }]) {
+        expect(read(query).items.map((i) => i.session.key)).toEqual(['aoe:0123456789abcdef']);
+      }
+    });
+
+    it('reports a source that is not set up, without calling the sweep incomplete', () => {
+      recordActiveSessionSnapshot(db, snapshot());
+      expect(read()).toMatchObject({ total: 1, complete: true, sources: { aoe: { ok: true, skipped: true } } });
+    });
+
+    it('marks the last known sessions when the machine is off', () => {
+      const value = withAoe({ offline: true, activity: 'unknown' });
+      value.sources.aoe = { ok: true, count: 1, offline: true, startable: 'vm' };
+      recordActiveSessionSnapshot(db, value);
+      const result = read();
+      expect(result).toMatchObject({ complete: false, sources: { aoe: { ok: true, offline: true } } });
+      expect(result.items[1]).toMatchObject({
+        session: { offline: true }, attention: ['ci_failure'],
+        followUp: { eligible: false, deferredReasons: expect.arrayContaining(['remote_aoe_session', 'remote_machine_offline']) },
+      });
+    });
+
+    it('reports a source that failed', () => {
+      const value = withAoe();
+      value.sources.aoe = { ok: false, count: 1, error: 'SECRET-ERROR' };
+      recordActiveSessionSnapshot(db, value);
+      expect(read()).toMatchObject({ complete: false, sources: { aoe: { ok: false } } });
+      expect(read().items[1].followUp.deferredReasons).toContain('source_unavailable');
+      expect(read().items[0].followUp.eligible).toBe(true);
+    });
+
+    it('leaves out only the unsupported and malformed sessions, and says how many', () => {
+      const value = withAoe();
+      const malformed = aoeEntry({ key: 'aoe:3' });
+      Object.assign(malformed.pr!, { headSha: '' });
+      value.entries.push(
+        aoeEntry({ key: 'aoe:1', provider: 'mistral-vibe' }),
+        aoeEntry({ key: 'aoe:2', provider: 'other' }),
+        malformed,
+      );
+      value.sources.aoe.count = 4;
+      recordActiveSessionSnapshot(db, value);
+      const result = read();
+      expect(result.items.map((i) => i.session.key)).toEqual(['local:claude:session-1', 'aoe:0123456789abcdef']);
+      expect(result).toMatchObject({ complete: false, sources: { aoe: { count: 4, omitted: 3 } } });
+    });
+
+    it('stores neither the session address nor anything else outside the allowlist', () => {
+      const value = withAoe({ aoeUrl: 'https://aoe.example.com/?token=SECRET-TOKEN' });
+      Object.assign(value.entries[1].session, { token: 'SECRET-TOKEN' });
+      Object.assign(value.sources.aoe, { error: 'SECRET-ERROR', token: 'SECRET-TOKEN' });
+      recordActiveSessionSnapshot(db, value);
+      expect(stored().remoteEntries).toHaveLength(1);
+      expect(JSON.stringify(stored())).not.toMatch(/SECRET-|aoe\.example\.com/);
+    });
+
+    it('reads a snapshot from before these sessions were included', () => {
+      recordActiveSessionSnapshot(db, snapshot());
+      const { remoteEntries: _remote, ...old } = stored();
+      delete old.sources.aoe;
+      store(old);
+      const result = read();
+      expect(result).toMatchObject({ total: 1, complete: false });
+      expect(result.sources.aoe).toBeUndefined();
+      expect(result.items[0].followUp.eligible).toBe(true);
+    });
+
+    it('keeps them out of `entries`, where an older MCP server rejects an unknown origin', () => {
+      recordActiveSessionSnapshot(db, snapshot());
+      const without = stored();
+      recordActiveSessionSnapshot(db, withAoe());
+      // An older server reads only these keys and strips the rest, so it sees no difference.
+      expect(stored()).toMatchObject({ version: 1, entries: without.entries });
+      expect(stored().entries).toHaveLength(1);
+    });
   });
 
   it('round-trips an allowlisted snapshot to a separate read-only database reader', async () => {
