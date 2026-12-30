@@ -1041,7 +1041,7 @@ export interface ActiveAgentSession {
   linkedPr?: { repoFullName: string; number: number } | null;
   /** Local sessions: the transcript / event log the session writes to. */
   sessionFile?: string | null;
-  /** Local sessions: token usage and cost read from `sessionFile`. */
+  /** Token usage and cost: read from `sessionFile` for local sessions, sent by the sessions API for Agent of Empires. */
   localUsage?: LocalSessionUsage | null;
   /** Claude Code: how the session was started (`claude-desktop` for the desktop app, `cli` for a terminal). */
   entrypoint?: string | null;
@@ -1057,7 +1057,7 @@ export interface ActiveAgentSession {
    */
   orchestrator?: { sessionId: string; title: string | null } | null;
 }
-/** Usage of a local session, from the ai-engineering-fluency session parser. */
+/** Usage of a local or Agent of Empires session, from the ai-engineering-fluency session parser. */
 export interface LocalSessionUsage {
   /** Model with the most tokens in the session. */
   primaryModel: string | null;
@@ -1070,6 +1070,8 @@ export interface LocalSessionUsage {
    * the parser has no price for the session's models (e.g. a model newer than its price table).
    */
   estimatedUsd: number | null;
+  /** Agent of Empires: when its machine calculated this. */
+  updatedAt?: string;
 }
 export interface ReadinessStage {
   light: ReadinessLight;

@@ -4,14 +4,14 @@
 // reports neither the repository nor the branch:
 //
 //   GET  /sessions               { version: 1, sessions: [{ id, title, agent, status, path,
-//                                  repository, branch, pullRequest, createdAt, updatedAt }] }
+//                                  repository, branch, pullRequest, createdAt, updatedAt, usage }] }
 //   POST /sessions/<id>/message  { message } → { sent: true } or { error: <code> }
 //
 // Both need the bearer token. The machine may be off to save money, so the last
 // known list is kept: the PRs of those sessions are still worth checking.
 
 import { z } from 'zod';
-import type { ActiveAgentSession, ActiveSessionSourceStatus, AgentActivity, AgentProvider, AoeConnection } from '../plugins/types';
+import type { ActiveAgentSession, ActiveSessionSourceStatus, AgentActivity, AgentProvider, AoeConnection, LocalSessionUsage } from '../plugins/types';
 import { logger } from './logger';
 
 export interface AoeConfig {
@@ -41,6 +41,16 @@ const SESSION_ID = /^[0-9a-f]{8,64}$/;
 
 const text = z.string().nullish().transform((v) => v || null);
 
+const amounts = { totalTokens: z.number().int().nonnegative(), estimatedUsd: z.number().nonnegative().nullable() };
+
+const usageSchema = z.object({
+  ...amounts,
+  models: z.array(z.string()),
+  updatedAt: z.iso.datetime({ offset: true }),
+  /** UTC days. */
+  days: z.array(z.object({ date: z.iso.date(), ...amounts })),
+});
+
 const sessionSchema = z.object({
   id: z.string().regex(SESSION_ID),
   title: text,
@@ -54,6 +64,8 @@ const sessionSchema = z.object({
   updatedAt: text,
   /** Optional address that opens the session in aoe; anything but http(s) is dropped. */
   url: z.string().url().refine((u) => /^https?:\/\//i.test(u)).nullish().catch(null),
+  /** Tokens and estimated cost, sub-agents included. An older API does not send it. */
+  usage: usageSchema.nullish().catch(null),
 });
 
 const listSchema = z.object({ version: z.literal(1), sessions: z.array(sessionSchema) });
@@ -79,6 +91,13 @@ function providerOf(agent: string | null): AgentProvider {
   return agent === 'vibe' ? 'mistral-vibe' : 'other';
 }
 
+/** The same shape as the usage of a local session, so both are shown the same way. */
+function toUsage(usage: AoeSession['usage']): LocalSessionUsage | null {
+  if (!usage || usage.totalTokens === 0) return null;
+  const { models, totalTokens, estimatedUsd, updatedAt } = usage;
+  return { primaryModel: models[0] ?? null, models, totalTokens, credits: null, estimatedUsd, updatedAt };
+}
+
 function toSession(row: AoeSession, offline: boolean): ActiveAgentSession {
   const activity = offline ? 'unknown' : activityOf(row.status);
   return {
@@ -96,6 +115,7 @@ function toSession(row: AoeSession, offline: boolean): ActiveAgentSession {
     updatedAt: row.updatedAt,
     linkedPr: row.pullRequest ? { repoFullName: row.pullRequest.repository, number: row.pullRequest.number } : null,
     steerable: activity === 'idle',
+    localUsage: toUsage(row.usage),
     ...(row.url ? { aoeUrl: row.url } : {}),
     ...(offline ? { offline: true } : {}),
   };

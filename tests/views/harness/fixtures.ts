@@ -836,6 +836,10 @@ export function createFixtures(now: number) {
           sessionId: '0123456789abcdef', title: 'Grease the wheel bearings', cwd: '/home/dev/code/rocket-sled',
           repoFullName: REPO_ROCKET, branch: 'fix/wheel-bearings', activity: 'idle', steerable: true,
           startedAt: iso(now, -3 * 60 * 60 * 1000), updatedAt: iso(now, -20 * 60 * 1000),
+          localUsage: {
+            primaryModel: 'claude-sonnet-5.5', models: ['claude-sonnet-5.5', 'claude-haiku-5.5'], totalTokens: 3_200_000,
+            credits: null, estimatedUsd: 4.1, updatedAt: iso(now, -20 * 60 * 1000),
+          },
         },
         agent: { light: 'green', label: 'Idle', detail: 'The agent finished its turn and is idle.', blocking: false },
         pr: null,

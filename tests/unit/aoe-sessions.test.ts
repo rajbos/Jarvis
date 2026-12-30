@@ -104,6 +104,39 @@ describe('discoverAoeSessions', () => {
   });
 });
 
+describe('usage of a session', () => {
+  const usage = {
+    totalTokens: 1_250_000, estimatedUsd: 1.85, models: ['claude-sonnet-5.5', 'claude-haiku-5.5'], updatedAt: '2026-03-01T11:00:00Z',
+    days: [{ date: '2026-03-01', totalTokens: 1_250_000, estimatedUsd: 1.85 }],
+  };
+  const localUsage = {
+    primaryModel: 'claude-sonnet-5.5', models: usage.models, totalTokens: 1_250_000, credits: null, estimatedUsd: 1.85, updatedAt: usage.updatedAt,
+  };
+
+  it('reads it, and keeps it while the machine is off', async () => {
+    answer.body = list({ ...row, usage });
+    expect((await discoverAoeSessions(config, store)).sessions[0].localUsage).toEqual(localUsage);
+    await stop();
+    expect((await discoverAoeSessions(config, store)).sessions[0]).toMatchObject({ offline: true, localUsage });
+  });
+
+  it('keeps the tokens when there is no price', async () => {
+    answer.body = list({ ...row, usage: { ...usage, estimatedUsd: null, models: [], days: [] } });
+    expect((await discoverAoeSessions(config, store)).sessions[0].localUsage).toMatchObject({ totalTokens: 1_250_000, estimatedUsd: null, primaryModel: null });
+  });
+
+  it.each([
+    ['missing', undefined], ['null', null], ['text', 'free'], ['empty', {}], ['nothing used yet', { ...usage, totalTokens: 0 }],
+    ['a negative amount', { ...usage, estimatedUsd: -1 }], ['days that are not a list', { ...usage, days: 'today' }],
+    ['a day without a date', { ...usage, days: [{ totalTokens: 1, estimatedUsd: 1 }] }],
+  ])('lists the session without usage when it is %s', async (_what, value) => {
+    answer.body = list({ ...row, usage: value });
+    const { sessions, status } = await discoverAoeSessions(config, store);
+    expect(status).toEqual({ ok: true, count: 1 });
+    expect(sessions[0]).toMatchObject({ key: `aoe:${ID}`, localUsage: null });
+  });
+});
+
 describe('sendAoeMessage', () => {
   it('posts the message to the session', async () => {
     answer.body = '{"sent":true}';

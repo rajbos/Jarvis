@@ -101,6 +101,15 @@ to report costs. These are the amounts Azure reports, never an estimate by Jarvi
 
 This part only reads. It never starts or stops the VM.
 
+## What a session costs
+
+When the API reports usage, the row of a session shows its model and what it cost so far, like the row of a local
+Claude session. Hover it for the tokens, all models and the time of the calculation.
+
+It is an **estimate at API list prices**, not a bill: a subscription has no bill per session. Sub-agents are
+included. A session with a model without a known price shows its tokens instead. While the machine is off, the
+last known usage stays.
+
 ## The API
 
 aoe's own API reports neither the repository nor the branch, so Jarvis expects a small service next to it.
@@ -122,7 +131,14 @@ Every call needs `Authorization: Bearer <token>`.
     "pullRequest": { "repository": "example-org/widget", "number": 7 },
     "createdAt": "2026-03-01T10:00:00+00:00",
     "updatedAt": "2026-03-01T11:00:00+00:00",
-    "url": "https://aoe.example.com/sessions/0123456789abcdef"
+    "url": "https://aoe.example.com/sessions/0123456789abcdef",
+    "usage": {
+      "totalTokens": 1250000,
+      "estimatedUsd": 1.85,
+      "models": ["claude-sonnet-5.5"],
+      "updatedAt": "2026-03-01T11:00:00Z",
+      "days": [{ "date": "2026-03-01", "totalTokens": 1250000, "estimatedUsd": 1.85 }]
+    }
   }]
 }
 ```
@@ -130,6 +146,9 @@ Every call needs `Authorization: Bearer <token>`.
 - `status` is aoe's own status in lower case: `running`, `waiting`, `idle`, `stopped`, `error`, …
 - `repository`, `branch` and `pullRequest` may be `null`.
 - `url` is optional (`http` or `https`). When present, the row gets an **Open in aoe** button that opens it in the browser.
+- `usage` is optional and may be `null`. The totals include sub-agents, `days` are UTC days, and `estimatedUsd` is
+  `null` when there is no price for the model. The row shows the first of `models`. Jarvis ignores a `usage` it cannot
+  read, but still lists the session.
 
 `POST /sessions/<id>/message` with `{ "message": "…" }` answers `{ "sent": true }`, or an error status with
 `{ "error": "<code>" }`. The service must refuse an agent that is working (`busy`) or that has an open

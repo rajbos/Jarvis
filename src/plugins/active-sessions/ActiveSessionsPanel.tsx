@@ -77,12 +77,13 @@ function formatTokens(tokens: number): string {
   return String(tokens);
 }
 
-/** Chip text for a local session: exact Copilot credits, an estimated dollar cost, or tokens when no price is known. */
+/** Chip text for a local or Agent of Empires session: exact Copilot credits, an estimated dollar cost, or tokens when no price is known. */
 function formatLocalUsage(usage: LocalSessionUsage): { label: string; title: string } {
   const model = usage.primaryModel ?? 'session';
   const more = usage.models.length > 1 ? ` +${usage.models.length - 1}` : '';
   const tokens = `${formatTokens(usage.totalTokens)} tokens`;
-  const models = usage.models.join(', ') || 'unknown model';
+  const calculated = usage.updatedAt ? `\nSub-agents included. Calculated ${new Date(usage.updatedAt).toLocaleString()}` : '';
+  const models = `${usage.models.join(', ') || 'unknown model'}${calculated}`;
   if (usage.credits !== null) {
     return {
       label: `${model}${more} · ${formatCreditAmount(usage.credits)}`,
@@ -100,7 +101,7 @@ Models: ${models}`,
   const usd = usage.estimatedUsd >= 10 ? usage.estimatedUsd.toFixed(0) : usage.estimatedUsd.toFixed(2);
   return {
     label: `${model}${more} · ~$${usd}`,
-    title: `Estimated at API rates from ${tokens} — not a bill
+    title: `Estimated at API list prices from ${tokens} — not a bill
 Models: ${models}`,
   };
 }
