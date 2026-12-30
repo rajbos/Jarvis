@@ -270,6 +270,18 @@ describe('main window — Agent of Empires setup', () => {
     await expectCleanRender(view);
   });
 
+  it('shows what an Agent of Empires session cost, as an estimate', async () => {
+    const view = await harness.open('index');
+    await tab(view.page, /Agent Sessions/).click();
+    await view.page.getByRole('button', { name: /^AoE/ }).click();
+    const chip = view.page.locator('.as-chip--model');
+    await expect.poll(() => chip.allInnerTexts()).toEqual(['claude-sonnet-5.5 +1 · ~$4.10']);
+    const title = await chip.getAttribute('title');
+    expect(title).toContain('Estimated at API list prices from 3.2M tokens — not a bill');
+    expect(title).toContain('Sub-agents included. Calculated ');
+    await expectCleanRender(view);
+  });
+
   it('counts only open sessions in Agent Sessions', async () => {
     const view = await harness.open('index', { responses: { getActiveSessions: MERGED_AOE_SNAPSHOT } });
     await tab(view.page, /Agent Sessions/).click();
