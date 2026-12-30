@@ -1303,6 +1303,10 @@ These are the same stores the [ai-engineering-fluency](https://github.com/rajbos
 
 A PR is **ready for review** when it is open and neither *Checks* nor *Copilot review* is blocking. Failed checks do not block — the checks have *completed*, which is the gate; the red light tells the reviewer what to expect. Draft PRs can be ready (labelled "(draft)"). The Copilot reviewer is detected by its `copilot-pull-request-reviewer` check run (via `checkSuites`, as it isn't part of `statusCheckRollup`), pending review requests and reviews by the Copilot bot logins.
 
+### New review comments
+
+A PR row shows **💬 n new comments** when review comments were placed after the last push, in threads that are not resolved; clicking it opens the oldest. It is only for information and does not change whether a PR is ready. Replies by the PR's own author do not count, but a thread they open does: a note to the agent on your own PR. GitHub does not report when a commit was pushed, so `src/services/pr-comments.ts` uses the creation of the first check suite on the head commit, and the commit date when there is none. Comments in the conversation and the text of a review itself are not counted. The query is separate from the PR lookup and only covers the open PRs that were found, to keep its rate-limit cost low.
+
 ### Background check & notifications
 
 The `active-sessions-readiness` background task (`src/main/background-tasks.ts`) sweeps every 2 minutes (first run 20 s after start). Each sweep upserts the `pr_readiness` table (schema v30) and raises a desktop notification when a PR becomes ready — once per head commit, tracked in `ready_notified_sha`. The notification is held while a linked agent is still *working* or *queued* (it may push more commits) and fires on the first sweep after it settles. The renderer receives each snapshot via `active-sessions:updated`; `active-sessions:get` returns the latest snapshot and `active-sessions:refresh` forces a sweep. Concurrent refreshes share one in-flight sweep.

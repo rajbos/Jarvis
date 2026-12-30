@@ -6609,6 +6609,18 @@ h5.ec-heading { font-size: 0.9375rem; }
   background: #2a1414;
 }
 
+.as-chip--comments {
+  border-color: #8a6a1f;
+  color: #f0c060;
+  background: #2a2212;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.as-chip--comments:hover {
+  background: #3a2f18;
+}
+
 .as-actions {
   display: flex;
   flex-wrap: wrap;

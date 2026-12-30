@@ -735,6 +735,7 @@ export function createFixtures(now: number) {
           checks: { light: 'green', label: 'Passed 3/3', detail: '3/3 passed', blocking: false, total: 3, pending: 0, failed: 0, passed: 3 },
           copilotReview: { light: 'green', label: 'Reviewed', detail: 'Copilot reviewed the latest commit', blocking: false, status: 'completed' },
           ready: true, waitingOn: [], checkedAt: iso(now, 0),
+          newComments: { count: 2, authors: ['fixture-reviewer'], url: `https://github.com/${REPO_ROCKET}/pull/77#discussion_r1` },
         },
         prAccount: 'test-user-work',
         verdict: 'ready',

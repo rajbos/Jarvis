@@ -275,6 +275,15 @@ function SessionRow({ entry }: { entry: ActiveSessionEntry }) {
               ⚔ Conflicts
             </span>
           )}
+          {pr?.state === 'OPEN' && pr.newComments && (
+            <button
+              class="as-chip as-chip--comments"
+              title={`Unresolved review comments since the last push, by ${pr.newComments.authors.map((a) => `@${a}`).join(', ')}. Opens the oldest.`}
+              onClick={() => openUrl(pr.newComments!.url)}
+            >
+              💬 {pr.newComments.count} new comment{pr.newComments.count === 1 ? '' : 's'}
+            </button>
+          )}
           {entry.prAccount && (
             <span class="as-chip as-chip--account" title={`PR checked as @${entry.prAccount} — the account assigned to this repo or its owner (Settings → GitHub Accounts)`}>
               as @{entry.prAccount}

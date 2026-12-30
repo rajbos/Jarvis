@@ -70,7 +70,7 @@ const SHOTS: Shot[] = [
   { name: 'groups-dashboard', view: 'index', tab: /Groups Dashboard/, waitFor: ['Acme Retainer', 'Globex Pilot'] },
   {
     name: 'agent-sessions', view: 'index', tab: /Agent Sessions/,
-    waitFor: ['Teach the rocket sled to brake', 'Running 17/21', 'Failed 2/9', 'Not pushed', 'PR lookup failed', 'No PR yet'],
+    waitFor: ['Teach the rocket sled to brake', 'Running 17/21', 'Failed 2/9', 'Not pushed', 'PR lookup failed', 'No PR yet', '2 new comments'],
   },
   {
     name: 'status-bar-agent-sessions', view: 'index', tab: /Agent Sessions/, waitFor: ['Teach the rocket sled to brake', 'ready for review'],
