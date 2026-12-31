@@ -39,6 +39,9 @@ safe-outputs:
     max: 1
     # Scheduled runs have no triggering issue; "*" lets the agent pass item_number.
     target: "*"
+  # Engine failures (e.g. quota exhausted) add a comment to one parent
+  # "[aw] Failed runs" issue instead of opening a new issue on every run.
+  group-reports: true
 
 timeout-minutes: 20
 ---
