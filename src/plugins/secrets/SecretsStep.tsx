@@ -1,4 +1,4 @@
-import { StatusBadge } from '../shared/StatusBadge';
+import { StatusBadge, type StepBadgeStatus } from '../shared/StatusBadge';
 
 interface SecretsStepProps {
   scanned: boolean;
@@ -10,6 +10,12 @@ interface SecretsStepProps {
   onToggle: () => void;
 }
 
+export function secretsStepBadge(scanned: boolean, scanning: boolean): { status: StepBadgeStatus; label: string } {
+  if (scanning) return { status: 'in-progress', label: 'Scanning' };
+  if (scanned) return { status: 'completed', label: 'Scanned' };
+  return { status: 'pending', label: 'Not scanned' };
+}
+
 export function SecretsStep({
   scanned,
   scanning,
@@ -18,17 +24,12 @@ export function SecretsStep({
   open,
   onToggle,
 }: SecretsStepProps) {
-  let badgeStatus: 'pending' | 'in-progress' | 'completed' = 'pending';
-  let badgeLabel = 'Not scanned';
+  const { status: badgeStatus, label: badgeLabel } = secretsStepBadge(scanned, scanning);
   let detail = 'Click to scan your personal and org repos for GitHub Actions secrets.';
 
   if (scanning) {
-    badgeStatus = 'in-progress';
-    badgeLabel = 'Scanning';
     detail = 'Scanning repositories for secrets…';
   } else if (scanned) {
-    badgeStatus = 'completed';
-    badgeLabel = 'Scanned';
     detail = secretCount === 0
       ? `No secrets found across ${repoCount} repo${repoCount !== 1 ? 's' : ''}`
       : `${secretCount} secret${secretCount !== 1 ? 's' : ''} across ${repoCount} repo${repoCount !== 1 ? 's' : ''}`;

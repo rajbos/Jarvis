@@ -42,7 +42,9 @@ interface Shot {
   open?: Omit<OpenViewOptions, 'now' | 'viewport' | 'deterministic'>;
 }
 
-const openAoe = (page: Page) => page.locator('#aoe-step').getByRole('button').click();
+const setupTab = (page: Page, name: RegExp) => page.locator('.setup-menu').getByRole('tab', { name });
+
+const openAoe = (page: Page) => setupTab(page, /^Agent of Empires/).click();
 
 const openHammock = (page: Page) => page.locator('.dash-repo-row', { hasText: 'hammock' }).locator('.dash-repo-summary').click();
 const openIssueDialog = async (page: Page) => { await openHammock(page); await page.getByRole('button', { name: /Start in aoe/ }).click(); };
@@ -225,12 +227,12 @@ const SHOTS: Shot[] = [
   },
   {
     name: 'setup-secrets', view: 'index', tab: /Setup/, waitFor: ['Repository Secrets', 'FIXTURE_DEPLOY_KEY'],
-    prepare: (page) => page.locator('#secrets-step').click(),
+    prepare: (page) => setupTab(page, /^Secrets/).click(),
   },
   {
     name: 'setup-local-branch-cleanup', view: 'index', tab: /Setup/, waitFor: ['Branch cleanup', 'feature/turbo-boost', 'PR #41 merged'],
     prepare: async (page) => {
-      await page.locator('#local-repos-step').click();
+      await setupTab(page, /^Local Repositories/).click();
       await page.getByText('acme-labs', { exact: true }).first().click();
       await page.getByText('Clean up branches…').first().click();
     },
@@ -238,7 +240,7 @@ const SHOTS: Shot[] = [
   {
     name: 'setup-groups', view: 'index', tab: /Setup/, waitFor: ['Acme Retainer', 'Add local repo to group'],
     prepare: async (page) => {
-      await page.locator('#groups-step').getByRole('button').click();
+      await setupTab(page, /^Groups/).click();
       await page.locator('.groups-layout li').getByRole('button', { name: 'Acme Retainer' }).click();
       await page.locator('.groups-layout li').first().scrollIntoViewIfNeeded();
     },

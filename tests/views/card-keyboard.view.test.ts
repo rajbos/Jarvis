@@ -99,7 +99,7 @@ describe('GitHub repo card', () => {
 describe('local repo card', () => {
   async function openAcmeLocalRepos(): Promise<{ view: OpenedView; card: Locator }> {
     const view = await openSetup();
-    await view.page.locator('#local-repos-step').click();
+    await view.page.locator('.setup-menu').getByRole('tab', { name: /^Local Repositories/ }).click();
     await view.page.getByText(ORG_ACME, { exact: true }).first().click();
     return { view, card: view.page.locator('.repo-card', { hasText: 'anvil-api' }) };
   }

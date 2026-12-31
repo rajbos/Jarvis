@@ -1,4 +1,4 @@
-import { StatusBadge } from '../shared/StatusBadge';
+import { StatusBadge, type StepBadgeStatus } from '../shared/StatusBadge';
 import type { Group } from '../types';
 
 interface GroupsStepProps {
@@ -8,16 +8,17 @@ interface GroupsStepProps {
   onToggle: () => void;
 }
 
+export function groupsStepBadge(groupCount: number): { status: StepBadgeStatus; label: string } {
+  return groupCount > 0 ? { status: 'completed', label: 'Ready' } : { status: 'pending', label: 'Configure' };
+}
+
 export function GroupsStep({ groups, open, onToggle }: GroupsStepProps) {
   const totalRepos = groups.reduce((s, g) => s + g.localRepoCount + g.githubRepoCount, 0);
 
-  let badgeStatus: 'pending' | 'in-progress' | 'completed' = 'pending';
-  let badgeLabel = 'Configure';
+  const { status: badgeStatus, label: badgeLabel } = groupsStepBadge(groups.length);
   let detail = 'Click to create source groups and assign repos to them.';
 
   if (groups.length > 0) {
-    badgeStatus = 'completed';
-    badgeLabel = 'Ready';
     detail = `${groups.length} group${groups.length !== 1 ? 's' : ''} — ${totalRepos} repo${totalRepos !== 1 ? 's' : ''} assigned`;
   }
 
