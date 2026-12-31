@@ -176,6 +176,26 @@ export const AOE_PR_SNAPSHOT: ActiveSessionsSnapshot = {
   }],
 };
 
+/** The VM is down: one session is ready for review (stays bright), one has no PR yet (dimmed). */
+export const AOE_OFFLINE_SNAPSHOT: ActiveSessionsSnapshot = {
+  ...AOE_PR_SNAPSHOT,
+  sources: { ...NO_SESSIONS_SNAPSHOT.sources, aoe: { ok: true, count: 2, offline: true, startable: 'vm' } },
+  entries: [
+    { ...AOE_PR_SNAPSHOT.entries[0], prCost: null },
+    {
+      session: {
+        key: 'aoe:fedcba9876543210', provider: 'claude', origin: 'aoe', client: 'Agent of Empires · claude',
+        sessionId: 'fedcba9876543210', title: 'Polish the rocket nozzle', cwd: '/home/dev/code/rocket-sled',
+        repoFullName: REPO_ROCKET, branch: 'feat/nozzle', activity: 'idle', startedAt: null, updatedAt: null,
+      },
+      agent: { light: 'grey', label: 'Not connected', detail: '', blocking: false },
+      pr: null,
+      verdict: 'no_pr',
+      verdictLabel: 'No PR yet',
+    },
+  ],
+};
+
 /**
  * Builds the default dataset. `now` is passed in (instead of calling Date.now()
  * everywhere) so a test can pin it and so relative times like "resets in 2h"

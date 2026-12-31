@@ -19,7 +19,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { useViewHarness, type OpenViewOptions, type ViewName } from './harness/view-harness';
-import { AOE_PR_SNAPSHOT, MERGED_AOE_SNAPSHOT, NO_SESSIONS_SNAPSHOT, ORG_ACME, REPO_HAMMOCK, REPO_ROCKET } from './harness/fixtures';
+import { AOE_OFFLINE_SNAPSHOT, AOE_PR_SNAPSHOT, MERGED_AOE_SNAPSHOT, NO_SESSIONS_SNAPSHOT, ORG_ACME, REPO_HAMMOCK, REPO_ROCKET } from './harness/fixtures';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const OUT_DIR = path.resolve(ROOT, process.env.JARVIS_SCREENSHOT_DIR ?? 'screenshots');
@@ -137,6 +137,10 @@ const SHOTS: Shot[] = [
   {
     name: 'agent-sessions-aoe-pr-cost', view: 'index', tab: /Agent Sessions/, waitFor: ['Grease the wheel bearings', 'PR ~$4.10 + EUR 1.23* VM'],
     open: { responses: { getActiveSessions: AOE_PR_SNAPSHOT } },
+  },
+  {
+    name: 'agent-sessions-aoe-vm-down', view: 'index', tab: /Agent Sessions/, waitFor: ['Polish the rocket nozzle', 'Grease the wheel bearings'],
+    open: { responses: { getActiveSessions: AOE_OFFLINE_SNAPSHOT } },
   },
   { name: 'browser', view: 'index', tab: /Browser/, waitFor: ['Browser Skills', 'Fixture weather check'] },
   { name: 'setup', view: 'index', tab: /Setup/, waitFor: ['GitHub Account', 'Local Repositories', 'Groups', 'Ollama AI', 'Claude AI', 'Agent of Empires'] },

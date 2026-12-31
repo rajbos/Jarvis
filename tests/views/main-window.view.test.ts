@@ -10,6 +10,7 @@ import {
   GROUP_ACME,
   RUDDR_UNLINKED_PROJECT,
   GROUP_GLOBEX,
+  AOE_OFFLINE_SNAPSHOT,
   AOE_PR_SNAPSHOT,
   MERGED_AOE_SNAPSHOT,
   NO_SESSIONS_SNAPSHOT,
@@ -243,6 +244,21 @@ describe('main window — Agent of Empires setup', () => {
     await tab(page, /Agent Sessions/).click();
     await expect.poll(() => page.locator('.as-pills').count()).toBe(1);
     expect(await page.locator('.as-hint').count()).toBe(0);
+    await expectCleanRender(view);
+  });
+
+  it('dims AoE sessions while the VM is down, except ready ones, and remembers the filters', async () => {
+    const view = await harness.open('index', { responses: { getActiveSessions: AOE_OFFLINE_SNAPSHOT } });
+    const { page } = view;
+    await tab(page, /Agent Sessions/).click();
+    await expect.poll(() => page.locator('.as-row').count()).toBe(2);
+    expect(await page.locator('.as-row--dimmed').count()).toBe(1);
+    expect(await page.locator('.as-row--ready.as-row--dimmed').count()).toBe(0);
+
+    await page.getByRole('button', { name: /^No PR yet/ }).click();
+    await expect.poll(() => page.locator('.as-row').count()).toBe(1);
+    expect(await page.locator('.as-row').innerText()).toContain('Polish the rocket nozzle');
+    await expect.poll(async () => JSON.parse(await page.evaluate(() => localStorage.getItem('active-sessions-filters') ?? '{}')).stateFilter).toBe('no_pr');
     await expectCleanRender(view);
   });
 

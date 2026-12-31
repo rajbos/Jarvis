@@ -6190,7 +6190,12 @@ h5.ec-heading { font-size: 0.9375rem; }
   border-bottom: 1px solid #1e3a5a;
 }
 
-.as-pills {
+.as-statebar {
+  padding: 0.5rem 1rem 0;
+}
+
+.as-pills,
+.as-state-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
@@ -6484,6 +6489,15 @@ textarea.aoe-new-input {
   padding: 0.7rem 1rem;
   border-bottom: 1px solid #16294a;
   border-left: 3px solid transparent;
+}
+
+.as-row--dimmed {
+  opacity: 0.45;
+  filter: grayscale(0.8);
+}
+
+.as-row--dimmed:hover {
+  opacity: 0.8;
 }
 
 .as-row--ready {

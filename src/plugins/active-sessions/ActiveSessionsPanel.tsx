@@ -221,14 +221,14 @@ function SessionActions({ entry }: { entry: ActiveSessionEntry }) {
 
 const ORIGIN_LABELS: Record<ActiveSessionEntry['session']['origin'], string> = { local: '🖥 Local', cloud: '☁ Cloud', aoe: '🏰 AoE' };
 
-function SessionRow({ entry }: { entry: ActiveSessionEntry }) {
+function SessionRow({ entry, dimmed }: { entry: ActiveSessionEntry; dimmed: boolean }) {
   const { session, pr } = entry;
   const prCost = pr && entry.prCost ? formatPrCost(entry.prCost) : null;
   const folder = session.cwd?.split(/[\\/]/).filter(Boolean).pop() ?? null;
   const title = session.title ?? pr?.title ?? folder ?? session.sessionId.slice(0, 8);
 
   return (
-    <div class={`as-row as-row--${entry.verdict}`}>
+    <div class={`as-row as-row--${entry.verdict}${dimmed ? ' as-row--dimmed' : ''}`} title={dimmed ? 'The Agent of Empires VM is not up, so this session cannot be worked on right now.' : undefined}>
       <ProviderIcon provider={session.provider} />
       <div class="as-row-main">
         <div class="as-row-title" title={title}>{title}</div>
@@ -297,6 +297,66 @@ function SessionRow({ entry }: { entry: ActiveSessionEntry }) {
         <Light name="Copilot review" stage={pr?.copilotReview ?? NO_PR_STAGE} />
       </div>
       <div class={`as-verdict as-verdict--${entry.verdict}`}>{entry.verdictLabel}</div>
+    </div>
+  );
+}
+
+type StateFilter = 'all' | 'no_pr' | 'ready' | 'waiting' | 'attention';
+
+const STATES: Array<{ key: Exclude<StateFilter, 'all'>; label: string; description: string }> = [
+  { key: 'no_pr', label: 'No PR yet', description: 'Sessions that have not opened a pull request.' },
+  { key: 'ready', label: 'Ready for review', description: 'Open PRs where every check has finished and Copilot (if attached) reviewed the latest commit.' },
+  { key: 'waiting', label: 'Waiting', description: 'Open PRs still waiting on checks or the Copilot review.' },
+  { key: 'attention', label: 'Needs attention', description: 'Open PRs with failed checks, merge conflicts or unresolved review comments.' },
+];
+
+function matchesState(entry: ActiveSessionEntry, state: StateFilter): boolean {
+  if (state === 'all') return true;
+  if (state === 'attention') {
+    const pr = entry.pr;
+    return !!pr && pr.state === 'OPEN' && (pr.checks.light === 'red' || pr.mergeable === 'CONFLICTING' || !!pr.newComments);
+  }
+  return entry.verdict === state;
+}
+
+const FILTER_STORAGE_KEY = 'active-sessions-filters';
+interface StoredFilters { filter: SourceFilter; stateFilter: StateFilter; showMerged: boolean; showStale: boolean }
+
+function loadFilters(): StoredFilters {
+  const defaults: StoredFilters = { filter: 'all', stateFilter: 'all', showMerged: false, showStale: false };
+  try {
+    const raw = JSON.parse(localStorage.getItem(FILTER_STORAGE_KEY) ?? 'null') as Partial<StoredFilters> | null;
+    if (!raw || typeof raw !== 'object') return defaults;
+    const sources: string[] = ['all', ...SOURCES.map((x) => x.key)];
+    const states: string[] = ['all', ...STATES.map((x) => x.key)];
+    return {
+      filter: typeof raw.filter === 'string' && sources.includes(raw.filter) ? raw.filter as SourceFilter : 'all',
+      stateFilter: typeof raw.stateFilter === 'string' && states.includes(raw.stateFilter) ? raw.stateFilter as StateFilter : 'all',
+      showMerged: raw.showMerged === true,
+      showStale: raw.showStale === true,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function StatePills({ entries, state, onChange }: { entries: ActiveSessionEntry[]; state: StateFilter; onChange: (s: StateFilter) => void }) {
+  return (
+    <div class="as-state-pills" role="group" aria-label="Filter by session state">
+      <button class={`as-pill${state === 'all' ? ' as-pill--active' : ''}`} aria-pressed={state === 'all'} onClick={() => onChange('all')}>
+        Any state <span class="as-pill-count">{entries.length}</span>
+      </button>
+      {STATES.map(({ key, label, description }) => (
+        <button
+          key={key}
+          class={`as-pill${state === key ? ' as-pill--active' : ''}`}
+          aria-pressed={state === key}
+          title={description}
+          onClick={() => onChange(state === key ? 'all' : key)}
+        >
+          {label} <span class="as-pill-count">{entries.filter((e) => matchesState(e, key)).length}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -421,9 +481,17 @@ export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart, aoeSetUp }: { on
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<SourceFilter>('all');
-  const [showMerged, setShowMerged] = useState(false);
-  const [showStale, setShowStale] = useState(false);
+  const [stored] = useState(loadFilters);
+  const [filter, setFilter] = useState<SourceFilter>(stored.filter);
+  const [stateFilter, setStateFilter] = useState<StateFilter>(stored.stateFilter);
+  const [showMerged, setShowMerged] = useState(stored.showMerged);
+  const [showStale, setShowStale] = useState(stored.showStale);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify({ filter, stateFilter, showMerged, showStale }));
+    } catch { /* storage unavailable: the filters just are not remembered */ }
+  }, [filter, stateFilter, showMerged, showStale]);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -475,7 +543,10 @@ export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart, aoeSetUp }: { on
   const listed = snapshot
     ? snapshot.entries.filter((e) => (showMerged || e.verdict !== 'merged') && (showStale || e.verdict !== 'stale'))
     : [];
-  const visible = listed.filter((e) => filter === 'all' || sourceOf(e) === filter);
+  const sourceFiltered = listed.filter((e) => filter === 'all' || sourceOf(e) === filter);
+  const visible = sourceFiltered.filter((e) => matchesState(e, stateFilter));
+  // The VM is down: its sessions cannot be worked on, except that a ready PR can still be reviewed.
+  const aoeDown = !!snapshot?.sources.aoe.offline;
 
   return (
     <div class="adh-panel as-panel">
@@ -483,6 +554,12 @@ export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart, aoeSetUp }: { on
         A PR is <strong>ready for review</strong> once every check on its latest commit has finished and, when a
         Copilot code review is attached, Copilot has reviewed that latest commit.
       </div>
+
+      {snapshot && (
+        <div class="as-statebar">
+          <StatePills entries={sourceFiltered} state={stateFilter} onChange={setStateFilter} />
+        </div>
+      )}
 
       <div class="as-toolbar">
         {snapshot && (
@@ -525,11 +602,11 @@ export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart, aoeSetUp }: { on
         <div class="adh-empty">
           {listed.length === 0 && mergedCount + staleCount > 0
             ? `No open sessions — ${mergedCount} merged and ${staleCount} stale hidden.`
-            : 'No sessions from this source right now.'}
+            : 'No sessions match these filters right now.'}
         </div>
       ) : (
         <div class="as-list">
-          {visible.map((entry) => <SessionRow key={entry.session.key} entry={entry} />)}
+          {visible.map((entry) => <SessionRow key={entry.session.key} entry={entry} dimmed={aoeDown && entry.session.origin === 'aoe' && entry.verdict !== 'ready'} />)}
         </div>
       )}
 
