@@ -2,9 +2,9 @@
 // Counts the inline review comments that the head commit of a PR cannot have
 // answered yet: placed after the last push, in a thread that is not resolved.
 //
-// A query of its own, for the open PRs that were found. The lookup by branch name
-// in pr-readiness.ts asks for up to 10 PRs per branch; review threads in there would
-// multiply its rate-limit cost, every two minutes.
+// A query of its own, for the open PRs that were found: it costs about as much as
+// their checks and reviews (5 points per 10 PRs), so active-sessions.ts repeats it
+// only when the PR changed.
 
 import type { PrNewComments } from '../plugins/types';
 import { githubRequest } from './github-api';

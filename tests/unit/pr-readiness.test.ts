@@ -29,6 +29,7 @@ interface PrOpts {
 function makePr(opts: PrOpts = {}): RawPullRequest {
   const contexts = opts.contexts ?? [];
   return {
+    id: 'PR_42',
     number: 42,
     title: 'Add feature',
     url: 'https://github.com/o/r/pull/42',
@@ -311,10 +312,19 @@ describe('fetchPullRequests', () => {
     return fetchMock;
   }
 
-  it('resolves number, branch and node lookups in one aliased request', async () => {
+  /** Answers the details query for these PRs; undefined for the summary query. */
+  const detailsOf = (body: { query: string; variables: Record<string, unknown> }, prs: RawPullRequest[]) =>
+    body.query.includes('statusCheckRollup')
+      ? { data: Object.fromEntries(Object.entries(body.variables).map(([k, id]) => [k.replace('id', 'q'), prs.find((p) => p.id === id) ?? null])) }
+      : undefined;
+
+  it('resolves number, branch and node lookups in one aliased request, then the details of the open PRs', async () => {
     const pr = makePr();
-    const fork = { ...makePr(), number: 7, headRepositoryOwner: { login: 'forker' } };
+    const fork = { ...makePr(), id: 'PR_7', number: 7, headRepositoryOwner: { login: 'forker' } };
+    const other = { ...makePr(), id: 'PR_node', number: 99 };
     const fetchMock = stubFetch((body) => {
+      const details = detailsOf(body, [pr, fork, other]);
+      if (details) return details;
       expect(body.query).toContain('q0: repository(owner: $o0, name: $r0) { pullRequest(number: $n0)');
       expect(body.query).toContain('q1: repository(owner: $o1, name: $r1) { pullRequests(headRefName: $b1');
       expect(body.query).toContain('q2: node(id: $id2) { ... on PullRequest');
@@ -323,7 +333,7 @@ describe('fetchPullRequests', () => {
         data: {
           q0: { pullRequest: pr },
           q1: { pullRequests: { nodes: [pr, fork] } },
-          q2: { ...pr, number: 99 },
+          q2: other,
         },
       };
     });
@@ -335,7 +345,7 @@ describe('fetchPullRequests', () => {
     ];
     const results = await fetchPullRequests('token', lookups);
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }];
     expect(url).toBe('https://api.github.com/graphql');
     expect(init.headers.Authorization).toBe('Bearer token');
@@ -355,7 +365,7 @@ describe('fetchPullRequests', () => {
 
   it('maps per-alias GraphQL errors without failing the rest of the batch', async () => {
     const pr = makePr();
-    stubFetch(() => ({
+    stubFetch((body) => detailsOf(body, [pr]) ?? ({
       data: { q0: null, q1: { pullRequest: pr } },
       errors: [{ message: "Could not resolve to a Repository with the name 'x/private'.", path: ['q0'] }],
     }));
@@ -370,26 +380,91 @@ describe('fetchPullRequests', () => {
     stubFetch(() => ({ message: 'Bad credentials' }), 401);
     const lookup = { kind: 'number' as const, repoFullName: 'o/r', number: 1 };
     const results = await fetchPullRequests('token', [lookup]);
-    expect(results.get(prLookupKey(lookup))).toEqual({ ok: false, error: expect.stringContaining('401') });
+    expect(results.get(prLookupKey(lookup))).toEqual({ ok: false, error: expect.stringContaining('401'), noAnswer: 'failed' });
   });
 
   it('marks the batch failed when the query itself is rejected', async () => {
     stubFetch(() => ({ errors: [{ message: 'Field does not exist' }] }));
     const lookup = { kind: 'number' as const, repoFullName: 'o/r', number: 1 };
     const results = await fetchPullRequests('token', [lookup]);
-    expect(results.get(prLookupKey(lookup))).toEqual({ ok: false, error: 'Field does not exist' });
+    expect(results.get(prLookupKey(lookup))).toEqual({ ok: false, error: 'Field does not exist', noAnswer: 'failed' });
   });
 
-  it('dedupes lookups and splits them into batches of 10', async () => {
+  it('dedupes lookups and splits them into batches of 50', async () => {
     const fetchMock = stubFetch((body) => {
       const aliases = Object.keys(body.variables).filter((k) => k.startsWith('n'));
       return { data: Object.fromEntries(aliases.map((k) => [`q${k.slice(1)}`, { pullRequest: null }])) };
     });
-    const lookups = Array.from({ length: 12 }, (_, i) => ({ kind: 'number' as const, repoFullName: 'o/r', number: i }));
+    const lookups = Array.from({ length: 52 }, (_, i) => ({ kind: 'number' as const, repoFullName: 'o/r', number: i }));
     const results = await fetchPullRequests('token', [...lookups, ...lookups]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(results.size).toBe(12);
+    expect(results.size).toBe(52);
     for (const l of lookups) expect(results.get(prLookupKey(l))).toEqual({ ok: true, pr: null });
+  });
+
+  it('asks once for the details of an open PR, and never for those of merged and closed ones', async () => {
+    const open = makePr({ contexts: [run('ci', 'IN_PROGRESS')] });
+    const merged = { ...makePr({ state: 'MERGED' }), id: 'PR_merged' };
+    const summaries = [{ pullRequest: open }, { pullRequests: { nodes: [open] } }, { pullRequest: merged }];
+    const fetchMock = stubFetch((body) => detailsOf(body, [open]) ?? { data: Object.fromEntries(summaries.map((s, i) => [`q${i}`, s])) });
+    const lookups = [
+      { kind: 'number' as const, repoFullName: 'o/r', number: 42 },
+      { kind: 'branch' as const, repoFullName: 'o/r', branch: 'feature' },
+      { kind: 'number' as const, repoFullName: 'o/r', number: 41 },
+    ];
+    const results = await fetchPullRequests('token', lookups);
+
+    const bodies = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body) as { query: string; variables: unknown });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].query).not.toMatch(/statusCheckRollup|reviews|checkSuites/);
+    expect(bodies[1].variables).toEqual({ id0: 'PR_42' });
+    for (const l of lookups.slice(0, 2)) expect(results.get(prLookupKey(l))).toEqual({ ok: true, pr: open });
+    const last = results.get(prLookupKey(lookups[2]));
+    const readiness = evaluatePrReadiness((last as { pr: RawPullRequest }).pr);
+    expect(readiness).toMatchObject({ state: 'MERGED', ready: false, checks: { label: 'Not read', detailsComplete: false }, copilotReview: { label: 'Not read' } });
+  });
+
+  it('reports an open PR without its details as failed, never as a PR without checks', async () => {
+    const pr = makePr();
+    const lookup = { kind: 'number' as const, repoFullName: 'o/r', number: 42 };
+    stubFetch((body) => (body.query.includes('statusCheckRollup') ? { data: { q0: null } } : { data: { q0: { pullRequest: pr } } }));
+    expect((await fetchPullRequests('token', [lookup])).get(prLookupKey(lookup))).toMatchObject({ ok: false, noAnswer: 'failed' });
+  });
+
+  it('leaves out the details when the caller does not need them', async () => {
+    const pr = makePr();
+    const fetchMock = stubFetch(() => ({ data: { q0: { pullRequest: pr } } }));
+    const lookup = { kind: 'number' as const, repoFullName: 'o/r', number: 42 };
+    const results = await fetchPullRequests('token', [lookup], { details: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(results.get(prLookupKey(lookup))).toMatchObject({ ok: true, pr: { number: 42, state: 'OPEN' } });
+  });
+
+  it('stops asking once GitHub refuses a batch for the rate limit', async () => {
+    const reset = Math.floor(Date.now() / 1000) + 1800;
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({ errors: [{ type: 'RATE_LIMIT', code: 'graphql_rate_limit', message: 'API rate limit already exceeded for user ID 1.' }] }),
+      { status: 200, headers: { 'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } },
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const lookups = Array.from({ length: 120 }, (_, i) => ({ kind: 'number' as const, repoFullName: 'o/r', number: i }));
+    const results = await fetchPullRequests('token', lookups);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(results.size).toBe(120);
+    for (const l of lookups) expect(results.get(prLookupKey(l))).toMatchObject({ ok: false, noAnswer: 'rate_limited' });
+  });
+
+  it('tells an answer about a PR apart from an error on the way', async () => {
+    stubFetch(() => ({
+      data: { q0: null, q1: null },
+      errors: [{ type: 'NOT_FOUND', message: 'gone', path: ['q0'] }, { type: 'INTERNAL', message: 'timeout', path: ['q1'] }],
+    }));
+    const lookups = [1, 2].map((number) => ({ kind: 'number' as const, repoFullName: 'o/r', number }));
+    const results = await fetchPullRequests('token', lookups);
+    expect(lookups.map((l) => results.get(prLookupKey(l)))).toEqual([
+      { ok: false, error: 'gone' },
+      { ok: false, error: 'timeout', noAnswer: 'failed' },
+    ]);
   });
 
   it('makes no request when there is nothing to look up', async () => {
@@ -416,12 +491,12 @@ describe('merge state', () => {
     expect(legacy.mergeable).toBe('UNKNOWN');
   });
 
-  it('asks GitHub for the merge state in the batched query', async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: { q0: { pullRequest: null } } }), { status: 200 }));
+  it('asks GitHub for the merge state with the details', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: { q0: { pullRequest: makePr() } } }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     await fetchPullRequests('token', [{ kind: 'number', repoFullName: 'o/r', number: 1 }]);
-    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body) as { query: string };
-    expect(body.query).toContain('baseRefName mergeable');
+    const body = JSON.parse((fetchMock.mock.calls[1] as unknown as [string, { body: string }])[1].body) as { query: string };
+    expect(body.query).toMatch(/\bmergeable\b/);
     vi.unstubAllGlobals();
   });
 });

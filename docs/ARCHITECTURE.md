@@ -1305,11 +1305,27 @@ A PR is **ready for review** when it is open and neither *Checks* nor *Copilot r
 
 ### New review comments
 
-A PR row shows **💬 n new comments** when review comments were placed after the last push, in threads that are not resolved; clicking it opens the oldest. It is only for information and does not change whether a PR is ready. Replies by the PR's own author do not count, but a thread they open does: a note to the agent on your own PR. GitHub does not report when a commit was pushed, so `src/services/pr-comments.ts` uses the creation of the first check suite on the head commit, and the commit date when there is none. Comments in the conversation and the text of a review itself are not counted. The query is separate from the PR lookup and only covers the open PRs that were found, to keep its rate-limit cost low.
+A PR row shows **💬 n new comments** when review comments were placed after the last push, in threads that are not resolved; clicking it opens the oldest. It is only for information and does not change whether a PR is ready. Replies by the PR's own author do not count, but a thread they open does: a note to the agent on your own PR. GitHub does not report when a commit was pushed, so `src/services/pr-comments.ts` uses the creation of the first check suite on the head commit, and the commit date when there is none. Comments in the conversation and the text of a review itself are not counted. The query is separate from the PR lookup, only covers the open PRs that were found, and is repeated only when the PR changed, while its checks run, or after 10 minutes, to keep its rate-limit cost low.
+
+### GraphQL cost of the sweep
+
+Every GraphQL request of a user counts against one budget of 5,000 points an hour, shared with the `gh` CLI. `src/services/pr-readiness.ts` therefore first asks which PR each lookup means (1 point per 50 lookups), and then reads checks and reviews of the open ones only (6 points per 10 PRs). `src/services/pr-lookup-cache.ts` decides, in memory, which lookups a sweep repeats:
+
+| Last known | Session is working, queued or updated < 10 min ago | Other sessions |
+|---|---|---|
+| Open PR with failed or running checks, a pending review, conflicts or an unknown merge state | every sweep | every sweep |
+| Open PR, nothing left to do | every sweep | 5 min |
+| No PR | every sweep | 10 min |
+| Merged or closed PR | 5 min | 30 min |
+| Token cannot see it | 10 min | 10 min |
+
+A refresh by the user looks everything up again, and so does the webhook relay for the PRs it reports. `checkedAt` of a PR is when GitHub reported it, so MCP consumers can see its age; open PRs that need a follow-up stay on every sweep to keep it recent.
+
+GitHub refuses a GraphQL request over the limit with HTTP 200 and an error of type `RATE_LIMIT`. `githubFetch()` handles that like a 403. The sweep then sends no GraphQL with that token until the reset, and keeps the last known PRs, with the error next to them. GitHub can hold several GraphQL counters for one token at once, and `/rate_limit` may report one that is hardly used. `src/services/graphql-quota.ts` keeps the counters from the headers of real GraphQL responses, and the badge and its history show the one with the least left.
 
 ### Background check & notifications
 
-The `active-sessions-readiness` background task (`src/main/background-tasks.ts`) sweeps every 2 minutes (first run 20 s after start). Each sweep upserts the `pr_readiness` table (schema v30) and raises a desktop notification when a PR becomes ready — once per head commit, tracked in `ready_notified_sha`. The notification is held while a linked agent is still *working* or *queued* (it may push more commits) and fires on the first sweep after it settles. The renderer receives each snapshot via `active-sessions:updated`; `active-sessions:get` returns the latest snapshot and `active-sessions:refresh` forces a sweep. Concurrent refreshes share one in-flight sweep.
+The `active-sessions-readiness` background task (`src/main/background-tasks.ts`) sweeps every 2 minutes (first run 20 s after start). Each sweep upserts the `pr_readiness` table (schema v30) and raises a desktop notification when a PR becomes ready — once per head commit, tracked in `ready_notified_sha`. The notification is held while a linked agent is still *working* or *queued* (it may push more commits) and fires on the first sweep after it settles. The renderer receives each snapshot via `active-sessions:updated`; `active-sessions:get` returns the latest snapshot and `active-sessions:refresh` forces a sweep that looks every PR up again. Concurrent refreshes share one in-flight sweep.
 
 ### Read-only MCP handoff to an external controller
 

@@ -4,14 +4,19 @@
 //   2. if a Copilot code review is attached to the PR, it has finished on the
 //      head commit (a review of an older commit is "stale" → not ready).
 //
-// All PR data is fetched with batched GraphQL queries (one request per sweep
-// for up to BATCH_SIZE lookups) and evaluated by the pure evaluatePrReadiness().
+// All PR data is fetched with batched GraphQL queries, in two steps: which PR does
+// each lookup mean (cheap), then the checks and reviews of the open ones (6 points
+// per 10 PRs). The pure evaluatePrReadiness() evaluates the result.
 
 import type { CopilotReviewStatus, PrCheckDetail, PrReadiness, ReadinessStage } from '../plugins/types';
 import { githubRequest } from './github-api';
+import { GitHubRateLimitError } from './github-fetch';
 
 const GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql';
-const BATCH_SIZE = 10;
+/** Lookups per summary query: 1 point each query. */
+const SUMMARY_BATCH_SIZE = 50;
+/** Open PRs per detail query: 6 points each query. */
+const DETAIL_BATCH_SIZE = 10;
 
 /** Check-run name GitHub uses for the Copilot code review agent. */
 export const COPILOT_REVIEW_CHECK_NAME = 'copilot-pull-request-reviewer';
@@ -21,11 +26,18 @@ export function isCopilotReviewerLogin(login: string | null | undefined): boolea
   return !!login && COPILOT_REVIEWER_LOGINS.has(login.toLowerCase());
 }
 
-// Team{…} is deliberately not selected — it requires read:org and fails otherwise.
-const PR_FIELDS = `
-  id number title url state isDraft headRefName headRefOid baseRefName mergeable baseRefOid closedAt
+/** What tells which PR a lookup means and whether it is still open. No connections, so it costs next to nothing. */
+const PR_SUMMARY_FIELDS = `
+  id number title url state isDraft headRefName headRefOid baseRefName baseRefOid updatedAt closedAt
   headRepositoryOwner { login }
   repository { nameWithOwner }
+`;
+
+// Team{…} is deliberately not selected — it requires read:org and fails otherwise.
+// `checkSuites(last: 5, filterBy: { checkName })` would be six times cheaper, but GitHub
+// then leaves out suites that do contain the Copilot review run (seen on 2026-12-31).
+const PR_DETAIL_FIELDS = `${PR_SUMMARY_FIELDS}
+  mergeable
   commits(last: 1) {
     nodes {
       commit {
@@ -111,6 +123,8 @@ export interface RawPullRequest {
   baseRefOid?: string;
   /** GitHub computes this lazily; UNKNOWN right after a push. */
   mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+  /** Absent in older fixtures / cached payloads. */
+  updatedAt?: string;
   /** When the PR was merged or closed; null while open. Absent in older fixtures / cached payloads. */
   closedAt?: string | null;
   headRepositoryOwner: { login: string } | null;
@@ -175,7 +189,15 @@ function describeCheck(c: RawContext): PrCheckDetail | null {
   };
 }
 
+/** The checks and reviews are only fetched for open PRs. */
+function detailsNotRead(pr: RawPullRequest): ReadinessStage | null {
+  if (pr.state === 'OPEN' || pr.commits.nodes.length > 0) return null;
+  return { light: 'grey', label: 'Not read', detail: `This PR is ${pr.state.toLowerCase()}; checks and reviews are only read for open PRs.`, blocking: false };
+}
+
 function evaluateChecks(pr: RawPullRequest, nowMs: number): PrReadiness['checks'] {
+  const notRead = detailsNotRead(pr);
+  if (notRead) return { ...notRead, total: 0, pending: 0, failed: 0, passed: 0, details: [], detailsComplete: false };
   const commit = pr.commits.nodes[0]?.commit;
   const rollup = commit?.statusCheckRollup ?? null;
   const rawContexts = rollup?.contexts.nodes ?? [];
@@ -267,6 +289,8 @@ function evaluateChecks(pr: RawPullRequest, nowMs: number): PrReadiness['checks'
 }
 
 function evaluateCopilotReview(pr: RawPullRequest): PrReadiness['copilotReview'] {
+  const notRead = detailsNotRead(pr);
+  if (notRead) return { ...notRead, status: 'not_requested' };
   const head = pr.headRefOid;
   const commit = pr.commits.nodes[0]?.commit;
 
@@ -346,14 +370,29 @@ export function prLookupKey(lookup: PrLookup): string {
 
 export type PrLookupResult =
   | { ok: true; pr: RawPullRequest | null }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /**
+       * Set when GitHub gave no answer about this PR, so what was known before still
+       * stands. Without it, GitHub did answer: this token cannot see the PR.
+       */
+      noAnswer?: 'rate_limited' | 'failed';
+    };
+type FailedLookup = Extract<PrLookupResult, { ok: false }>;
+
+interface GraphQLError {
+  message: string;
+  type?: string;
+  path?: Array<string | number>;
+}
 
 interface GraphQLResponse {
   data?: Record<string, unknown> | null;
-  errors?: Array<{ message: string; path?: Array<string | number> }>;
+  errors?: GraphQLError[];
 }
 
-function buildBatchQuery(lookups: PrLookup[]): { query: string; variables: Record<string, unknown> } {
+function buildBatchQuery(lookups: PrLookup[], prFields: string): { query: string; variables: Record<string, unknown> } {
   const varDefs: string[] = [];
   const fields: string[] = [];
   const variables: Record<string, unknown> = {};
@@ -363,7 +402,7 @@ function buildBatchQuery(lookups: PrLookup[]): { query: string; variables: Recor
     if (lookup.kind === 'node') {
       varDefs.push(`$id${i}: ID!`);
       variables[`id${i}`] = lookup.nodeId;
-      fields.push(`${alias}: node(id: $id${i}) { ... on PullRequest { ${PR_FIELDS} } }`);
+      fields.push(`${alias}: node(id: $id${i}) { ... on PullRequest { ${prFields} } }`);
       return;
     }
     const [owner, name] = lookup.repoFullName.split('/');
@@ -373,12 +412,12 @@ function buildBatchQuery(lookups: PrLookup[]): { query: string; variables: Recor
     if (lookup.kind === 'number') {
       varDefs.push(`$n${i}: Int!`);
       variables[`n${i}`] = lookup.number;
-      fields.push(`${alias}: repository(owner: $o${i}, name: $r${i}) { pullRequest(number: $n${i}) { ${PR_FIELDS} } }`);
+      fields.push(`${alias}: repository(owner: $o${i}, name: $r${i}) { pullRequest(number: $n${i}) { ${prFields} } }`);
     } else {
       varDefs.push(`$b${i}: String!`);
       variables[`b${i}`] = lookup.branch;
       fields.push(
-        `${alias}: repository(owner: $o${i}, name: $r${i}) { pullRequests(headRefName: $b${i}, states: [OPEN, MERGED, CLOSED], first: 10, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${PR_FIELDS} } } }`,
+        `${alias}: repository(owner: $o${i}, name: $r${i}) { pullRequests(headRefName: $b${i}, states: [OPEN, MERGED, CLOSED], first: 10, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${prFields} } } }`,
       );
     }
   });
@@ -395,27 +434,25 @@ function extractPr(lookup: PrLookup, value: unknown): RawPullRequest | null {
   if (lookup.kind === 'number') {
     return ((value as { pullRequest?: RawPullRequest | null }).pullRequest) ?? null;
   }
-  const nodes = (value as { pullRequests?: { nodes?: RawPullRequest[] } }).pullRequests?.nodes ?? [];
+  const nodes = ((value as { pullRequests?: { nodes?: Array<RawPullRequest | null> } }).pullRequests?.nodes ?? []).filter((n) => n !== null);
   const owner = lookup.headOwner?.toLowerCase();
   const matching = nodes.filter((n) => !owner || n.headRepositoryOwner?.login.toLowerCase() === owner);
   // Prefer a live PR; otherwise the most recently updated merged/closed one (nodes are UPDATED_AT desc).
   return matching.find((n) => n.state === 'OPEN') ?? matching[0] ?? null;
 }
 
-/**
- * Resolve many PR lookups with as few GraphQL requests as possible. Results
- * are keyed by {@link prLookupKey}. A lookup that GitHub rejects (e.g. repo
- * not accessible) yields `{ ok: false }` without failing the rest of the batch.
- */
-export async function fetchPullRequests(accessToken: string, lookups: PrLookup[]): Promise<Map<string, PrLookupResult>> {
-  const results = new Map<string, PrLookupResult>();
-  const unique = new Map<string, PrLookup>();
-  for (const l of lookups) unique.set(prLookupKey(l), l);
-  const all = [...unique.values()];
+/** An error about one lookup. Only these types are an answer; GitHub also reports timeouts per field. */
+function lookupError({ message, type }: GraphQLError): FailedLookup {
+  const answered = type === undefined || type === 'NOT_FOUND' || type === 'FORBIDDEN';
+  return { ok: false, error: message, ...(answered ? {} : { noAnswer: 'failed' as const }) };
+}
 
-  for (let start = 0; start < all.length; start += BATCH_SIZE) {
-    const batch = all.slice(start, start + BATCH_SIZE);
-    const { query, variables } = buildBatchQuery(batch);
+/** Run the lookups in batches. Once GitHub refuses a batch for the rate limit, the rest is not asked. */
+async function runLookups(accessToken: string, lookups: PrLookup[], prFields: string, batchSize: number): Promise<Map<string, PrLookupResult>> {
+  const results = new Map<string, PrLookupResult>();
+  for (let start = 0; start < lookups.length; start += batchSize) {
+    const batch = lookups.slice(start, start + batchSize);
+    const { query, variables } = buildBatchQuery(batch, prFields);
     let body: GraphQLResponse;
     try {
       const response = await githubRequest(GITHUB_GRAPHQL_URL, {
@@ -434,27 +471,64 @@ export async function fetchPullRequests(accessToken: string, lookups: PrLookup[]
       body = (await response.json()) as GraphQLResponse;
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
-      for (const l of batch) results.set(prLookupKey(l), { ok: false, error });
+      if (err instanceof GitHubRateLimitError) {
+        for (const l of lookups.slice(start)) results.set(prLookupKey(l), { ok: false, error, noAnswer: 'rate_limited' });
+        break;
+      }
+      for (const l of batch) results.set(prLookupKey(l), { ok: false, error, noAnswer: 'failed' });
       continue;
     }
 
-    const errorsByAlias = new Map<string, string>();
+    const errorsByAlias = new Map<string, FailedLookup>();
     for (const e of body.errors ?? []) {
-      const alias = typeof e.path?.[0] === 'string' ? e.path[0] : '*';
-      errorsByAlias.set(alias, e.message);
+      if (typeof e.path?.[0] === 'string') errorsByAlias.set(e.path[0], lookupError(e));
+      else errorsByAlias.set('*', { ok: false, error: e.message, noAnswer: 'failed' });
     }
 
     batch.forEach((lookup, i) => {
       const alias = `q${i}`;
       const value = body.data?.[alias];
       const error = errorsByAlias.get(alias) ?? (body.data ? undefined : errorsByAlias.get('*'));
-      if (error && !value) {
-        results.set(prLookupKey(lookup), { ok: false, error });
-      } else {
-        results.set(prLookupKey(lookup), { ok: true, pr: extractPr(lookup, value) });
-      }
+      results.set(prLookupKey(lookup), error && !value ? error : { ok: true, pr: extractPr(lookup, value) });
     });
   }
+  return results;
+}
 
+/**
+ * Resolve many PR lookups with as few GraphQL points as possible. Results are
+ * keyed by {@link prLookupKey}. A lookup that GitHub rejects (e.g. repo not
+ * accessible) yields `{ ok: false }` without failing the rest of the batch.
+ *
+ * Merged and closed PRs come without checks and reviews; so do open ones with
+ * `details: false`, for callers that only need to know which PR it is.
+ */
+export async function fetchPullRequests(
+  accessToken: string,
+  lookups: PrLookup[],
+  { details = true }: { details?: boolean } = {},
+): Promise<Map<string, PrLookupResult>> {
+  const unique = new Map<string, PrLookup>();
+  for (const l of lookups) unique.set(prLookupKey(l), l);
+  const results = await runLookups(accessToken, [...unique.values()], PR_SUMMARY_FIELDS, SUMMARY_BATCH_SIZE);
+
+  // Several lookups can mean the same PR: ask for its details once.
+  const open = new Map<string, PrLookup>();
+  for (const [key, result] of results) {
+    if (!result.ok || !result.pr) continue;
+    const pr = result.pr;
+    results.set(key, { ok: true, pr: { ...pr, commits: { nodes: [] }, reviewRequests: { nodes: [] }, reviews: { nodes: [] } } });
+    if (details && pr.state === 'OPEN' && pr.id) open.set(pr.id, { kind: 'node', nodeId: pr.id });
+  }
+  if (open.size === 0) return results;
+
+  const detailed = await runLookups(accessToken, [...open.values()], PR_DETAIL_FIELDS, DETAIL_BATCH_SIZE);
+  for (const [key, result] of results) {
+    const lookup = result.ok && result.pr?.id ? open.get(result.pr.id) : undefined;
+    if (!lookup) continue;
+    const found = detailed.get(prLookupKey(lookup));
+    // Without its checks an open PR would look ready, so it needs them or an error.
+    results.set(key, found && (!found.ok || found.pr) ? found : { ok: false, error: 'GitHub returned no details for the PR', noAnswer: 'failed' });
+  }
   return results;
 }
