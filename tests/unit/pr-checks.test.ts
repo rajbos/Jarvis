@@ -16,7 +16,7 @@ const checkRun = (id: number, overrides: Record<string, unknown> = {}) => ({
   check_suite: { id: 7 }, app: { slug: 'some-ci' }, ...overrides,
 });
 const actionsRun = (id: number, overrides = {}) => checkRun(id, { app: { slug: 'github-actions' }, ...overrides });
-const workflowRun = (suite: number, path: string, run_attempt = 1) => ({ id: suite * 10, check_suite_id: suite, run_attempt, html_url: `https://github.com/run/${suite}`, path });
+const workflowRun = (suite: number, path: string, run_attempt = 1, event = 'pull_request') => ({ event, id: suite * 10, check_suite_id: suite, run_attempt, html_url: `https://github.com/run/${suite}`, path });
 const list = (key: string, items: unknown[], total = items.length) => ({ total_count: total, [key]: items });
 
 /** Serves these URLs; a repeat with the ETag gets a 304. Returns the requested URLs with the status. */
@@ -86,6 +86,31 @@ describe('fetchCommitChecks', () => {
   it('keeps the Copilot review run apart from the checks', async () => {
     serve({ [RUNS]: list('check_runs', [actionsRun(1, { name: COPILOT, status: 'in_progress', conclusion: null }), checkRun(2)]), [STATUS]: list('statuses', []) });
     expect(evaluate(await fetchChecks())).toMatchObject({ checks: { total: 1, passed: 1, detailsComplete: true }, copilotReview: { status: 'in_progress' } });
+  });
+
+  it.each([
+    ['workflow_dispatch', '.github/workflows/ci.yml', false],
+    ['workflow_run', '.github/workflows/ci.yml', false],
+    ['schedule', '.github/workflows/ci.yml', false],
+    ['issues', '.github/workflows/ci.yml', false],
+    ['issue_comment', '.github/workflows/ci.yml', false],
+    ['dynamic', 'dynamic/agents/github-advanced-security', false],
+    ['dynamic', 'dynamic/copilot-swe-agent/copilot', false],
+    ['dynamic', 'dynamic/dependabot/dependabot-updates', false],
+    ['dynamic', 'dynamic/codespaces/create_codespaces_prebuilds', false],
+    ['dynamic', 'dynamic/github-code-scanning/codeql', true],
+    ['dynamic', 'dynamic/github-code-quality/codeql', true],
+    ['dynamic', 'dynamic/dependency-graph/auto-submission', true],
+    ['pull_request_target', '.github/workflows/ci.yml', true],
+    ['push', '.github/workflows/ci.yml', true],
+    ['merge_group', '.github/workflows/ci.yml', true],
+  ])('counts a %s run of %s like the list of checks on the PR: %s', async (event, path, counts) => {
+    serve({
+      [RUNS]: list('check_runs', [checkRun(1), actionsRun(2, { status: 'in_progress', conclusion: null, check_suite: { id: 2 } })]),
+      [STATUS]: list('statuses', []),
+      [WORKFLOWS]: list('workflow_runs', [workflowRun(2, path, 1, event)]),
+    });
+    expect(evaluate(await fetchChecks()).checks).toMatchObject({ total: counts ? 2 : 1, pending: counts ? 1 : 0, detailsComplete: true });
   });
 
   it('asks for the workflow runs only when GitHub Actions made a check', async () => {

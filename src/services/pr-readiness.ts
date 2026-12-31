@@ -93,7 +93,7 @@ const PR_REVIEW_AND_CHECK_FIELDS = `${REVIEW_FIELDS}
   }
 `;
 
-// ── Raw shapes, as GraphQL names them ────────────────────────────────────────────────────────
+// ── Raw shapes, as GraphQL names them ─────────────────────────────────────────
 
 export interface RawContext {
   __typename: 'CheckRun' | 'StatusContext' | string;

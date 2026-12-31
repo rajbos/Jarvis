@@ -13,6 +13,11 @@ import type { RawCheckRun, RawContext } from './pr-readiness';
 const PER_PAGE = 100;
 /** GitHub reports at most 1,000 check runs for a commit. */
 const MAX_PAGES = 10;
+// GitHub leaves the checks of these workflow runs out of a PR's own list of checks
+// (`statusCheckRollup`), but REST returns them. Compared on 2026-12-31; other events count.
+const EVENTS_NOT_IN_PR = new Set(['workflow_dispatch', 'workflow_run', 'schedule', 'issues', 'issue_comment']);
+/** The same for GitHub's own workflows; others, such as CodeQL, do count. */
+const DYNAMIC_PATHS_NOT_IN_PR = ['dynamic/agents/', 'dynamic/copilot-swe-agent/', 'dynamic/dependabot/', 'dynamic/codespaces/'];
 /** A longer wait for the rate limit is left to the next sweep. */
 const MAX_WAIT_MS = 5_000;
 
@@ -58,6 +63,7 @@ interface RestWorkflowRun {
   run_attempt?: number;
   html_url: string;
   path: string;
+  event: string;
 }
 
 /** All pages of a list. An item that moved to the next page while reading is kept once. */
@@ -88,8 +94,12 @@ async function workflowRunsBySuite(token: string, repoUrl: string, sha: string):
   }
 }
 
+function countsForPr(run: RestWorkflowRun): boolean {
+  return !EVENTS_NOT_IN_PR.has(run.event) && !DYNAMIC_PATHS_NOT_IN_PR.some((prefix) => run.path.startsWith(prefix));
+}
+
 /**
- * The latest run of every check on a commit, and its commit statuses. Runs of
+ * The latest run of every check that counts for a PR, and the commit statuses. Runs of
  * `separateName` are returned apart. Throws `ChecksRequestError` when GitHub refuses,
  * `GitHubRateLimitError` when a quota is used up.
  */
@@ -99,14 +109,19 @@ export async function fetchCommitChecks(token: string, repoFullName: string, sha
   const runs = await getAll<RestCheckRun>(token, `${repoUrl}/commits/${sha}/check-runs?per_page=${PER_PAGE}`, 'check_runs');
   const statuses = await getAll<RestStatus>(token, `${repoUrl}/commits/${sha}/status?per_page=${PER_PAGE}`, 'statuses');
   const isSeparate = (run: RestCheckRun): boolean => run.name === separateName;
-  const checks = runs.items.filter((run) => !isSeparate(run));
+  const others = runs.items.filter((run) => !isSeparate(run));
   // A check run does not say which workflow it belongs to. One list tells it for all of them.
-  const workflows = checks.some((run) => run.app?.slug === 'github-actions')
+  const workflows = others.some((run) => run.app?.slug === 'github-actions')
     ? await workflowRunsBySuite(token, repoUrl, sha)
     : new Map<number, RestWorkflowRun>();
+  const workflowOf = (run: RestCheckRun): RestWorkflowRun | undefined => (run.check_suite ? workflows.get(run.check_suite.id) : undefined);
+  const checks = others.filter((run) => {
+    const workflow = workflowOf(run);
+    return !workflow || countsForPr(workflow);
+  });
 
   const nodes: RawContext[] = checks.map((run) => {
-    const workflow = run.check_suite ? workflows.get(run.check_suite.id) : undefined;
+    const workflow = workflowOf(run);
     return {
       __typename: 'CheckRun',
       id: run.node_id,
