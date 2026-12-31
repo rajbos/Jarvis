@@ -1301,7 +1301,7 @@ These are the same stores the [ai-engineering-fluency](https://github.com/rajbos
 | **Checks** | All passed | Any check run / status still pending, or no checks yet on a commit pushed < 5 min ago | Finished, some failed | No checks reported |
 | **Copilot review** | Copilot reviewed the head commit | Review running, requested, or only older commits reviewed (*stale*) | Review run errored | No Copilot review attached |
 
-A PR is **ready for review** when it is open and neither *Checks* nor *Copilot review* is blocking. Failed checks do not block — the checks have *completed*, which is the gate; the red light tells the reviewer what to expect. Draft PRs can be ready (labelled "(draft)"). The Copilot reviewer is detected by its `copilot-pull-request-reviewer` check run (via `checkSuites`, as it isn't part of `statusCheckRollup`), pending review requests and reviews by the Copilot bot logins.
+A PR is **ready for review** when it is open and neither *Checks* nor *Copilot review* is blocking. Failed checks do not block — the checks have *completed*, which is the gate; the red light tells the reviewer what to expect. Draft PRs can be ready (labelled "(draft)"). The Copilot reviewer is detected by its `copilot-pull-request-reviewer` check run (which REST lists with the other check runs of the commit; it does not count as one of the checks), pending review requests and reviews by the Copilot bot logins.
 
 ### New review comments
 
@@ -1309,7 +1309,7 @@ A PR row shows **💬 n new comments** when review comments were placed after th
 
 ### GraphQL cost of the sweep
 
-Every GraphQL request of a user counts against one budget of 5,000 points an hour, shared with the `gh` CLI. `src/services/pr-readiness.ts` therefore first asks which PR each lookup means (1 point per 50 lookups), and then reads checks and reviews of the open ones only (6 points per 10 PRs). `src/services/pr-lookup-cache.ts` decides, in memory, which lookups a sweep repeats:
+Every GraphQL request of a user counts against one budget of 5,000 points an hour, shared with the `gh` CLI. `src/services/pr-readiness.ts` therefore first asks which PR each lookup means (1 point per 50 lookups), and then reads the merge state, review requests and reviews of the open ones only (1 point per 30 PRs). Their checks come from the REST API (`src/services/pr-checks.ts`): check runs, commit statuses and one list of workflow runs per head commit. `githubRequest()` repeats those with an ETag, so they cost REST quota only when something changed. While the REST quota is used up, the checks come from GraphQL (6 points per 10 PRs). Review requests stay on GraphQL because REST leaves a requested Copilot review out of `requested_reviewers`. The lookups stay there too: 50 of them cost 1 point, against a REST request each. `src/services/pr-lookup-cache.ts` decides, in memory, which lookups a sweep repeats:
 
 | Last known | Session is working, queued or updated < 10 min ago | Other sessions |
 |---|---|---|
@@ -1321,7 +1321,7 @@ Every GraphQL request of a user counts against one budget of 5,000 points an hou
 
 A refresh by the user looks everything up again, and so does the webhook relay for the PRs it reports. `checkedAt` of a PR is when GitHub reported it, so MCP consumers can see its age; open PRs that need a follow-up stay on every sweep to keep it recent.
 
-GitHub refuses a GraphQL request over the limit with HTTP 200 and an error of type `RATE_LIMIT`. `githubFetch()` handles that like a 403. The sweep then sends no GraphQL with that token until the reset, and keeps the last known PRs, with the error next to them. GitHub can hold several GraphQL counters for one token at once, and `/rate_limit` may report one that is hardly used. `src/services/graphql-quota.ts` keeps the counters from the headers of real GraphQL responses, and the badge and its history show the one with the least left.
+GitHub refuses a GraphQL request over the limit with HTTP 200 and an error of type `RATE_LIMIT`. `githubFetch()` handles that like a 403. The sweep then sends no GraphQL with that token until the reset, and keeps the last known PRs, with the error next to them. After a REST refusal it asks no checks from REST with that token until the reset. GitHub can hold several counters for one token at once, for REST and for GraphQL, and `/rate_limit` may report one that is hardly used. `src/services/rate-limit-counters.ts` keeps the counters from the headers of real responses, and the badge and its history show the one with the least left.
 
 ### Background check & notifications
 

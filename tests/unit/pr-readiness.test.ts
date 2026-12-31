@@ -1,4 +1,7 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { ChecksRequestError, fetchCommitChecks, type CommitChecks } from '../../src/services/pr-checks';
+import { GitHubRateLimitError } from '../../src/services/github-fetch';
+import { blockResource, resetCounters } from '../../src/services/rate-limit-counters';
 import {
   COPILOT_REVIEW_CHECK_NAME,
   evaluatePrReadiness,
@@ -292,9 +295,21 @@ describe('evaluatePrReadiness — combined', () => {
   });
 });
 
+vi.mock('../../src/services/pr-checks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/services/pr-checks')>()),
+  fetchCommitChecks: vi.fn(),
+}));
+
+const NO_CHECKS: CommitChecks = { contexts: { totalCount: 0, nodes: [] }, separate: [] };
+const checksOf = (...nodes: Ctx[]): CommitChecks => ({ contexts: { totalCount: nodes.length, nodes }, separate: [] });
+
 describe('fetchPullRequests', () => {
+  beforeEach(() => {
+    vi.mocked(fetchCommitChecks).mockReset().mockResolvedValue(NO_CHECKS);
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
+    resetCounters();
   });
 
   function stubFetch(handler: (body: { query: string; variables: Record<string, unknown> }) => unknown, status = 200) {
@@ -314,7 +329,7 @@ describe('fetchPullRequests', () => {
 
   /** Answers the details query for these PRs; undefined for the summary query. */
   const detailsOf = (body: { query: string; variables: Record<string, unknown> }, prs: RawPullRequest[]) =>
-    body.query.includes('statusCheckRollup')
+    body.query.includes('reviewRequests')
       ? { data: Object.fromEntries(Object.entries(body.variables).map(([k, id]) => [k.replace('id', 'q'), prs.find((p) => p.id === id) ?? null])) }
       : undefined;
 
@@ -350,7 +365,7 @@ describe('fetchPullRequests', () => {
     expect(url).toBe('https://api.github.com/graphql');
     expect(init.headers.Authorization).toBe('Bearer token');
 
-    expect(results.get(prLookupKey(lookups[0]))).toEqual({ ok: true, pr });
+    expect(results.get(prLookupKey(lookups[0]))).toMatchObject({ ok: true, pr: { number: 42 } });
     // headOwner filter picks the fork's PR, not the same-named upstream branch
     expect(results.get(prLookupKey(lookups[1]))).toMatchObject({ ok: true, pr: { number: 7 } });
     expect(results.get(prLookupKey(lookups[2]))).toMatchObject({ ok: true, pr: { number: 99 } });
@@ -373,7 +388,7 @@ describe('fetchPullRequests', () => {
     const good = { kind: 'number' as const, repoFullName: 'o/r', number: 42 };
     const results = await fetchPullRequests('token', [bad, good]);
     expect(results.get(prLookupKey(bad))).toEqual({ ok: false, error: expect.stringContaining('Could not resolve') });
-    expect(results.get(prLookupKey(good))).toEqual({ ok: true, pr });
+    expect(results.get(prLookupKey(good))).toMatchObject({ ok: true, pr: { number: 42 } });
   });
 
   it('marks the whole batch failed on an HTTP error', async () => {
@@ -403,7 +418,8 @@ describe('fetchPullRequests', () => {
   });
 
   it('asks once for the details of an open PR, and never for those of merged and closed ones', async () => {
-    const open = makePr({ contexts: [run('ci', 'IN_PROGRESS')] });
+    const open = makePr();
+    vi.mocked(fetchCommitChecks).mockResolvedValue(checksOf(run('ci', 'IN_PROGRESS')));
     const merged = { ...makePr({ state: 'MERGED' }), id: 'PR_merged' };
     const summaries = [{ pullRequest: open }, { pullRequests: { nodes: [open] } }, { pullRequest: merged }];
     const fetchMock = stubFetch((body) => detailsOf(body, [open]) ?? { data: Object.fromEntries(summaries.map((s, i) => [`q${i}`, s])) });
@@ -418,7 +434,13 @@ describe('fetchPullRequests', () => {
     expect(bodies).toHaveLength(2);
     expect(bodies[0].query).not.toMatch(/statusCheckRollup|reviews|checkSuites/);
     expect(bodies[1].variables).toEqual({ id0: 'PR_42' });
-    for (const l of lookups.slice(0, 2)) expect(results.get(prLookupKey(l))).toEqual({ ok: true, pr: open });
+    // Checks come from REST: in GraphQL they are what makes the query expensive.
+    expect(bodies[1].query).not.toMatch(/statusCheckRollup|checkSuites/);
+    expect(vi.mocked(fetchCommitChecks).mock.calls).toEqual([['token', 'o/r', HEAD, COPILOT_REVIEW_CHECK_NAME]]);
+    for (const l of lookups.slice(0, 2)) {
+      const { pr } = results.get(prLookupKey(l)) as { pr: RawPullRequest };
+      expect(evaluatePrReadiness(pr)).toMatchObject({ state: 'OPEN', ready: false, checks: { label: 'Running 0/1' } });
+    }
     const last = results.get(prLookupKey(lookups[2]));
     const readiness = evaluatePrReadiness((last as { pr: RawPullRequest }).pr);
     expect(readiness).toMatchObject({ state: 'MERGED', ready: false, checks: { label: 'Not read', detailsComplete: false }, copilotReview: { label: 'Not read' } });
@@ -427,8 +449,105 @@ describe('fetchPullRequests', () => {
   it('reports an open PR without its details as failed, never as a PR without checks', async () => {
     const pr = makePr();
     const lookup = { kind: 'number' as const, repoFullName: 'o/r', number: 42 };
-    stubFetch((body) => (body.query.includes('statusCheckRollup') ? { data: { q0: null } } : { data: { q0: { pullRequest: pr } } }));
+    stubFetch((body) => (body.query.includes('reviewRequests') ? { data: { q0: null } } : { data: { q0: { pullRequest: pr } } }));
     expect((await fetchPullRequests('token', [lookup])).get(prLookupKey(lookup))).toMatchObject({ ok: false, noAnswer: 'failed' });
+  });
+
+  describe('checks of open PRs', () => {
+    /** `count` open PRs, looked up by number. */
+    const openPrs = (count: number, overrides: Partial<RawPullRequest> = {}) => {
+      const prs = Array.from({ length: count }, (_, i) => ({ ...makePr(), id: `PR_${i}`, number: i, headRefOid: `sha${i}` }));
+      stubFetch((body) => detailsOf(body, prs.map((p) => ({ ...p, ...overrides })))
+        ?? { data: Object.fromEntries(prs.map((p, i) => [`q${i}`, { pullRequest: p }])) });
+      return prs.map((p) => ({ kind: 'number' as const, repoFullName: 'o/r', number: p.number }));
+    };
+
+    it('takes the Copilot review run from the checks, apart from the others', async () => {
+      const lookups = openPrs(1);
+      vi.mocked(fetchCommitChecks).mockResolvedValue({
+        ...checksOf(run('ci', 'COMPLETED', 'SUCCESS')),
+        separate: [{ name: COPILOT_REVIEW_CHECK_NAME, status: 'IN_PROGRESS', conclusion: null, startedAt: null, completedAt: null }],
+      });
+      const { pr } = (await fetchPullRequests('token', lookups)).get(prLookupKey(lookups[0])) as { pr: RawPullRequest };
+      expect(evaluatePrReadiness(pr)).toMatchObject({ checks: { total: 1, label: 'Passed', detailsComplete: true }, copilotReview: { status: 'in_progress' }, waitingOn: ['copilot_review'] });
+    });
+
+    it('does not read the checks of a PR that was merged in between', async () => {
+      const lookups = openPrs(1, { state: 'MERGED' });
+      const result = (await fetchPullRequests('token', lookups)).get(prLookupKey(lookups[0]));
+      expect(fetchCommitChecks).not.toHaveBeenCalled();
+      expect(evaluatePrReadiness((result as { pr: RawPullRequest }).pr)).toMatchObject({ state: 'MERGED', checks: { label: 'Not read' } });
+    });
+
+    it('reads at most three PRs at a time', async () => {
+      const lookups = openPrs(10);
+      let running = 0;
+      let most = 0;
+      vi.mocked(fetchCommitChecks).mockImplementation(async () => {
+        most = Math.max(most, ++running);
+        await new Promise((r) => setTimeout(r, 1));
+        running--;
+        return NO_CHECKS;
+      });
+      const results = await fetchPullRequests('token', lookups);
+      expect(most).toBe(3);
+      expect([...results.values()].every((r) => r.ok)).toBe(true);
+    });
+
+    describe('while the REST quota is used up', () => {
+      const isFallback = (body: { query: string }) => body.query.includes('statusCheckRollup');
+      const limit = () => vi.mocked(fetchCommitChecks).mockRejectedValue(new GitHubRateLimitError('https://api.github.com/x', null, 600_000));
+      const lookups = Array.from({ length: 12 }, (_, number) => ({ kind: 'number' as const, repoFullName: 'o/r', number }));
+      const prs = lookups.map((l) => ({ ...makePr({ contexts: [run('ci', 'IN_PROGRESS')] }), id: `PR_${l.number}`, number: l.number }));
+      const answer = (fallback?: unknown) => stubFetch((body) => (isFallback(body) && fallback) || detailsOf(body, prs)
+        || { data: Object.fromEntries(prs.map((p, i) => [`q${i}`, { pullRequest: p }])) });
+      const fallbacks = (mock: ReturnType<typeof answer>) => mock.mock.calls.filter(([, init]) => isFallback(JSON.parse(init.body) as { query: string }));
+
+      it('stops asking REST and reads the checks with GraphQL', async () => {
+        limit();
+        const fetchMock = answer();
+        const results = await fetchPullRequests('token', lookups);
+        expect(vi.mocked(fetchCommitChecks).mock.calls.length).toBeLessThanOrEqual(3);
+        expect(fallbacks(fetchMock)).toHaveLength(2);
+        for (const l of lookups) {
+          const { pr } = results.get(prLookupKey(l)) as { pr: RawPullRequest };
+          expect(evaluatePrReadiness(pr)).toMatchObject({ prNumber: l.number, ready: false, checks: { label: 'Running 0/1' } });
+        }
+      });
+
+      it('does not try REST again before the reset', async () => {
+        blockResource('token', 'core', Date.now() + 60_000);
+        const fetchMock = answer();
+        await fetchPullRequests('token', lookups);
+        expect(fetchCommitChecks).not.toHaveBeenCalled();
+        expect(fallbacks(fetchMock)).toHaveLength(2);
+      });
+
+      it('reports an error when GraphQL gives no answer either', async () => {
+        limit();
+        answer({ data: null, errors: [{ message: 'boom' }] });
+        const results = await fetchPullRequests('token', lookups);
+        for (const l of lookups) expect(results.get(prLookupKey(l))).toEqual({ ok: false, error: 'boom', noAnswer: 'failed' });
+      });
+    });
+
+    it('uses GraphQL for checks only then', async () => {
+      const lookups = openPrs(1);
+      await fetchPullRequests('token', lookups);
+      const queries = vi.mocked(fetch).mock.calls.map(([, init]) => String(init?.body));
+      expect(queries.some((q) => q.includes('statusCheckRollup'))).toBe(false);
+    });
+
+    it.each([
+      [403, undefined],
+      [404, undefined],
+      [502, 'failed'],
+    ])('never reports a PR without checks on HTTP %i', async (status, noAnswer) => {
+      const lookups = openPrs(1);
+      vi.mocked(fetchCommitChecks).mockRejectedValue(new ChecksRequestError(status, 'https://api.github.com/x'));
+      const result = (await fetchPullRequests('token', lookups)).get(prLookupKey(lookups[0]));
+      expect(result).toEqual({ ok: false, error: `GitHub API error ${status} for /x`, ...(noAnswer ? { noAnswer } : {}) });
+    });
   });
 
   it('leaves out the details when the caller does not need them', async () => {

@@ -768,8 +768,8 @@ export interface GitHubRateLimitSource {
   /**
    * Every bucket from `/rate_limit` (core, graphql, search, …). `resource` is
    * only `core`; GraphQL and search have their own quotas and can be exhausted
-   * while core is untouched. `graphql` is the most used counter that GitHub reported
-   * on a real GraphQL response, when that has less left than `/rate_limit` says.
+   * while core is untouched. `core` and `graphql` are the most used counter that
+   * GitHub reported on real responses, when that has less left than `/rate_limit` says.
    */
 
   resources?: Record<string, GitHubRateLimitResource>;

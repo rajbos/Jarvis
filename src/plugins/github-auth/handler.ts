@@ -25,7 +25,7 @@ import { z } from 'zod';
 import { logger } from '../../services/logger';
 import { showSafeNotification } from '../../services/notifications';
 import { getRateLimitHistory, recordRateLimitSample } from '../../services/github-rate-limit-history';
-import { mostUsedGraphqlCounter } from '../../services/graphql-quota';
+import { mostUsedCounter } from '../../services/rate-limit-counters';
 import type { GitHubRateLimitResource, GitHubApiCallStats } from '../types';
 import { checkCopilotUsage } from '../copilot-usage/handler';
 import { DEFAULT_HOST, apiBaseForHost, hostOfUrl, webBaseForHost } from '../../services/github-host';
@@ -51,14 +51,18 @@ function recheckCopilotUsage(db: SqlJsDatabase, getWindow: () => BrowserWindow |
 }
 
 /**
- * `/rate_limit` with the GraphQL counter that is closest to its limit. GitHub can hold
- * several for one token, and `/rate_limit` may show one that is hardly used.
+ * `/rate_limit` with the REST and GraphQL counters that are closest to their limit. GitHub
+ * can hold several for one token, and `/rate_limit` may show one that is hardly used.
  */
-function withRealGraphqlQuota(token: string, resources: Record<string, GitHubRateLimitResource>): Record<string, GitHubRateLimitResource> {
-  const counter = mostUsedGraphqlCounter(token);
-  if (!counter || (resources.graphql && resources.graphql.remaining <= counter.remaining)) return resources;
-  const { limit, remaining, reset } = counter;
-  return { ...resources, graphql: { limit, remaining, reset, used: limit - remaining } };
+function withRealCounters(token: string, resources: Record<string, GitHubRateLimitResource>): Record<string, GitHubRateLimitResource> {
+  const real = { ...resources };
+  for (const name of ['core', 'graphql']) {
+    const counter = mostUsedCounter(token, name);
+    if (!counter || (real[name] && real[name].remaining <= counter.remaining)) continue;
+    const { limit, remaining, reset } = counter;
+    real[name] = { limit, remaining, reset, used: limit - remaining };
+  }
+  return real;
 }
 
 let activeDeviceFlow: {
@@ -349,7 +353,8 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
         }
         if (!res.ok) return { resource: null, error: `HTTP ${res.status}`, tokenExpiresAt };
         const data = (await res.json()) as { resources: Record<string, GitHubRateLimitResource> };
-        return { resource: data.resources.core, resources: withRealGraphqlQuota(token, data.resources), tokenExpiresAt };
+        const resources = withRealCounters(token, data.resources);
+        return { resource: resources.core, resources, tokenExpiresAt };
       } catch (err) {
         return { resource: null, error: String(err) };
       }

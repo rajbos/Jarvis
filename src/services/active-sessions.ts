@@ -34,7 +34,7 @@ import {
 import { evaluatePrReadiness, prLookupKey, type PrLookup, type RawPullRequest } from './pr-readiness';
 import { resetPrLookupCache, resolvePrLookups, type RepoAccess } from './pr-lookup-cache';
 import { fetchNewComments } from './pr-comments';
-import { graphqlBlockedUntil } from './graphql-quota';
+import { blockedUntil } from './rate-limit-counters';
 import { logger } from './logger';
 import { PhaseTimer } from './phase-timer';
 
@@ -248,7 +248,7 @@ async function addNewComments(prs: OpenPr[], timer: PhaseTimer, now: number, for
     return force || !known || known.version !== version || now - known.readAt >= COMMENTS_MAX_AGE_MS || pr.checks.blocking;
   });
   for (const token of new Set(due.map((p) => p.token))) {
-    if (graphqlBlockedUntil(token) !== null) continue;
+    if (blockedUntil(token, 'graphql') !== null) continue;
     const mine = due.filter((p) => p.token === token);
     try {
       const found = await timer.time('prComments', () => fetchNewComments(token, mine.map((p) => p.id)));
