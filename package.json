@@ -39,7 +39,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@joplin/onenote-converter": "^3.7.4",
+    "@joplin/onenote-converter": "^3.8.2",
     "@sigstore/protobuf-specs": "^0.5.2",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
@@ -49,10 +49,10 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
-    "knip": "^6.57.0",
+    "knip": "^6.59.0",
     "playwright": "^1.66.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.76.0",
+    "typescript-eslint": "^8.77.0",
     "vitest": "^5.0.0",
     "yaml": "^2.9.1"
   },
