@@ -170,6 +170,50 @@ export function sparklineScale(slots: UsageHistorySlot[], series: string, mode: 
     : null;
 }
 
+/** Warning level of a rate-limit slot: `empty` when the quota hit 0, `low` when it fell under the low threshold. */
+export type LimitSeverity = 'low' | 'empty';
+
+/**
+ * Remaining count under which a quota counts as low: 1000, but never more than
+ * 20% of the limit, so a 30-call search quota is not flagged all the time.
+ */
+export function lowRemainingThreshold(limit: number | null): number {
+  return limit && limit > 0 ? Math.min(1000, Math.floor(limit * 0.2)) : 0;
+}
+
+/** `empty` at 0 remaining, `low` under the threshold, otherwise null. */
+export function limitSeverity(remaining: number, limit: number | null): LimitSeverity | null {
+  if (remaining <= 0) return 'empty';
+  return remaining < lowRemainingThreshold(limit) ? 'low' : null;
+}
+
+/** The lowest remaining value seen in one clock hour. */
+export interface HourLow {
+  /** Start of the clock hour, epoch ms. */
+  hour: number;
+  slotIndex: number;
+  value: number;
+  limit: number | null;
+  /** Middle of the slot that holds the low, epoch ms. */
+  at: number;
+}
+
+const HOUR = 60 * 60 * 1000;
+
+/** Lowest value of `series` per clock hour; a slot belongs to the hour of its middle. Oldest first. */
+export function hourlyLowPoints(slots: UsageHistorySlot[], series: string): HourLow[] {
+  const byHour = new Map<number, HourLow>();
+  slots.forEach((slot, slotIndex) => {
+    const v = slot.series[series];
+    if (!v) return;
+    const at = (slot.from + slot.to) / 2;
+    const hour = Math.floor(at / HOUR) * HOUR;
+    const known = byHour.get(hour);
+    if (!known || v.min < known.value) byHour.set(hour, { hour, slotIndex, value: v.min, limit: v.limit, at });
+  });
+  return [...byHour.values()].sort((a, b) => a.hour - b.hour);
+}
+
 /** Drops floating-point residue (4.800000000000001) so tick labels stay round. */
 const clean = (n: number): number => Number(n.toPrecision(12));
 

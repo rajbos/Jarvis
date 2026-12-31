@@ -4890,6 +4890,87 @@ h5.ec-heading { font-size: 0.9375rem; }
   height: 26px;
 }
 
+.bg-sparkline--rich {
+  height: 44px;
+}
+
+.bg-sparkline-plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+}
+
+.bg-sparkline-plot svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 44px;
+}
+
+.bg-sparkline-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  opacity: 0.35;
+}
+
+.bg-sparkline-bar--low { background: #ff9800; }
+.bg-sparkline-bar--empty { background: #f44336; opacity: 0.6; }
+
+.bg-sparkline-low {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+  background: #e0ecff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.bg-sparkline-low--low { background: #ff9800; }
+.bg-sparkline-low--empty { background: #f44336; }
+
+.bg-sparkline-lowlabel {
+  position: absolute;
+  transform: translate(-50%, 4px);
+  font-size: 0.65rem;
+  line-height: 1;
+  color: #e0ecff;
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.bg-sparkline-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(224, 236, 255, 0.6);
+  pointer-events: none;
+}
+
+.bg-sparkline-tip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  z-index: 5;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid #1e3a5a;
+  border-radius: 4px;
+  background: #0d1b30;
+  color: #e0ecff;
+  font-size: 0.7rem;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.bg-sparkline-tip--start { transform: none; }
+.bg-sparkline-tip--end { transform: translateX(-100%); }
+.bg-sparkline-tip-hour { color: #a0c8ff; }
+
 .bg-sparkline-empty {
   font-style: italic;
 }

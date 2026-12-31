@@ -281,6 +281,22 @@ describe('main window — Agent of Empires setup', () => {
     await expectCleanRender(view);
   });
 
+  it('shows the values of the GitHub rate-limit chart on hover, with the lowest value marked', async () => {
+    const view = await harness.open('index');
+    const { page } = view;
+    await page.locator('.bg-status-ratelimit .bg-status-rate-limit').first().click();
+    const plot = page.locator('.bg-apiu-token .bg-sparkline-plot').first();
+    await expect.poll(() => plot.count()).toBe(1);
+    expect(await plot.locator('.bg-sparkline-low').count()).toBeGreaterThan(0);
+    expect(await plot.locator('.bg-sparkline-lowlabel').innerText()).toMatch(/^↓ [\d,.]+$/);
+    const box = (await plot.boundingBox())!;
+    await page.mouse.move(box.x + box.width - 10, box.y + box.height / 2);
+    await expect.poll(() => plot.locator('.bg-sparkline-tip').innerText()).toContain('Lowest');
+    await page.mouse.move(box.x + box.width / 2, box.y - 40);
+    await expect.poll(() => plot.locator('.bg-sparkline-tip').count()).toBe(0);
+    await expectCleanRender(view);
+  });
+
   it('says on the card how many of the sessions are merged, also when that is known later', async () => {
     const connected = { state: 'connected', url: URL, hasToken: true, sessionCount: 4 } as const;
     const view = await harness.open('index', {

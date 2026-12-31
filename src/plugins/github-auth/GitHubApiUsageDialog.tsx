@@ -82,7 +82,7 @@ function TokenColumn({ label, metric, source, calls, onHistory }: {
             })()}
             <span class="bg-status-claude-reset">{formatDurationUntil(r.reset, now)} · {clock(r.reset)}</span>
           </div>
-          <Sparkline history={trend} series={name} color={BUCKET_COLOR[name]} mode="remaining" caption="48h" title={`${BUCKET_LABEL[name]} % remaining, last 48 hours`} />
+          <Sparkline history={trend} series={name} color={BUCKET_COLOR[name]} mode="remaining" caption="48h" title={`${BUCKET_LABEL[name]} % remaining, last 48 hours`} annotate />
         </div>
       ))}
       {source.configured && (
