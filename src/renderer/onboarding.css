@@ -6486,6 +6486,15 @@ textarea.aoe-new-input {
   border-left: 3px solid transparent;
 }
 
+.as-row--dimmed {
+  opacity: 0.45;
+  filter: grayscale(0.8);
+}
+
+.as-row--dimmed:hover {
+  opacity: 0.8;
+}
+
 .as-row--ready {
   border-left-color: #4caf50;
 }
