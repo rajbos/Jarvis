@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import initSqlJs from 'sql.js';
+import type { UsageHistorySlot } from '../../src/plugins/types';
 
 vi.mock('../../src/storage/database', () => ({ saveDatabase: vi.fn() }));
 
@@ -17,7 +18,10 @@ import {
   fitAxisDomain,
   historyAxisScale,
   historyBands,
+  hourlyLowPoints,
   limitPercentSuffix,
+  limitSeverity,
+  lowRemainingThreshold,
   niceCeil,
   sparklineScale,
 } from '../../src/plugins/shared/usage-history-chart';
@@ -259,5 +263,28 @@ describe('sparklineScale', () => {
     expect(sparklineScale(slots, 'b', 'used')).toEqual({ min: 0, max: 2 });
     expect(sparklineScale([], 'a', 'used')).toEqual({ min: 0, max: 1 });
     expect(sparklineScale([slot(0, { a: [0, 0.2, null] })], 'a', 'used')).toEqual({ min: 0, max: 1 });
+  });
+});
+
+describe('rate-limit chart annotations', () => {
+  const slot = (from: number, min: number, limit = 5000): UsageHistorySlot => ({
+    from, to: from + 10 * 60 * 1000, series: { core: { min, max: min, last: min, limit } },
+  });
+
+  it('flags under 1000 as low and 0 as empty, scaled down for small quotas', () => {
+    expect(limitSeverity(999, 5000)).toBe('low');
+    expect(limitSeverity(1000, 5000)).toBeNull();
+    expect(limitSeverity(0, 5000)).toBe('empty');
+    expect(limitSeverity(20, 30)).toBeNull();
+    expect(limitSeverity(5, 30)).toBe('low');
+    expect(lowRemainingThreshold(15000)).toBe(1000);
+  });
+
+  it('finds the lowest value of each clock hour', () => {
+    const h = 60 * 60 * 1000;
+    const base = Math.floor(Date.UTC(2030, 0, 1, 10) / h) * h;
+    const lows = hourlyLowPoints([slot(base, 4000), slot(base + 20 * 60 * 1000, 3000), slot(base + 40 * 60 * 1000, 3500), slot(base + h, 900)], 'core');
+    expect(lows.map((l) => [l.hour, l.value])).toEqual([[base, 3000], [base + h, 900]]);
+    expect(lows[0].slotIndex).toBe(1);
   });
 });
