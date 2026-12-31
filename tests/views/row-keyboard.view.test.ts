@@ -23,6 +23,9 @@ async function activate(page: Page, target: Locator, key: 'Enter' | 'Space' = 'E
 const button = (scope: Page | Locator, name: string | RegExp) =>
   scope.getByRole('button', typeof name === 'string' ? { name, exact: true } : { name });
 
+/** A tab of the Setup menu; picking it opens the panel of that item. */
+const setupTab = (page: Page, name: string) => page.locator('.setup-menu').getByRole('tab', { name: new RegExp(`^${name}`) });
+
 async function openSetup(): Promise<OpenedView> {
   const view = await harness.open('index');
   await activate(view.page, button(view.page.locator('.tab-bar'), /Setup/));
@@ -49,12 +52,11 @@ describe('Setup tab by keyboard only', () => {
       expectCleanRender(view);
     });
 
-    it(`drills from the Local Repositories tile through a folder row into a repo card with ${key}`, async () => {
+    it(`drills from the Local Repositories tab through a folder row into a repo card with ${key}`, async () => {
       const view = await openSetup();
       const { page } = view;
       const tile = button(page, 'Local Repositories');
-      expect(await tile.getAttribute('aria-expanded')).toBe('false');
-      await activate(page, tile, key);
+      await activate(page, setupTab(page, 'Local Repositories'), key);
       await expect.poll(() => tile.getAttribute('aria-expanded')).toBe('true');
       await activate(page, button(page.locator('.org-item'), ORG_ACME), key);
       await activate(page, button(page.locator('.repo-card'), 'anvil-api'), key);
@@ -111,9 +113,9 @@ describe('Setup tab by keyboard only', () => {
     it(`toggles the ${name} tile and reports its state`, async () => {
       const view = await openSetup();
       const tile = button(view.page, name);
-      await activate(view.page, tile);
+      await activate(view.page, setupTab(view.page, name));
       await expect.poll(() => tile.getAttribute('aria-expanded')).toBe('true');
-      await view.page.keyboard.press('Space');
+      await activate(view.page, tile, 'Space');
       await expect.poll(() => tile.getAttribute('aria-expanded')).toBe('false');
       expectCleanRender(view);
     });
@@ -121,7 +123,7 @@ describe('Setup tab by keyboard only', () => {
 
   it('opens a group', async () => {
     const view = await openSetup();
-    await activate(view.page, button(view.page, 'Groups'));
+    await activate(view.page, setupTab(view.page, 'Groups'));
     await activate(view.page, button(view.page.locator('.groups-layout li'), 'Acme Retainer'));
     await expect.poll(async () => (await view.calls('groupsGet')).length).toBe(1);
     expectCleanRender(view);

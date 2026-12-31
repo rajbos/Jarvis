@@ -1,4 +1,4 @@
-import { StatusBadge } from '../shared/StatusBadge';
+import { StatusBadge, type StepBadgeStatus } from '../shared/StatusBadge';
 import { formatNumber } from '../shared/utils';
 import type { ScanFolder, LocalScanProgress } from '../types';
 
@@ -9,6 +9,18 @@ interface LocalReposStepProps {
   /** Whether the panel this tile toggles is open. */
   open: boolean;
   onToggle: () => void;
+}
+
+export function localReposStepBadge(
+  folders: ScanFolder[] | null,
+  scanProgress: LocalScanProgress | null,
+  scanFinished: boolean,
+): { status: StepBadgeStatus; label: string } {
+  const configured = folders !== null && folders.length > 0;
+  if (configured && (scanFinished || scanProgress?.phase === 'done')) return { status: 'completed', label: 'Ready' };
+  if (configured && scanProgress?.phase === 'scanning') return { status: 'in-progress', label: 'Scanning' };
+  if (configured) return { status: 'in-progress', label: 'Ready' };
+  return { status: 'pending', label: 'Configure' };
 }
 
 export function LocalReposStep({
@@ -22,25 +34,18 @@ export function LocalReposStep({
   const totalRepos = folders?.reduce((s, f) => s + (f.repoCount ?? 0), 0) ?? 0;
   const scanning = scanProgress?.phase === 'scanning';
 
-  let badgeStatus: 'pending' | 'completed' | 'in-progress' = 'pending';
-  let badgeLabel = 'Configure';
+  const { status: badgeStatus, label: badgeLabel } = localReposStepBadge(folders, scanProgress, scanFinished);
   let detail = 'Click to configure local repository folders.';
 
   if (configured && (scanFinished || scanProgress?.phase === 'done')) {
-    badgeStatus = 'completed';
-    badgeLabel = 'Ready';
     detail = `${formatNumber(totalRepos)} local repo${totalRepos !== 1 ? 's' : ''} found`;
     const removed = scanProgress?.removed ?? 0;
     if (removed > 0) detail += ` · ${formatNumber(removed)} removed (no longer on disk)`;
   } else if (configured && scanning) {
-    badgeStatus = 'in-progress';
-    badgeLabel = 'Scanning';
     detail = scanProgress?.currentFolder
       ? `Scanning ${scanProgress.currentFolder}…`
       : `Scanning… (${scanProgress?.reposFound ?? 0} repos found)`;
   } else if (configured) {
-    badgeStatus = 'in-progress';
-    badgeLabel = 'Ready';
     detail = `${folders!.length} folder${folders!.length !== 1 ? 's' : ''} configured — click to browse`;
   }
 

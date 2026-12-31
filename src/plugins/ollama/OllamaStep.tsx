@@ -1,4 +1,4 @@
-import { StatusBadge } from '../shared/StatusBadge';
+import { StatusBadge, type StepBadgeStatus } from '../shared/StatusBadge';
 import type { OllamaStatus } from '../types';
 
 interface OllamaStepProps {
@@ -10,21 +10,21 @@ interface OllamaStepProps {
   onOpenChat?: () => void;
 }
 
+export function ollamaStepBadge(ollama: OllamaStatus | null): { status: StepBadgeStatus; label: string } {
+  if (ollama === null) return { status: 'in-progress', label: 'Checking...' };
+  return ollama.available ? { status: 'completed', label: 'Connected' } : { status: 'pending', label: 'Not found' };
+}
+
 export function OllamaStep({ ollama, selectedModel, open, onToggle, onOpenChat }: OllamaStepProps) {
-  let badgeStatus: 'pending' | 'completed' | 'in-progress' = 'in-progress';
-  let badgeLabel = 'Checking...';
+  const { status: badgeStatus, label: badgeLabel } = ollamaStepBadge(ollama);
   let detail = 'Checking for a local Ollama instance\u2026';
 
   if (ollama !== null) {
     if (ollama.available) {
-      badgeStatus = 'completed';
-      badgeLabel = 'Connected';
       detail = selectedModel
         ? `Active model: ${selectedModel} \u2014 click to change`
         : `${ollama.models.length} model${ollama.models.length !== 1 ? 's' : ''} available \u2014 click to select`;
     } else {
-      badgeStatus = 'pending';
-      badgeLabel = 'Not found';
       detail = 'Ollama not running. Install and start Ollama to enable local AI features.';
     }
   }

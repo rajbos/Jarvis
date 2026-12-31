@@ -135,6 +135,25 @@ describe('main window — Setup tab panels', () => {
     return view;
   }
 
+  /** Picks an item in the Setup menu; its panel opens by itself. */
+  const setupTab = (page: OpenedView['page'], name: RegExp) => page.locator('.setup-menu').getByRole('tab', { name });
+
+  it('shows a state icon in every Setup menu tab and loads only the selected item', async () => {
+    const view = await openSetup();
+    const { page } = view;
+    const menu = page.locator('.setup-menu');
+    await expect.poll(() => menu.getByRole('tab').count()).toBe(7);
+    await expect.poll(() => menu.locator('.setup-menu-icon-completed').count()).toBeGreaterThan(0);
+    await expect.poll(() => page.locator('#github-step').count()).toBe(1);
+    expect(await page.locator('#groups-step').count()).toBe(0);
+
+    await setupTab(page, /^Groups/).click();
+    await expect.poll(() => page.locator('#groups-step').count()).toBe(1);
+    expect(await page.locator('#github-step').count()).toBe(0);
+    expect(await setupTab(page, /^Groups/).getAttribute('aria-selected')).toBe('true');
+    await expectCleanRender(view);
+  });
+
   it('drills from Repository Discovery into an org and its repos', async () => {
     const view = await openSetup();
     const { page } = view;
@@ -148,7 +167,7 @@ describe('main window — Setup tab panels', () => {
 
   it('opens the local repositories browser for the configured folder', async () => {
     const view = await openSetup();
-    await view.page.locator('#local-repos-step').click();
+    await setupTab(view.page, /^Local Repositories/).click();
     await expect.poll(() => view.page.locator('.container').innerText()).toContain(ORG_GLOBEX);
     expect(await view.calls('localListReposForFolder')).toHaveLength(1);
     await expectCleanRender(view);
@@ -157,7 +176,7 @@ describe('main window — Setup tab panels', () => {
   it('opens branch cleanup to the right of the repo list and requires confirmation before pruning', async () => {
     const view = await openSetup();
     const { page } = view;
-    await page.locator('#local-repos-step').click();
+    await setupTab(page, /^Local Repositories/).click();
     await page.getByText(ORG_ACME, { exact: true }).first().click();
     await page.getByText('Clean up branches…').first().click();
     await expect.poll(() => page.locator('#branch-prune-panel').innerText()).toContain('feature/turbo-boost');
@@ -178,28 +197,28 @@ describe('main window — Setup tab panels', () => {
 
   it('lists scanned secrets', async () => {
     const view = await openSetup();
-    await view.page.locator('.secrets-layout .step').click();
+    await setupTab(view.page, /^Secrets/).click();
     await expect.poll(() => view.page.locator('.container').innerText()).toContain('FIXTURE_DEPLOY_KEY');
     await expectCleanRender(view);
   });
 
   it('opens the groups panel', async () => {
     const view = await openSetup();
-    await view.page.locator('#groups-step').click();
+    await setupTab(view.page, /^Groups/).click();
     await expect.poll(() => view.page.locator('.groups-layout').innerText()).toContain(GROUP_GLOBEX);
     await expectCleanRender(view);
   });
 
   it('opens the Ollama panel with the available models', async () => {
     const view = await openSetup();
-    await view.page.locator('#ollama-step').click();
+    await setupTab(view.page, /^Ollama AI/).click();
     await expect.poll(() => view.page.locator('.container').innerText()).toContain('tiny-fixture:1b');
     await expectCleanRender(view);
   });
 
   it('opens the Claude panel and refreshes its usage', async () => {
     const view = await openSetup();
-    await view.page.locator('#claude-step').click();
+    await setupTab(view.page, /^Claude AI/).click();
     await expect.poll(async () => (await view.calls('getClaudeRateLimit')).length).toBeGreaterThan(1);
     await expectCleanRender(view);
   });
@@ -269,7 +288,7 @@ describe('main window — Agent of Empires setup', () => {
     });
     const { page } = view;
     await tab(page, /Setup/).click();
-    await page.locator('#aoe-step').click();
+    await page.locator('.setup-menu').getByRole('tab', { name: /^Agent of Empires/ }).click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(() => page.locator('.aoe-message').innerText()).toBe('Connected: 4 sessions. Saved.');
 
@@ -344,7 +363,7 @@ describe('main window — Agent of Empires setup', () => {
     const view = await harness.open('index', { responses: { saveAoeSettings: { ok: false, error: 'Enter the token again: fixture' } } });
     const { page } = view;
     await tab(page, /Setup/).click();
-    await page.locator('#aoe-step').click();
+    await page.locator('.setup-menu').getByRole('tab', { name: /^Agent of Empires/ }).click();
     const save = page.getByRole('button', { name: 'Save', exact: true });
     expect(await save.isEnabled()).toBe(true);
     // The stored token belongs to the old address.
@@ -378,7 +397,7 @@ describe('main window — Agent of Empires setup', () => {
     const view = await harness.open('index', { responses: { getAoeStatus: offline, startAoe: { ...offline, state: 'connected', sessionCount: 3 } } });
     const { page } = view;
     await tab(page, /Setup/).click();
-    await page.locator('#aoe-step').click();
+    await page.locator('.setup-menu').getByRole('tab', { name: /^Agent of Empires/ }).click();
     expect(await page.getByLabel('VPN connection').inputValue()).toBe('work-vpn');
     await page.getByRole('button', { name: 'Connect VPN' }).click();
     await expect.poll(() => page.locator('#aoe-step').innerText()).toContain('3 sessions');
@@ -390,7 +409,7 @@ describe('main window — Agent of Empires setup', () => {
     const view = await harness.open('index');
     const { page } = view;
     await tab(page, /Setup/).click();
-    await page.locator('#aoe-step').click();
+    await page.locator('.setup-menu').getByRole('tab', { name: /^Agent of Empires/ }).click();
     await page.getByRole('button', { name: 'Disconnect' }).click();
     await expect.poll(() => page.locator('#aoe-step').innerText()).toContain('Not set up');
     expect(await page.getByLabel('Address').inputValue()).toBe('');

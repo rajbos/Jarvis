@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 
-type BadgeStatus = 'pending' | 'completed' | 'in-progress' | 'error';
+export type StepBadgeStatus = 'pending' | 'completed' | 'in-progress' | 'error';
+type BadgeStatus = StepBadgeStatus;
 
 interface StatusBadgeProps {
   status: BadgeStatus;

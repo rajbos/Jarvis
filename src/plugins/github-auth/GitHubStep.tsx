@@ -1,4 +1,4 @@
-import { StatusBadge } from '../shared/StatusBadge';
+import { StatusBadge, type StepBadgeStatus } from '../shared/StatusBadge';
 import { DiscoverySection } from './DiscoverySection';
 import type { OAuthStatus, DiscoveryProgress, PatStatus } from '../types';
 
@@ -17,6 +17,17 @@ interface GitHubStepProps {
   onToggleOrgs: () => void;
   onOpenSettings: () => void;
   loginDisabled: boolean;
+}
+
+export function githubStepBadge(
+  authenticated: boolean | undefined,
+  oauthExpired: boolean | undefined,
+  deviceCode: unknown,
+): { status: StepBadgeStatus; label: string } {
+  if (authenticated && oauthExpired) return { status: 'error', label: 'Expired' };
+  if (authenticated) return { status: 'completed', label: 'Connected' };
+  if (deviceCode) return { status: 'in-progress', label: 'Waiting...' };
+  return { status: 'pending', label: 'Pending' };
 }
 
 export function GitHubStep({
@@ -43,18 +54,7 @@ export function GitHubStep({
     patExpiryValid && !patExpiredByDate &&
     patExpiryDate!.getTime() - Date.now() < 7 * 24 * 60 * 60 * 1000;
   const patExpired = Boolean(patStatus?.expired) || patExpiredByDate;
-  let badgeStatus: 'pending' | 'completed' | 'in-progress' | 'error' = 'pending';
-  let badgeLabel = 'Pending';
-  if (authenticated && oauthExpired) {
-    badgeStatus = 'error';
-    badgeLabel = 'Expired';
-  } else if (authenticated) {
-    badgeStatus = 'completed';
-    badgeLabel = 'Connected';
-  } else if (deviceCode) {
-    badgeStatus = 'in-progress';
-    badgeLabel = 'Waiting...';
-  }
+  const { status: badgeStatus, label: badgeLabel } = githubStepBadge(authenticated, oauthExpired, deviceCode);
 
   return (
     <div class="step" id="github-step">

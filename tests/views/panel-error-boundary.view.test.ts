@@ -78,16 +78,15 @@ describe('main window — Setup panel crash containment', () => {
     await expect.poll(() => alert.allInnerTexts()).toEqual([expect.stringContaining('Something went wrong in Repositories.')]);
     expect(errors.some((e) => e.includes('[ErrorBoundary:Repositories]'))).toBe(true);
 
-    // The fallback takes the panel's place in the row; the tiles and the parent panel stay.
+    // The fallback takes the panel's place in the row; the tile, the menu and the parent panel stay.
     const layout = page.locator('.github-layout');
     expect(await layout.locator(':scope > *').count()).toBe(3);
     const parent = (await layout.locator(':scope > .org-panel').boundingBox())!;
     const box = (await alert.boundingBox())!;
     expect(box.width).toBe(400);
     expect(box.x).toBe(parent.x + parent.width + 16);
-    for (const id of ['#github-step', '#local-repos-step', '#secrets-step']) {
-      expect(await page.locator(id).isVisible()).toBe(true);
-    }
+    expect(await page.locator('#github-step').isVisible()).toBe(true);
+    expect(await page.locator('.setup-menu').getByRole('tab').count()).toBe(7);
 
     await alert.getByRole('button', { name: 'Close' }).click();
     await expect.poll(() => alert.count()).toBe(0);
@@ -96,12 +95,12 @@ describe('main window — Setup panel crash containment', () => {
     // Another step.
     await org(ORG_ACME).click();
     await expect.poll(() => alert.count()).toBe(1);
-    await page.locator('#secrets-step').click();
+    await page.locator('.setup-menu').getByRole('tab', { name: /^Secrets/ }).click();
     await expect.poll(() => page.locator('.secrets-layout').innerText()).toContain('FIXTURE_DEPLOY_KEY');
     expect(await alert.count()).toBe(0);
 
-    // The same kind of panel showing something else.
-    await page.locator('.discovery-toggle').click();
+    // The same kind of panel showing something else. Picking GitHub opens its organizations again.
+    await page.locator('.setup-menu').getByRole('tab', { name: /^GitHub Account/ }).click();
     await org(ORG_ACME).click();
     await expect.poll(() => alert.count()).toBe(1);
     await page.evaluate(() => { window.jarvis.listReposForOrg = () => Promise.resolve([]); });

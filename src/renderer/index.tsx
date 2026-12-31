@@ -6,9 +6,9 @@ import './onboarding.css';
 // Each panel lives in its own plugin folder. To add a new panel:
 //   1. Create src/plugins/<feature>/<Component>.tsx
 //   2. Import it here and wire it into the App render below
-import { OllamaStep } from '../plugins/ollama/OllamaStep';
+import { OllamaStep, ollamaStepBadge } from '../plugins/ollama/OllamaStep';
 import { OllamaPanel } from '../plugins/ollama/OllamaPanel';
-import { GitHubStep } from '../plugins/github-auth/GitHubStep';
+import { GitHubStep, githubStepBadge } from '../plugins/github-auth/GitHubStep';
 import { OrgPanel } from '../plugins/orgs/OrgPanel';
 import { RepoPanelView } from '../plugins/repos/RepoPanelView';
 import { OrgNotifPanel } from '../plugins/notifications/OrgNotifPanel';
@@ -18,27 +18,28 @@ import { EmbeddedChatPanel } from '../plugins/chat/EmbeddedChatPanel';
 import { showDiagnosticInChat } from '../plugins/chat/diagnostics';
 import { SearchBar } from '../plugins/search/SearchBar';
 import { UpdateButton } from '../plugins/updates/UpdateButton';
-import { LocalReposStep } from '../plugins/local-repos/LocalReposStep';
+import { LocalReposStep, localReposStepBadge } from '../plugins/local-repos/LocalReposStep';
 import { LocalFolderConfigPanel } from '../plugins/local-repos/LocalFolderConfigPanel';
 import { LocalFolderPanel } from '../plugins/local-repos/LocalFolderPanel';
 import { LocalSubfolderPanel } from '../plugins/local-repos/LocalSubfolderPanel';
 import { LocalRepoPanelView } from '../plugins/local-repos/LocalRepoPanelView';
 import { getReposUnder, hasDeepRepos, setSystemLocale, formatDurationUntil, describeIpcFailure } from '../plugins/shared/utils';
 import { IpcErrorBanner } from '../plugins/shared/IpcErrorBanner';
-import { SecretsStep } from '../plugins/secrets/SecretsStep';
+import { SecretsStep, secretsStepBadge } from '../plugins/secrets/SecretsStep';
 import { SecretsScanPanel } from '../plugins/secrets/SecretsScanPanel';
 import { SecretsHygienePanel } from '../plugins/secrets/SecretsHygienePanel';
 import { DashboardPanel } from '../plugins/dashboard/DashboardPanel';
 import { BrowserCompanionPanel } from '../plugins/browser-companion/BrowserCompanionPanel';
-import { GroupsStep } from '../plugins/groups/GroupsStep';
+import { GroupsStep, groupsStepBadge } from '../plugins/groups/GroupsStep';
 import { GroupsPanel } from '../plugins/groups/GroupsPanel';
 import { OneNoteSectionPanel } from '../plugins/groups/OneNoteSectionPanel';
 import { OneNoteCachePanel } from '../plugins/groups/OneNoteCachePanel';
 import { GroupsDashboardPanel } from '../plugins/groups/GroupsDashboardPanel';
 import { AutoDismissHistoryPanel, reasonLabel } from '../plugins/notifications/AutoDismissHistoryPanel';
-import { ClaudeStep } from '../plugins/claude/ClaudeStep';
+import { ClaudeStep, claudeStepBadge } from '../plugins/claude/ClaudeStep';
 import { ClaudePanel } from '../plugins/claude/ClaudePanel';
-import { AoeStep } from '../plugins/active-sessions/AoeStep';
+import { AoeStep, aoeStepBadge } from '../plugins/active-sessions/AoeStep';
+import { SetupMenu, type SetupSection, type SetupMenuItem } from './setup-menu';
 import { AoePanel } from '../plugins/active-sessions/AoePanel';
 import { useAoeStart } from '../plugins/active-sessions/aoe-start-button';
 import { AoeSessionStartProvider } from '../plugins/active-sessions/AoeSessionStart';
@@ -93,6 +94,11 @@ import { startPolling } from '../plugins/shared/polling';
 type AppTab = 'dashboard' | 'groups-dashboard' | 'agent-sessions' | 'browser' | 'setup' | 'dismiss-history';
 
 // ── App ──────────────────────────────────────────────────────────────────────
+
+/** A step's badge, as the status and tooltip text of its Setup menu tab. */
+function pick(badge: { status: SetupMenuItem['status']; label: string }): Pick<SetupMenuItem, 'status' | 'statusLabel'> {
+  return { status: badge.status, statusLabel: badge.label };
+}
 
 function App() {
   const [oauthStatus, setOauthStatus] = useState<OAuthStatus | null>(null);
@@ -194,6 +200,7 @@ function App() {
 
   // Tab state
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
+  const [setupSection, setSetupSection] = useState<SetupSection>('github');
 
   // Agent sessions: ready-for-review count on the tab label, active count in the status bar
   const [agentSessions, setAgentSessions] = useState<ActiveSessionsSnapshot | null>(null);
@@ -1094,8 +1101,35 @@ function App() {
   const handleOpenAoeSetup = () => {
     closeAllPanels();
     setShowAoePanel(true);
+    setSetupSection('aoe');
     setActiveTab('setup');
   };
+
+  // Picking a setup tab shows that item with its panel open. Only one item's panels are ever
+  // open, so the toggle handlers of the item that is picked always open (never close) it.
+  const selectSetupSection = (id: SetupSection) => {
+    if (id === setupSection) return;
+    setSetupSection(id);
+    switch (id) {
+      case 'github': handleToggleOrgs(); break;
+      case 'local': handleLocalStepClick(); break;
+      case 'secrets': handleSecretsToggle(); break;
+      case 'groups': handleGroupsToggle(); break;
+      case 'ollama': handleOllamaToggle(); break;
+      case 'claude': handleClaudeToggle(); break;
+      case 'aoe': handleAoeToggle(); break;
+    }
+  };
+
+  const setupMenuItems: SetupMenuItem[] = [
+    { id: 'github', label: 'GitHub Account', ...pick(githubStepBadge(oauthStatus?.authenticated, oauthExpired, deviceCode)) },
+    { id: 'local', label: 'Local Repositories', ...pick(localReposStepBadge(localFolders, localScanProgress, localScanFinished)) },
+    { id: 'secrets', label: 'Secrets', ...pick(secretsStepBadge(secretsScanned, secretsScanning)) },
+    { id: 'groups', label: 'Groups', ...pick(groupsStepBadge(groups.length)) },
+    { id: 'ollama', label: 'Ollama AI', ...pick(ollamaStepBadge(ollamaStatus)) },
+    { id: 'claude', label: 'Claude AI', ...pick(claudeStepBadge(claudeStatus, claudeRateLimit)) },
+    { id: 'aoe', label: 'Agent of Empires', ...pick(aoeStepBadge(aoeStatus, aoeStatusError)) },
+  ];
 
   const handleToggleOrgSecretScan = async (orgLogin: string, enabled: boolean) => {
     await window.jarvis.setOrgSecretScan(orgLogin, enabled);
@@ -1204,6 +1238,10 @@ function App() {
 
       {/* Every panel next to a step tile has its own ErrorBoundary too, so the tiles stay usable.
           The keys keep panels in one row apart; resetKey drops a panel's error once it shows something else. */}
+      <div class="setup-layout">
+      <SetupMenu items={setupMenuItems} active={setupSection} onSelect={selectSetupSection} />
+      <div class="setup-content">
+      {setupSection === 'github' && (
       <div class="github-layout">
         <GitHubStep
           oauthStatus={oauthStatus}
@@ -1326,6 +1364,9 @@ function App() {
         )}
       </div>
 
+      )}
+
+      {setupSection === 'local' && (
       <div class="local-layout">
         <div class="local-step-wrapper">
           <LocalReposStep
@@ -1427,6 +1468,9 @@ function App() {
         )}
       </div>
 
+      )}
+
+      {setupSection === 'secrets' && (
       <div class="secrets-layout">
         <div class="secrets-step-wrapper">
           <SecretsStep
@@ -1460,6 +1504,9 @@ function App() {
         )}
       </div>
 
+      )}
+
+      {setupSection === 'groups' && (
       <div class="groups-layout">
         <div class="groups-step-wrapper">
           <GroupsStep groups={groups} open={showGroupsPanel} onToggle={handleGroupsToggle} />
@@ -1495,6 +1542,9 @@ function App() {
         )}
       </div>
 
+      )}
+
+      {setupSection === 'ollama' && (
       <div class="ollama-layout">
         <div class="ollama-step-wrapper">
           <OllamaStep ollama={ollamaStatus} selectedModel={selectedOllamaModel} open={showOllamaPanel} onToggle={handleOllamaToggle} onOpenChat={handleOpenChat} />
@@ -1511,6 +1561,9 @@ function App() {
         )}
       </div>
 
+      )}
+
+      {setupSection === 'claude' && (
       <div class="ollama-layout">
         <div class="ollama-step-wrapper">
           <ClaudeStep status={claudeStatus} rateLimit={claudeRateLimit} open={showClaudePanel} onToggle={handleClaudeToggle} />
@@ -1529,6 +1582,9 @@ function App() {
         )}
       </div>
 
+      )}
+
+      {setupSection === 'aoe' && (
       <div class="ollama-layout">
         <div class="ollama-step-wrapper">
           <AoeStep status={aoeStatus} error={aoeStatusError} mergedCount={aoeMergedCount} open={showAoePanel} onToggle={handleAoeToggle} />
@@ -1539,6 +1595,9 @@ function App() {
           </ErrorBoundary>
         )}
       </div>
+      )}
+      </div>{/* end setup-content */}
+      </div>{/* end setup-layout */}
 
       </ErrorBoundary>)}
         </div>

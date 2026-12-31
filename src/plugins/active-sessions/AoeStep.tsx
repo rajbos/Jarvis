@@ -40,6 +40,13 @@ function describe(status: AoeStatus, mergedCount: number): { badge: Badge; label
   }
 }
 
+export function aoeStepBadge(status: AoeStatus | null, error: string | null): { status: Badge; label: string } {
+  if (error) return { status: 'error', label: 'Error' };
+  if (!status) return { status: 'in-progress', label: 'Checking...' };
+  const { badge, label } = describe(status, 0);
+  return { status: badge, label };
+}
+
 export function AoeStep({ status, error, mergedCount, open, onToggle }: AoeStepProps) {
   let view: ReturnType<typeof describe> = { badge: 'in-progress', label: 'Checking...', detail: 'Looking for the Agent of Empires sessions API…' };
   if (error) view = { badge: 'error', label: 'Error', detail: error };

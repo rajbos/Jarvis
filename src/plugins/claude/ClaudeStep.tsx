@@ -1,4 +1,4 @@
-import { StatusBadge } from '../shared/StatusBadge';
+import { StatusBadge, type StepBadgeStatus } from '../shared/StatusBadge';
 import type { ClaudeStatus, ClaudeRateLimit } from '../types';
 
 interface ClaudeStepProps {
@@ -9,26 +9,26 @@ interface ClaudeStepProps {
   onToggle: () => void;
 }
 
+export function claudeStepBadge(status: ClaudeStatus | null, rateLimit: ClaudeRateLimit | null): { status: StepBadgeStatus; label: string } {
+  if (status === null) return { status: 'in-progress', label: 'Checking...' };
+  if (!status.connected) return { status: 'pending', label: 'Not connected' };
+  if (rateLimit?.limited) return { status: 'pending', label: 'Rate limited' };
+  return { status: 'completed', label: 'Connected' };
+}
+
 export function ClaudeStep({ status, rateLimit, open, onToggle }: ClaudeStepProps) {
-  let badgeStatus: 'pending' | 'completed' | 'in-progress' = 'in-progress';
-  let badgeLabel = 'Checking...';
+  const { status: badgeStatus, label: badgeLabel } = claudeStepBadge(status, rateLimit);
   let detail = 'Looking for Claude Code credentials…';
 
   if (status !== null) {
     if (status.connected) {
       const plan = status.subscriptionType ? ` (${status.subscriptionType})` : '';
       if (rateLimit?.limited) {
-        badgeStatus = 'pending';
-        badgeLabel = 'Rate limited';
         detail = 'Claude usage limit reached — see the ticker below for the reset time.';
       } else {
-        badgeStatus = 'completed';
-        badgeLabel = 'Connected';
         detail = `Using your Claude${plan} account via Claude Code credentials — click for rate limit details`;
       }
     } else {
-      badgeStatus = 'pending';
-      badgeLabel = 'Not connected';
       detail = 'Click to sign in with your Claude account.';
     }
   }
