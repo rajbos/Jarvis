@@ -150,9 +150,8 @@ export async function fetchRelayEvents(config: WebhookRelayConfig, cursor: strin
 }
 
 // ── Changed-PR tracking ───────────────────────────────────────────────────────
-// The sweep in active-sessions.ts can consult this to re-query only the PRs
-// that changed (and to run right away when one did), instead of every PR
-// every two minutes.
+// background-tasks.ts uses this to run the agent-sessions sweep right away when a
+// listed PR changed, and to look that PR up again whatever pr-lookup-cache.ts knows.
 
 const changed = new Map<string, PrChangeEvent>();
 let cursor: string | null = null;

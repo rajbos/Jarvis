@@ -28,7 +28,7 @@ vi.mock('../../src/services/pr-readiness', async (importOriginal) => {
 vi.mock('../../src/services/pr-comments', () => ({ fetchNewComments: vi.fn() }));
 
 import { fetchNewComments } from '../../src/services/pr-comments';
-import { collectActiveSessions, describeAgentActivity, resetCloudTaskCache } from '../../src/services/active-sessions';
+import { collectActiveSessions, describeAgentActivity, resetActiveSessionCaches } from '../../src/services/active-sessions';
 import { discoverClaudeLocalSessions, discoverCopilotLocalSessions } from '../../src/services/local-agent-sessions';
 import { resolveGitContext, type GitContext } from '../../src/services/git-context';
 import { fetchCopilotTaskSessions, fetchRepoFullNameById, listCopilotAgentTasks } from '../../src/services/copilot-agent-tasks';
@@ -105,7 +105,7 @@ function stubPrResults(entries: Array<[PrLookup, PrLookupResult]>) {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  resetCloudTaskCache();
+  resetActiveSessionCaches();
   vi.mocked(discoverCopilotLocalSessions).mockResolvedValue({ sessions: [], mirroredTasks: new Map() });
   vi.mocked(discoverClaudeLocalSessions).mockResolvedValue([]);
   vi.mocked(listCopilotAgentTasks).mockResolvedValue({ ok: true, tasks: [] });
@@ -155,6 +155,7 @@ describe('collectActiveSessions', () => {
     vi.mocked(resolveGitContext).mockReturnValue(gitCtx('feature'));
     stubPrResults([[branchLookup, { ok: true, pr: merged }]]);
     const collect = async (session: Partial<ActiveAgentSession>) => {
+      resetActiveSessionCaches();
       vi.mocked(discoverCopilotLocalSessions).mockResolvedValue({ sessions: [localSession(session)], mirroredTasks: new Map() });
       return (await collectActiveSessions({ accessToken: 'tok', now: () => NOW })).entries[0];
     };
@@ -258,17 +259,74 @@ describe('collectActiveSessions', () => {
     ])));
     const comments = { count: 2, authors: ['reviewer'], url: 'https://github.com/me/repo/pull/5#r1' };
     vi.mocked(fetchNewComments).mockResolvedValueOnce(new Map([['PR_open', comments]])).mockRejectedValueOnce(new Error('boom'));
+    let now = NOW;
     const sweep = () => collectActiveSessions({
-      accessToken: null, now: () => NOW,
+      accessToken: null, now: () => now,
       accessForRepo: async () => ({ token: 'tok', account: 'me', fallbacks: async () => [{ token: 'tok-cli', account: 'me' }] }),
     });
     const find = (snap: Awaited<ReturnType<typeof sweep>>) => snap.entries.find((e) => e.session.key === 'local:copilot:s1');
 
     expect(find(await sweep())?.pr?.newComments).toEqual(comments);
     expect(vi.mocked(fetchNewComments).mock.calls).toEqual([['tok-cli', ['PR_open']]]);
+    // Nothing changed on the PR: the comments are not read again.
+    now += 2 * 60_000;
+    expect(find(await sweep())?.pr?.newComments).toEqual(comments);
+    expect(fetchNewComments).toHaveBeenCalledTimes(1);
+    // Read again after a while; that fails, so what was known stays.
+    now += 10 * 60_000;
     const failed = find(await sweep());
-    expect(failed).toMatchObject({ verdict: 'ready', prError: null });
-    expect(failed?.pr?.newComments).toBeUndefined();
+    expect(fetchNewComments).toHaveBeenCalledTimes(2);
+    expect(failed).toMatchObject({ verdict: 'ready', prError: null, pr: { newComments: comments } });
+  });
+
+  it('reads the comments again when the PR changed', async () => {
+    vi.mocked(discoverCopilotLocalSessions).mockResolvedValue({ sessions: [localSession({})], mirroredTasks: new Map() });
+    vi.mocked(resolveGitContext).mockReturnValue(gitCtx('feature'));
+    vi.mocked(fetchNewComments).mockResolvedValue(new Map());
+    const lookup: PrLookup = { kind: 'branch', repoFullName: 'me/repo', branch: 'feature' };
+    for (const updatedAt of ['2026-03-01T11:00:00Z', '2026-03-01T11:00:00Z', '2026-03-01T11:59:00Z']) {
+      stubPrResults([[lookup, { ok: true, pr: rawPr({ id: 'PR_open', updatedAt }) }]]);
+      await collectActiveSessions({ accessToken: 'tok', now: () => NOW });
+    }
+    expect(fetchNewComments).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the last known PR, with the time it was read, while GitHub gives no answer', async () => {
+    vi.mocked(discoverCopilotLocalSessions).mockResolvedValue({ sessions: [localSession({})], mirroredTasks: new Map() });
+    vi.mocked(resolveGitContext).mockReturnValue(gitCtx('feature'));
+    const lookup: PrLookup = { kind: 'branch', repoFullName: 'me/repo', branch: 'feature' };
+    stubPrResults([[lookup, { ok: true, pr: rawPr() }]]);
+    await collectActiveSessions({ accessToken: 'tok', accessAccount: 'me', now: () => NOW });
+
+    stubPrResults([[lookup, { ok: false, error: 'rate limit exceeded', noAnswer: 'rate_limited' }]]);
+    const snap = await collectActiveSessions({ accessToken: 'tok', accessAccount: 'me', now: () => NOW + 120_000 });
+
+    // The error makes MCP consumers defer; the old `checkedAt` shows how old the data is.
+    expect(snap.entries[0]).toMatchObject({
+      verdict: 'ready', prError: 'rate limit exceeded (checked as @me)', pr: { prNumber: 5, checkedAt: '2026-03-01T12:00:00.000Z' },
+    });
+    expect(snap.refreshedAt).toBe('2026-03-01T12:02:00.000Z');
+  });
+
+  it('looks up the PR of an active session on every sweep, and of an idle one less often', async () => {
+    const sessions = [
+      localSession({ activity: 'working' }),
+      localSession({ key: 'local:copilot:s2', sessionId: 's2', cwd: 'idle', activity: 'idle' }),
+      localSession({ key: 'local:copilot:s3', sessionId: 's3', cwd: 'stopped', activity: 'idle', updatedAt: '2026-03-01T11:59:00Z' }),
+    ];
+    vi.mocked(discoverCopilotLocalSessions).mockResolvedValue({ sessions, mirroredTasks: new Map() });
+    vi.mocked(resolveGitContext).mockImplementation((cwd) => gitCtx(cwd === 'idle' || cwd === 'stopped' ? cwd : 'working'));
+    vi.mocked(fetchPullRequests).mockImplementation(async (_token, lookups) => new Map(lookups.map((l) => [prLookupKey(l), { ok: true as const, pr: null }])));
+    const branches = async (options: Partial<Parameters<typeof collectActiveSessions>[0]> = {}) => {
+      vi.mocked(fetchPullRequests).mockClear();
+      await collectActiveSessions({ accessToken: 'tok', now: () => NOW + 120_000, ...options });
+      return vi.mocked(fetchPullRequests).mock.calls.flatMap(([, lookups]) => lookups.map((l) => (l as { branch: string }).branch));
+    };
+
+    expect(await branches({ now: () => NOW })).toEqual(['working', 'idle', 'stopped']);
+    // A session that stopped a moment ago may just have opened its PR.
+    expect(await branches()).toEqual(['working', 'stopped']);
+    expect(await branches({ forcePrLookups: true })).toEqual(['working', 'idle', 'stopped']);
   });
 
   it('retries a lookup the account token cannot see with the fallback credentials', async () => {

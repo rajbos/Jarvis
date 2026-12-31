@@ -11,6 +11,7 @@ import { checkCopilotUsage } from '../plugins/copilot-usage/handler';
 import { getLatestActiveSessionsSnapshot, runActiveSessionsSweep } from '../plugins/active-sessions/handler';
 import { checkClaudeTokenValidity } from '../plugins/claude/handler';
 import { getWebhookRelayConfig } from '../agent/config';
+import { expirePrLookups } from '../services/pr-lookup-cache';
 import { listedPrsChanged, pollWebhookRelay, takeChangedPrs } from '../services/webhook-relay';
 import { runReadmeBatch } from '../services/github-repo-catalog';
 import { moveReadmesToStore } from '../services/readme-store';
@@ -278,6 +279,7 @@ export function createBackgroundTaskScheduler(
       const relevant = listedPrsChanged(changed, listed);
       if (relevant.length > 0) {
         logger.info(`[WebhookRelay] ${relevant.length} listed PR(s) changed (${relevant.slice(0, 5).join(', ')}) — refreshing agent sessions`);
+        expirePrLookups(relevant);
         void taskScheduler.runNow('active-sessions-readiness');
       }
       return { fetched: poll.fetched, relevant: poll.relevant, listedChanged: relevant.length, cursor: poll.cursor };

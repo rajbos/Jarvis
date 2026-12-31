@@ -8,6 +8,8 @@
  *  - a primary rate-limit rejection (403/429 with remaining 0) or a secondary
  *    rate-limit (429, or 403 with `retry-after` / a "secondary rate limit"
  *    message) waits until the reset and retries,
+ *  - so does a GraphQL refusal, which arrives as HTTP 200 with an `errors` entry
+ *    of type `RATE_LIMIT`,
  *  - when the wait would be too long, `GitHubRateLimitError` is thrown so
  *    callers can distinguish "rate limited" from "not found" and stop
  *    fanning out further requests,
@@ -126,6 +128,24 @@ export async function isSecondaryRateLimited(response: Response, info: RateLimit
   }
 }
 
+/**
+ * True for a GraphQL request refused for its rate limit. GitHub answers those with
+ * HTTP 200, so the status says nothing. Reads a clone of the body.
+ */
+export async function isGraphqlRateLimited(url: string, response: Response): Promise<boolean> {
+  if (response.status !== 200 || rateLimitResourceForUrl(url) !== 'graphql') return false;
+  // Test doubles may not be real responses.
+  if (typeof response.clone !== 'function') return false;
+  try {
+    const text = await response.clone().text();
+    if (!text.includes('RATE_LIMIT')) return false;
+    const { errors } = JSON.parse(text) as { errors?: Array<{ type?: string }> };
+    return (errors ?? []).some((e) => e.type === 'RATE_LIMIT' || e.type === 'RATE_LIMITED');
+  } catch {
+    return false;
+  }
+}
+
 /** True when the response is a rate-limit rejection (primary or secondary). */
 export async function isRateLimited(response: Response, info: RateLimitInfo | null): Promise<boolean> {
   return isPrimaryRateLimited(response, info) || (await isSecondaryRateLimited(response, info));
@@ -136,10 +156,10 @@ export async function isRateLimited(response: Response, info: RateLimitInfo | nu
  * when present, the bucket reset for a primary limit, otherwise the secondary
  * rate-limit fallback.
  */
-export function computeRateLimitWaitMs(response: Response, info: RateLimitInfo | null): number {
+export function computeRateLimitWaitMs(response: Response, info: RateLimitInfo | null, graphqlRefused = false): number {
   const retryAfter = parseInt(response.headers?.get?.('retry-after') || '', 10);
   if (Number.isFinite(retryAfter) && retryAfter >= 0) return retryAfter * 1000 + 1000;
-  if (isPrimaryRateLimited(response, info) && info) return Math.max(0, info.reset * 1000 - Date.now() + 1000);
+  if (info && (isPrimaryRateLimited(response, info) || (graphqlRefused && info.remaining === 0))) return Math.max(0, info.reset * 1000 - Date.now() + 1000);
   return SECONDARY_RATE_LIMIT_WAIT_MS;
 }
 
@@ -215,9 +235,11 @@ export async function githubFetch(
     const response = await fetchWithTimeout(url, init, timeoutMs);
     const info = parseRateLimit(response.headers);
     if (info) onRateLimit?.(info);
-    if (rateLimited === 'passthrough' || !(await isRateLimited(response, info))) return response;
+    if (rateLimited === 'passthrough') return response;
+    const graphqlRefused = await isGraphqlRateLimited(url, response);
+    if (!graphqlRefused && !(await isRateLimited(response, info))) return response;
 
-    const waitMs = computeRateLimitWaitMs(response, info);
+    const waitMs = computeRateLimitWaitMs(response, info, graphqlRefused);
     if (attempt >= maxRetries || waitMs > maxWaitMs) {
       logger.warn(`[GitHub] Rate limit exceeded for ${url}; not waiting (${Math.ceil(waitMs / 1000)}s until reset)`);
       throw new GitHubRateLimitError(url, info, waitMs);

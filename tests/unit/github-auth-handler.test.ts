@@ -91,6 +91,7 @@ import { registerHandlers, checkOAuthForExpiry } from '../../src/plugins/github-
 import { checkCopilotUsage } from '../../src/plugins/copilot-usage/handler';
 import { saveGitHubAuth, saveGitHubPat, loadGitHubAuth, loadGitHubPat, fetchGitHubUser, validateGitHubPat } from '../../src/services/github-oauth';
 import { githubRequest, githubEtagCacheSize, resetGitHubApiStats, tokenLabelOf } from '../../src/services/github-api';
+import { recordGraphqlCounter, resetGraphqlQuota } from '../../src/services/graphql-quota';
 import { clearRateLimitHistory } from '../../src/services/github-rate-limit-history';
 
 // ── Helper ────────────────────────────────────────────────────────────────────
@@ -453,6 +454,25 @@ describe('GitHub Auth plugin — IPC handlers', () => {
       expect(pat.resources.graphql.remaining).toBe(12);
       expect(pat.history).toHaveLength(2);
       expect(pat.history[1].buckets.graphql.remaining).toBe(12);
+    });
+
+    it('shows the most used GraphQL counter instead of a healthier one from /rate_limit', async () => {
+      clearRateLimitHistory();
+      resetGraphqlQuota();
+      saveGitHubAuth(db, 'octocat', 'gho_abc123', 'repo');
+      const reset = Math.floor(Date.now() / 1000) + 1800;
+      recordGraphqlCounter('gho_abc123', { limit: 5000, remaining: 0, reset });
+      const resources = {
+        core: { limit: 5000, remaining: 4000, reset: reset + 160, used: 1000 },
+        graphql: { limit: 5000, remaining: 2906, reset: reset + 160, used: 2094 },
+      };
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, headers: { get: () => null }, json: async () => ({ resources }) } as unknown as Response);
+
+      const { oauth } = (await callHandler('github:get-rate-limit')) as { oauth: { resources: Record<string, unknown>; history: Array<{ buckets: Record<string, unknown> }> } };
+      expect(oauth.resources.graphql).toEqual({ limit: 5000, remaining: 0, reset, used: 5000 });
+      expect(oauth.resources.core).toEqual(resources.core);
+      expect(oauth.history[0].buckets.graphql).toEqual({ limit: 5000, remaining: 0 });
+      resetGraphqlQuota();
     });
 
     it('marks the PAT as expired when the rate-limit call answers 401', async () => {

@@ -126,6 +126,7 @@ function notifyReady(prs: PrReadiness[]): void {
 export async function refreshActiveSessions(
   db: SqlJsDatabase,
   getWindow: () => BrowserWindow | null,
+  { forcePrLookups = false }: { forcePrLookups?: boolean } = {},
 ): Promise<ActiveSessionsSnapshot> {
   if (inFlight) return inFlight;
   inFlight = (async () => {
@@ -139,6 +140,7 @@ export async function refreshActiveSessions(
     const snapshot = await collectActiveSessions({
       timer,
       strict: true,
+      forcePrLookups,
       discoverAoe: aoe && (async () => {
         const discovery = await discoverAoeSessions(aoe, aoeSessionStore(db, aoe));
         const startable = aoeStartable();
@@ -324,7 +326,7 @@ export async function executeAgentAction(db: SqlJsDatabase, entry: ActiveSession
 export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWindow | null): void {
   registerAoeSetupHandlers(db, getWindow, () => refreshWithNewSettings(db, getWindow));
   safeHandle('active-sessions:get', () => latestSnapshot);
-  safeHandle('active-sessions:refresh', () => refreshActiveSessions(db, getWindow));
+  safeHandle('active-sessions:refresh', () => refreshActiveSessions(db, getWindow, { forcePrLookups: true }));
   safeHandle('active-sessions:run-action', async (_event, sessionKey: unknown, kind: unknown): Promise<AgentActionResult> => {
     if (typeof sessionKey !== 'string' || !isActionKind(kind)) return { ok: false, error: 'Invalid arguments' };
     const entry = latestSnapshot?.entries.find((e) => e.session.key === sessionKey);

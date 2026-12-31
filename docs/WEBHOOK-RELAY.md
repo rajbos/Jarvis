@@ -2,9 +2,9 @@
 
 ## Why
 
-The agent-sessions view asks GitHub, every two minutes, for the state of every
-PR a Copilot or Claude session is working on: one batched GraphQL query per
-account for the PRs (checks, Copilot review, merge state), the Copilot agent
+The agent-sessions view asks GitHub, every two minutes, for the state of the
+PRs that Copilot and Claude sessions are working on (less often for idle ones):
+batched GraphQL queries per account (checks, Copilot review, merge state), the Copilot agent
 tasks list, up to 20 task-detail calls, plus the notifications sync and the
 auto-dismiss sweep on their own timers. All of it is polling: most sweeps find
 nothing new, and every call still costs REST or GraphQL budget.

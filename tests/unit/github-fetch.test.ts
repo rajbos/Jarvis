@@ -56,6 +56,38 @@ describe('github-fetch', () => {
     expect(rateLimitResourceForUrl('https://ghe.example.com/api/v3/search/issues?q=x')).toBe('search');
   });
 
+  describe('GraphQL refusals (HTTP 200 with an error)', () => {
+    const URL_GRAPHQL = 'https://api.github.com/graphql';
+    const REFUSED = JSON.stringify({ errors: [{ type: 'RATE_LIMIT', code: 'graphql_rate_limit', message: 'API rate limit already exceeded for user ID 1.' }] });
+    const headers = (resetInSec: number) => ({
+      'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': '0', 'x-ratelimit-resource': 'graphql',
+      'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + resetInSec),
+    });
+
+    it('throws with the time until the reset when that is too far away', async () => {
+      globalThis.fetch = vi.fn(async () => res(200, headers(1800), REFUSED));
+      const err = await githubFetch(URL_GRAPHQL, { method: 'POST' }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(GitHubRateLimitError);
+      expect(Math.round((err as GitHubRateLimitError).waitMs / 1000)).toBeGreaterThanOrEqual(1799);
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for a reset that is close, and tries again', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValueOnce(res(200, headers(10), REFUSED)).mockResolvedValueOnce(res(200, {}, '{"data":{}}'));
+      const pending = githubFetch(URL_GRAPHQL, { method: 'POST' });
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(await (await pending).json()).toEqual({ data: {} });
+    });
+
+    it('leaves other errors, other URLs, texts that only mention it and passthrough callers alone', async () => {
+      const other = JSON.stringify({ data: { title: 'RATE_LIMIT' }, errors: [{ type: 'NOT_FOUND', message: 'RATE_LIMIT' }] });
+      globalThis.fetch = vi.fn(async (url: unknown) => res(200, headers(1800), String(url).includes('other') ? other : REFUSED)) as typeof fetch;
+      expect((await githubFetch(`${URL_GRAPHQL}?other`, {})).status).toBe(200);
+      expect((await githubFetch('https://api.github.com/user', {})).status).toBe(200);
+      expect((await githubFetch(URL_GRAPHQL, {}, { rateLimited: 'passthrough' })).status).toBe(200);
+    });
+  });
+
   it('detects secondary rate limits on 403 with budget remaining', async () => {
     const withBody = res(403, { 'x-ratelimit-remaining': '4000', 'x-ratelimit-limit': '5000' }, SECONDARY_BODY);
     expect(await isRateLimited(withBody, parseRateLimit(withBody.headers))).toBe(true);

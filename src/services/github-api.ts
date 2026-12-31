@@ -14,7 +14,8 @@
  * `purpose` is a short feature tag (`active-sessions`, `notifications-sync`,
  * …) chosen by the call site; it is what makes the summary actionable.
  */
-import { githubFetch, type GithubFetchOptions, type RateLimitInfo } from './github-fetch';
+import { githubFetch, GitHubRateLimitError, rateLimitResourceForUrl, type GithubFetchOptions, type RateLimitInfo } from './github-fetch';
+import { blockGraphql, forgetGraphqlQuota, recordGraphqlCounter, resetGraphqlQuota } from './graphql-quota';
 import { logger } from './logger';
 
 export interface GitHubRequestOptions extends GithubFetchOptions {
@@ -102,6 +103,7 @@ export function tokenLabelCount(): number {
 export function forgetGitHubCredential(token: string | null | undefined): void {
   if (!token) return;
   tokenLabels.delete(token);
+  forgetGraphqlQuota(token);
   const prefix = `${token}\u0000`;
   for (const key of [...etagCache.keys()]) {
     if (key.startsWith(prefix)) etagCache.delete(key);
@@ -223,6 +225,7 @@ export function resetGitHubApiStats(now: number = Date.now()): void {
   recent.length = 0;
   tokenLabels.clear();
   etagCache.clear();
+  resetGraphqlQuota();
   since = now;
 }
 
@@ -404,9 +407,11 @@ export async function githubRequest(
   const pattern = githubUrlPattern(url);
   const credential = bearerOf(init);
   const startedAt = Date.now();
+  const graphqlCredential = rateLimitResourceForUrl(url) === 'graphql' ? credential : null;
   const seen: { rateLimit: RateLimitInfo | null } = { rateLimit: null };
   const onRateLimit = (info: RateLimitInfo) => {
     seen.rateLimit = info;
+    if (graphqlCredential) recordGraphqlCounter(graphqlCredential, info);
     fetchOptions.onRateLimit?.(info);
   };
   const cacheKey = etagKey(url, init, credential);
@@ -429,6 +434,9 @@ export async function githubRequest(
     }
     if (cacheKey) await rememberResponse(cacheKey, response);
     return response;
+  } catch (err) {
+    if (graphqlCredential && err instanceof GitHubRateLimitError) blockGraphql(graphqlCredential, Date.now() + err.waitMs);
+    throw err;
   } finally {
     const at = Date.now();
     const { rateLimit } = seen;

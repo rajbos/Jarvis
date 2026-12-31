@@ -94,12 +94,12 @@ function pruneDeps(db: SqlJsDatabase): PruneDeps {
         const access = await accessForRepo(db, repo, DEFAULT_HOST);
         if (!access) continue;
         any = true;
-        const got = await fetchPullRequests(access.token, group);
+        const got = await fetchPullRequests(access.token, group, { details: false });
         const failed = group.filter((l) => !got.get(prLookupKey(l))?.ok);
         if (failed.length > 0) {
           // The account may not be SSO-authorized for the org: retry with the GitHub CLI's logins.
           for (const fb of await ghCliFallbacks(access, DEFAULT_HOST)) {
-            const retry = await fetchPullRequests(fb.token, failed);
+            const retry = await fetchPullRequests(fb.token, failed, { details: false });
             for (const [k, v] of retry) if (v.ok) got.set(k, v);
           }
         }

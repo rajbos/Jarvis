@@ -9,6 +9,7 @@ import type {
   ActiveSessionSourceStatus,
   ActiveSessionsSnapshot,
   AgentActivity,
+  PrNewComments,
   PrReadiness,
   ReadinessStage,
 } from '../plugins/types';
@@ -30,23 +31,12 @@ import {
   listCopilotAgentTasks,
   type CloudAgentTask,
 } from './copilot-agent-tasks';
-import { evaluatePrReadiness, fetchPullRequests, prLookupKey, type PrLookup, type PrLookupResult, type RawPullRequest } from './pr-readiness';
+import { evaluatePrReadiness, prLookupKey, type PrLookup, type RawPullRequest } from './pr-readiness';
+import { resetPrLookupCache, resolvePrLookups, type RepoAccess } from './pr-lookup-cache';
 import { fetchNewComments } from './pr-comments';
+import { graphqlBlockedUntil } from './graphql-quota';
 import { logger } from './logger';
 import { PhaseTimer } from './phase-timer';
-
-/** A token for a repo and the account it belongs to. */
-export interface RepoAccess {
-  token: string;
-  /** Account id, shown next to the PR so it is clear which account checked it. */
-  account: string;
-  /**
-   * Other credentials to retry a failed lookup with — e.g. the GitHub CLI's
-   * token, which can be SSO-authorized for an org the Jarvis sign-in or PAT is
-   * not. Only called when a lookup with `token` fails.
-   */
-  fallbacks?: () => Promise<RepoAccess[]>;
-}
 
 export interface CollectActiveSessionsOptions extends LocalSessionDiscoveryOptions {
   /** Primary account's token, for the Copilot cloud agent tasks; without it cloud tasks are skipped. */
@@ -68,6 +58,8 @@ export interface CollectActiveSessionsOptions extends LocalSessionDiscoveryOptio
   cloudFullListIntervalMs?: number;
   /** Idle cloud tasks without a branch/PR older than this are marked stale. */
   cloudStaleAfterMs?: number;
+  /** Look every PR up again instead of using what is recent enough. */
+  forcePrLookups?: boolean;
   /** Reads the Agent of Empires sessions; without it that source is skipped. */
   discoverAoe?: (() => Promise<AoeDiscovery>) | null;
 }
@@ -169,9 +161,11 @@ interface CloudTaskCache {
 let cloudCache: CloudTaskCache | null = null;
 
 /** Exposed for tests. */
-export function resetCloudTaskCache(): void {
+export function resetActiveSessionCaches(): void {
   cloudCache = null;
   repoNameCache.clear();
+  commentsCache.clear();
+  resetPrLookupCache();
 }
 
 /** Repository id → `owner/repo` for cloud tasks; ids are stable, so names are fetched once (renames show after a restart). */
@@ -220,76 +214,52 @@ function noLookupLabel(git: ReturnType<typeof resolveGitContext>): string {
   return 'No PR yet';
 }
 
-/**
- * Resolve PR lookups, each with the token of the account serving its repo
- * (cloud task node ids use the cloud token). One batched fetch per account.
- */
-async function fetchWithAccounts(
-  lookups: PrLookup[],
-  cloud: RepoAccess | null,
-  accessForRepo: (repoFullName: string) => Promise<RepoAccess | null>,
-  timer: PhaseTimer,
-): Promise<{ results: Map<string, PrLookupResult>; accountOf: Map<string, string>; tokenOf: Map<string, string> }> {
-  const byRepo = new Map<string, Promise<RepoAccess | null>>();
-  const groups = new Map<string, { access: RepoAccess; lookups: PrLookup[] }>();
-  const accountOf = new Map<string, string>();
-  const tokenOf = new Map<string, string>();
-  for (const lookup of lookups) {
-    let access: RepoAccess | null;
-    if (lookup.kind === 'node') {
-      access = cloud;
-    } else {
-      const repo = lookup.repoFullName.toLowerCase();
-      if (!byRepo.has(repo)) byRepo.set(repo, timer.time(`access:${repo}`, () => accessForRepo(lookup.repoFullName)).catch(() => null));
-      access = await byRepo.get(repo)!;
-    }
-    if (!access) continue;
-    accountOf.set(prLookupKey(lookup), access.account);
-    tokenOf.set(prLookupKey(lookup), access.token);
-    const group = groups.get(access.token) ?? { access, lookups: [] };
-    group.lookups.push(lookup);
-    groups.set(access.token, group);
-  }
-  const results = new Map<string, PrLookupResult>();
-  for (const { access, lookups: batch } of groups.values()) {
-    const prs = await timer.time(`prs:${access.account || 'cloud'}`, () => fetchPullRequests(access.token, batch));
-    for (const [key, result] of prs) results.set(key, result);
+/** How long a session counts as active after its last update: an agent often opens the PR and then stops. */
+const RECENTLY_UPDATED_MS = 10 * 60 * 1000;
 
-    // Retry what this token could not see with the fallback credentials, in order.
-    let failed = batch.filter((l) => results.get(prLookupKey(l))?.ok === false);
-    if (failed.length === 0 || !access.fallbacks) continue;
-    const fallbacks = await access.fallbacks().catch(() => [] as RepoAccess[]);
-    for (const fallback of fallbacks) {
-      if (failed.length === 0) break;
-      if (fallback.token === access.token) continue;
-      const retried = await timer.time(`prs:${fallback.account}`, () => fetchPullRequests(fallback.token, failed));
-      failed = failed.filter((lookup) => {
-        const key = prLookupKey(lookup);
-        const result = retried.get(key);
-        if (!result?.ok) return true;
-        results.set(key, result);
-        accountOf.set(key, fallback.account);
-        tokenOf.set(key, fallback.token);
-        return false;
-      });
-    }
-  }
-  return { results, accountOf, tokenOf };
+/** Whether the session can be changing its PR now, so that PR is looked up on every sweep. */
+function isBeingWorkedOn({ activity, offline, updatedAt }: ActiveAgentSession, now: number): boolean {
+  if (offline) return false;
+  if (activity === 'working' || activity === 'queued') return true;
+  return now - Date.parse(updatedAt ?? '') < RECENTLY_UPDATED_MS;
 }
 
-/** Marks the PRs that got review comments after their last push. Without an answer from GitHub they stay unmarked. */
-async function addNewComments(prs: Array<{ id: string; token: string; pr: PrReadiness }>, timer: PhaseTimer): Promise<void> {
-  for (const token of new Set(prs.map((p) => p.token))) {
-    const mine = prs.filter((p) => p.token === token);
+// ── Review comments cache ─────────────────────────────────────────────────────
+// A new comment changes `updatedAt` of the PR. Resolving a thread may not, so the
+// comments are also read again after a while.
+
+const COMMENTS_MAX_AGE_MS = 10 * 60 * 1000;
+const commentsCache = new Map<string, { version: string; readAt: number; comments: PrNewComments | undefined }>();
+
+interface OpenPr {
+  id: string;
+  token: string;
+  version: string;
+  pr: PrReadiness;
+}
+
+/** Marks the PRs that got review comments after their last push. Without an answer from GitHub they keep what was known. */
+async function addNewComments(prs: OpenPr[], timer: PhaseTimer, now: number, force: boolean): Promise<void> {
+  const listed = new Set(prs.map((p) => p.id));
+  for (const id of commentsCache.keys()) if (!listed.has(id)) commentsCache.delete(id);
+  const due = prs.filter(({ id, version, pr }) => {
+    const known = commentsCache.get(id);
+    // Right after a push its time is not known yet (see pr-comments.ts), so read again while checks run.
+    return force || !known || known.version !== version || now - known.readAt >= COMMENTS_MAX_AGE_MS || pr.checks.blocking;
+  });
+  for (const token of new Set(due.map((p) => p.token))) {
+    if (graphqlBlockedUntil(token) !== null) continue;
+    const mine = due.filter((p) => p.token === token);
     try {
       const found = await timer.time('prComments', () => fetchNewComments(token, mine.map((p) => p.id)));
-      for (const { id, pr } of mine) {
-        const comments = found.get(id);
-        if (comments) pr.newComments = comments;
-      }
+      for (const { id, version } of mine) commentsCache.set(id, { version, readAt: now, comments: found.get(id) });
     } catch (err) {
       logger.warn('[ActiveSessions] could not read review comments:', err instanceof Error ? err.message : String(err));
     }
+  }
+  for (const { id, pr } of prs) {
+    const comments = commentsCache.get(id)?.comments;
+    if (comments) pr.newComments = comments;
   }
 }
 
@@ -460,16 +430,17 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
 
   // ── PR linking + readiness ──────────────────────────────────────────────────
   const cloudAccess: RepoAccess | null = token ? { token, account: options.accessAccount ?? '' } : null;
-  const { results, accountOf, tokenOf } = await fetchWithAccounts(
-    links.flatMap((l) => l.lookups),
-    cloudAccess,
-    options.accessForRepo ?? (async () => cloudAccess),
-    timer,
+  const force = options.forcePrLookups ?? false;
+  const results = await resolvePrLookups(
+    links.flatMap(({ session, lookups }) => {
+      const active = isBeingWorkedOn(session, now);
+      return lookups.map((lookup) => ({ lookup, active }));
+    }),
+    { cloud: cloudAccess, accessForRepo: options.accessForRepo ?? (async () => cloudAccess), timer, now, force },
   );
-  const checkedAt = new Date(now).toISOString();
 
   const entries: ActiveSessionEntry[] = [];
-  const openPrs: Array<{ id: string; token: string; pr: PrReadiness }> = [];
+  const openPrs: OpenPr[] = [];
   let hiddenCloud = 0;
   for (const { session, lookups, noLookupLabel: emptyLabel } of links) {
     let pr: PrReadiness | null = null;
@@ -477,26 +448,29 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
     let prAccount: string | null = null;
     let checked = false;
     for (const lookup of lookups) {
-      const key = prLookupKey(lookup);
-      const result = results.get(key);
-      if (!result) continue;
+      const resolved = results.get(prLookupKey(lookup));
+      if (!resolved) continue;
+      const { result, account, refreshError } = resolved;
+      const describeError = (error: string) => (account ? `${error} (checked as @${account})` : error);
       checked = true;
-      prAccount ??= accountOf.get(key) || null;
+      prAccount ??= account || null;
       if (!result.ok) {
-        const account = accountOf.get(key);
-        prError = account ? `${result.error} (checked as @${account})` : result.error;
+        prError = describeError(result.error);
         continue;
       }
       if (result.pr) {
         const found = result.pr;
         if (lookup.kind === 'branch' && finishedBeforeSession(found, session)) continue;
-        pr = timer.sync('readiness', () => evaluatePrReadiness(found, checkedAt));
-        prAccount = accountOf.get(key) || null;
-        prError = null;
-        const prToken = tokenOf.get(key);
-        if (pr.state === 'OPEN' && found.id && prToken) openPrs.push({ id: found.id, token: prToken, pr });
+        pr = timer.sync('readiness', () => evaluatePrReadiness(found, new Date(resolved.checkedAt).toISOString()));
+        prAccount = account || null;
+        // The last known PR, when GitHub gave no answer this time.
+        prError = refreshError ? describeError(refreshError) : null;
+        if (pr.state === 'OPEN' && found.id) {
+          openPrs.push({ id: found.id, token: resolved.token, version: `${found.updatedAt ?? ''}@${found.headRefOid}`, pr });
+        }
         break;
       }
+      if (refreshError) prError = describeError(refreshError);
     }
     if (pr) {
       session.repoFullName = pr.repoFullName;
@@ -527,7 +501,7 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
     });
   }
 
-  await addNewComments(openPrs, timer);
+  await addNewComments(openPrs, timer, now, force);
 
   // Report what is actually listed, so the source counts match the rows.
   if (sources.copilotCloud.ok && !sources.copilotCloud.skipped) {
@@ -543,6 +517,6 @@ export async function collectActiveSessions(options: CollectActiveSessionsOption
     entries,
     sources,
     readyCount: entries.filter((e) => e.verdict === 'ready').length,
-    refreshedAt: checkedAt,
+    refreshedAt: new Date(now).toISOString(),
   };
 }
