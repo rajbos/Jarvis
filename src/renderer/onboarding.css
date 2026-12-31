@@ -6190,7 +6190,12 @@ h5.ec-heading { font-size: 0.9375rem; }
   border-bottom: 1px solid #1e3a5a;
 }
 
-.as-pills {
+.as-statebar {
+  padding: 0.5rem 1rem 0;
+}
+
+.as-pills,
+.as-state-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;

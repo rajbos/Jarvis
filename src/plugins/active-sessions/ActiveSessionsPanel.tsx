@@ -342,7 +342,7 @@ function loadFilters(): StoredFilters {
 
 function StatePills({ entries, state, onChange }: { entries: ActiveSessionEntry[]; state: StateFilter; onChange: (s: StateFilter) => void }) {
   return (
-    <div class="as-pills" role="group" aria-label="Filter by session state">
+    <div class="as-state-pills" role="group" aria-label="Filter by session state">
       <button class={`as-pill${state === 'all' ? ' as-pill--active' : ''}`} aria-pressed={state === 'all'} onClick={() => onChange('all')}>
         Any state <span class="as-pill-count">{entries.length}</span>
       </button>
@@ -556,7 +556,7 @@ export function ActiveSessionsPanel({ onOpenAoeSetup, aoeStart, aoeSetUp }: { on
       </div>
 
       {snapshot && (
-        <div class="as-toolbar as-toolbar--states">
+        <div class="as-statebar">
           <StatePills entries={sourceFiltered} state={stateFilter} onChange={setStateFilter} />
         </div>
       )}
