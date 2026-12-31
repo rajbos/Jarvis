@@ -4,19 +4,26 @@
 //   2. if a Copilot code review is attached to the PR, it has finished on the
 //      head commit (a review of an older commit is "stale" → not ready).
 //
-// All PR data is fetched with batched GraphQL queries, in two steps: which PR does
-// each lookup mean (cheap), then the checks and reviews of the open ones (6 points
-// per 10 PRs). The pure evaluatePrReadiness() evaluates the result.
+// Batched GraphQL queries tell which PR each lookup means, and then the reviews and
+// merge state of the open ones. Their checks come from the REST API (pr-checks.ts), or
+// from GraphQL while the REST quota is used up.
+// The pure evaluatePrReadiness() evaluates the result.
 
 import type { CopilotReviewStatus, PrCheckDetail, PrReadiness, ReadinessStage } from '../plugins/types';
 import { githubRequest } from './github-api';
 import { GitHubRateLimitError } from './github-fetch';
+import { ChecksRequestError, fetchCommitChecks } from './pr-checks';
+import { blockedUntil } from './rate-limit-counters';
 
 const GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql';
 /** Lookups per summary query: 1 point each query. */
 const SUMMARY_BATCH_SIZE = 50;
-/** Open PRs per detail query: 6 points each query. */
-const DETAIL_BATCH_SIZE = 10;
+/** Open PRs per review query: 1 point each query. */
+const REVIEW_BATCH_SIZE = 30;
+/** Open PRs per query for reviews and checks together: 6 points each query. */
+const REVIEW_AND_CHECK_BATCH_SIZE = 10;
+/** Open PRs whose checks are read at the same time. */
+const CHECKS_CONCURRENCY = 3;
 
 /** Check-run name GitHub uses for the Copilot code review agent. */
 export const COPILOT_REVIEW_CHECK_NAME = 'copilot-pull-request-reviewer';
@@ -34,10 +41,25 @@ const PR_SUMMARY_FIELDS = `
 `;
 
 // Team{…} is deliberately not selected — it requires read:org and fails otherwise.
-// `checkSuites(last: 5, filterBy: { checkName })` would be six times cheaper, but GitHub
-// then leaves out suites that do contain the Copilot review run (seen on 2026-12-31).
-const PR_DETAIL_FIELDS = `${PR_SUMMARY_FIELDS}
+// These stay on GraphQL: REST leaves a requested Copilot review out of
+// `requested_reviewers`, and the rest comes along without extra points.
+const REVIEW_FIELDS = `${PR_SUMMARY_FIELDS}
   mergeable
+  reviewRequests(first: 20) {
+    nodes { requestedReviewer { __typename ... on Bot { login } ... on User { login } } }
+  }
+  reviews(last: 30) {
+    nodes { author { __typename login } state submittedAt commit { oid } }
+  }
+`;
+const PR_REVIEW_FIELDS = `${REVIEW_FIELDS}
+  commits(last: 1) { nodes { commit { oid committedDate } } }
+`;
+
+// Only for when the REST quota is used up. `checkSuites` makes this expensive, but
+// `checkSuites(last: 5, filterBy: { checkName })` leaves out suites that do contain the
+// Copilot review run (seen on 2026-12-31).
+const PR_REVIEW_AND_CHECK_FIELDS = `${REVIEW_FIELDS}
   commits(last: 1) {
     nodes {
       commit {
@@ -69,17 +91,11 @@ const PR_DETAIL_FIELDS = `${PR_SUMMARY_FIELDS}
       }
     }
   }
-  reviewRequests(first: 20) {
-    nodes { requestedReviewer { __typename ... on Bot { login } ... on User { login } } }
-  }
-  reviews(last: 30) {
-    nodes { author { __typename login } state submittedAt commit { oid } }
-  }
 `;
 
-// ── Raw GraphQL shapes ────────────────────────────────────────────────────────
+// ── Raw shapes, as GraphQL names them ─────────────────────────────────────────
 
-interface RawContext {
+export interface RawContext {
   __typename: 'CheckRun' | 'StatusContext' | string;
   id?: string;
   name?: string;
@@ -100,7 +116,7 @@ interface RawContext {
   } | null;
 }
 
-interface RawCheckRun {
+export interface RawCheckRun {
   name: string;
   status: string;
   conclusion: string | null;
@@ -495,6 +511,59 @@ async function runLookups(accessToken: string, lookups: PrLookup[], prFields: st
   return results;
 }
 
+type PrWithReviews = Omit<RawPullRequest, 'commits'> & { commits: { nodes: Array<{ commit: { oid: string; committedDate?: string | null } }> } };
+
+/** Add the checks of the head commit. GitHub's rate-limit errors are thrown, others become the result. */
+async function withChecks(accessToken: string, pr: PrWithReviews): Promise<PrLookupResult> {
+  try {
+    const { contexts, separate } = await fetchCommitChecks(accessToken, pr.repository.nameWithOwner, pr.headRefOid, COPILOT_REVIEW_CHECK_NAME);
+    const commit = {
+      oid: pr.headRefOid,
+      committedDate: pr.commits.nodes[0]?.commit.committedDate,
+      statusCheckRollup: contexts.totalCount > 0 ? { state: rollupState(contexts.nodes), contexts } : null,
+      checkSuites: { nodes: [{ checkRuns: { nodes: separate } }] },
+    };
+    return { ok: true, pr: { ...pr, commits: { nodes: [{ commit }] } } };
+  } catch (err) {
+    if (err instanceof GitHubRateLimitError) throw err;
+    const error = err instanceof Error ? err.message : String(err);
+    // Refused for this token: another one may be allowed to read the checks.
+    const refused = err instanceof ChecksRequestError && (err.status === 403 || err.status === 404);
+    return { ok: false, error, ...(refused ? {} : { noAnswer: 'failed' as const }) };
+  }
+}
+
+/** Only used when GitHub has more checks than it lists. */
+function rollupState(contexts: RawContext[]): string {
+  const pending = contexts.some((c) => (c.__typename === 'CheckRun' ? c.status !== 'COMPLETED' : c.state === 'PENDING'));
+  return pending ? 'PENDING' : 'SUCCESS';
+}
+
+/** The checks of these open PRs, a few at a time. Once a quota is used up, the rest is not asked. */
+async function addChecks(accessToken: string, prs: Map<string, PrWithReviews>): Promise<Map<string, PrLookupResult>> {
+  const results = new Map<string, PrLookupResult>();
+  const queue = [...prs];
+  const until = blockedUntil(accessToken, 'core');
+  let refusal = until === null ? null : new GitHubRateLimitError('https://api.github.com', null, until - Date.now());
+  const work = async (): Promise<void> => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [key, pr] = next;
+      if (!refusal) {
+        try {
+          results.set(key, await withChecks(accessToken, pr));
+          continue;
+        } catch (err) {
+          if (!(err instanceof GitHubRateLimitError)) throw err;
+          refusal = err;
+        }
+      }
+      results.set(key, { ok: false, error: refusal.message, noAnswer: 'rate_limited' });
+    }
+  };
+  await Promise.all(Array.from({ length: CHECKS_CONCURRENCY }, work));
+  return results;
+}
+
 /**
  * Resolve many PR lookups with as few GraphQL points as possible. Results are
  * keyed by {@link prLookupKey}. A lookup that GitHub rejects (e.g. repo not
@@ -522,11 +591,25 @@ export async function fetchPullRequests(
   }
   if (open.size === 0) return results;
 
-  const detailed = await runLookups(accessToken, [...open.values()], PR_DETAIL_FIELDS, DETAIL_BATCH_SIZE);
+  const reviewed = await runLookups(accessToken, [...open.values()], PR_REVIEW_FIELDS, REVIEW_BATCH_SIZE);
+  const stillOpen = new Map<string, PrWithReviews>();
+  for (const [key, result] of reviewed) {
+    // Merged or closed since the first query: its checks are not needed.
+    if (result.ok && result.pr) {
+      if (result.pr.state === 'OPEN') stillOpen.set(key, result.pr);
+      else reviewed.set(key, { ok: true, pr: { ...result.pr, commits: { nodes: [] } } });
+    }
+  }
+  const checked = await addChecks(accessToken, stillOpen);
+  const refused = [...open.values()].filter((l) => {
+    const result = checked.get(prLookupKey(l));
+    return result?.ok === false && result.noAnswer === 'rate_limited';
+  });
+  for (const [key, result] of await runLookups(accessToken, refused, PR_REVIEW_AND_CHECK_FIELDS, REVIEW_AND_CHECK_BATCH_SIZE)) checked.set(key, result);
   for (const [key, result] of results) {
     const lookup = result.ok && result.pr?.id ? open.get(result.pr.id) : undefined;
     if (!lookup) continue;
-    const found = detailed.get(prLookupKey(lookup));
+    const found = checked.get(prLookupKey(lookup)) ?? reviewed.get(prLookupKey(lookup));
     // Without its checks an open PR would look ready, so it needs them or an error.
     results.set(key, found && (!found.ok || found.pr) ? found : { ok: false, error: 'GitHub returned no details for the PR', noAnswer: 'failed' });
   }

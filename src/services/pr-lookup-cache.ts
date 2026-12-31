@@ -5,7 +5,7 @@
 // limit, network), the last known PR stays, with the time it was read.
 
 import { GitHubRateLimitError } from './github-fetch';
-import { graphqlBlockedUntil } from './graphql-quota';
+import { blockedUntil } from './rate-limit-counters';
 import { evaluatePrReadiness, fetchPullRequests, prLookupKey, type PrLookup, type PrLookupResult } from './pr-readiness';
 import type { PhaseTimer } from './phase-timer';
 import { prChangeKey } from './webhook-relay';
@@ -97,7 +97,7 @@ function isDue(entry: CacheEntry | undefined, active: boolean, now: number): boo
 
 /** No request while GitHub refuses this token: it would only be refused again. */
 async function fetchUnlessBlocked(token: string, lookups: PrLookup[]): Promise<Map<string, PrLookupResult>> {
-  const until = graphqlBlockedUntil(token);
+  const until = blockedUntil(token, 'graphql');
   if (until === null) return fetchPullRequests(token, lookups);
   const { message: error } = new GitHubRateLimitError('https://api.github.com/graphql', null, until - Date.now());
   return new Map(lookups.map((l) => [prLookupKey(l), { ok: false, error, noAnswer: 'rate_limited' }]));

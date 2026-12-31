@@ -17,7 +17,7 @@ import {
   SETTLED_PR_MAX_AGE_MS,
   type RepoAccess,
 } from '../../src/services/pr-lookup-cache';
-import { blockGraphql, resetGraphqlQuota } from '../../src/services/graphql-quota';
+import { blockResource, resetCounters } from '../../src/services/rate-limit-counters';
 import { PhaseTimer } from '../../src/services/phase-timer';
 
 const NOW = Date.parse('2030-01-01T12:00:00Z');
@@ -58,7 +58,7 @@ const numberOf = (r: Awaited<ReturnType<typeof resolve>>) => (r?.result.ok ? r.r
 beforeEach(() => {
   vi.mocked(fetchPullRequests).mockReset();
   resetPrLookupCache();
-  resetGraphqlQuota();
+  resetCounters();
 });
 
 describe('how long a lookup is reused', () => {
@@ -160,10 +160,10 @@ describe('when GitHub gives no answer', () => {
   it('sends nothing until the reset once the token is refused', async () => {
     answers(found(pr()), found(pr()));
     await resolve(NOW, { active: true });
-    blockGraphql('tok', Date.now() + 60_000);
+    blockResource('tok', 'graphql', Date.now() + 60_000);
     expect(await resolve(NOW + 1, { active: true })).toMatchObject({ checkedAt: NOW, refreshError: expect.stringContaining('rate limit') });
     expect(fetchPullRequests).toHaveBeenCalledTimes(1);
-    resetGraphqlQuota();
+    resetCounters();
     await resolve(NOW + 2, { active: true });
     expect(fetchPullRequests).toHaveBeenCalledTimes(2);
   });
