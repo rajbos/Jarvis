@@ -7288,9 +7288,11 @@ textarea.aoe-new-input {
 /* ── Setup tab: tab menu + the selected item ─────────────────────────────── */
 .setup-layout {
   display: flex;
+  flex-direction: column;
   gap: 1.25rem;
   align-items: flex-start;
   width: max-content;
+  min-width: 100%;
 }
 
 /* Stays in view while the panels of the selected item scroll sideways. */
@@ -7298,11 +7300,12 @@ textarea.aoe-new-input {
   position: sticky;
   left: 0;
   z-index: 1;
-  flex: 0 0 220px;
-  width: 220px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: nowrap;
   gap: 0.25rem;
+  max-width: 100%;
+  overflow-x: auto;
   padding: 0.35rem;
   background: #16213e;
   border: 1px solid #0f3460;
@@ -7310,18 +7313,18 @@ textarea.aoe-new-input {
 }
 
 .setup-menu-item {
-  display: flex;
+  flex: 0 0 auto;
+  display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  width: 100%;
-  padding: 0.6rem 0.75rem;
+  gap: 0.5rem;
+  padding: 0.5rem 0.9rem;
   background: transparent;
   color: var(--text-muted);
   border: none;
-  border-left: 3px solid transparent;
+  border-bottom: 3px solid transparent;
   border-radius: 5px;
   font-size: 0.95rem;
-  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -7334,7 +7337,7 @@ textarea.aoe-new-input {
 .setup-menu-active:hover {
   color: #fff;
   background: rgba(15, 52, 96, 0.8);
-  border-left-color: #e94560;
+  border-bottom-color: #e94560;
 }
 
 .setup-menu-icon {

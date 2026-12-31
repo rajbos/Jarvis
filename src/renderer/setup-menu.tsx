@@ -17,14 +17,14 @@ const ICONS: Record<StepBadgeStatus, string> = {
   error: '!',
 };
 
-/** Vertical tab list of the Setup tab: one tab per item, with its state icon. */
+/** Horizontal tab list of the Setup tab: one tab per item, with its state icon. */
 export function SetupMenu({ items, active, onSelect }: {
   items: SetupMenuItem[];
   active: SetupSection;
   onSelect: (id: SetupSection) => void;
 }) {
   return (
-    <div class="setup-menu" role="tablist" aria-orientation="vertical" aria-label="Setup">
+    <div class="setup-menu" role="tablist" aria-orientation="horizontal" aria-label="Setup">
       {items.map((item) => (
         <button
           key={item.id}
