@@ -10,6 +10,9 @@ const TAG_LENGTH = 16;
 // The key is loaded once per key file, so a running instance keeps working
 // even if another process rewrites the file underneath it.
 let currentKeyCache: { file: string; key: Buffer } | null = null;
+// scrypt is slow on purpose (~80 ms, blocking), and every token read or write
+// needs the key: derive it once per JARVIS_ENCRYPTION_KEY value.
+let envKeyCache: { secret: string; key: Buffer } | null = null;
 let retiredKeysCache: { dir: string; keys: Buffer[] } | null = null;
 
 /**
@@ -298,6 +301,7 @@ function loadSafeStorage(): Electron.SafeStorage | null {
 /** Forget cached keys (tests switch JARVIS_CONFIG_DIR between cases). */
 export function resetEncryptionKeyCache(): void {
   currentKeyCache = null;
+  envKeyCache = null;
   retiredKeysCache = null;
 }
 
@@ -315,7 +319,8 @@ export function resetEncryptionKeyCache(): void {
 export function getEncryptionKey(): Buffer {
   const envKey = process.env.JARVIS_ENCRYPTION_KEY;
   if (envKey) {
-    return deriveKey(envKey);
+    if (envKeyCache?.secret !== envKey) envKeyCache = { secret: envKey, key: deriveKey(envKey) };
+    return envKeyCache.key;
   }
 
   const safeStorage = loadSafeStorage();
