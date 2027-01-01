@@ -31,12 +31,13 @@ jobs:
             exit 0
           fi
 
-          # Track the pinned gh-aw minor line (pre-releases included, since gh-aw ships almost
-          # exclusively as pre-releases). Bump PINNED_MINOR deliberately when upgrading gh-aw.
-          PINNED_MINOR="v0.90"
+          # Track stable releases of the pinned gh-aw minor line. Pre-releases are ignored, so the
+          # check does not ask for a move off a stable version to a pre-release.
+          # Bump PINNED_MINOR deliberately when upgrading gh-aw.
+          PINNED_MINOR="v1.4"
 
           LATEST_VERSION=$(gh release list --repo github/gh-aw --limit 100 \
-            --exclude-drafts --json tagName --jq '.[].tagName' \
+            --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' \
             | grep -E "^${PINNED_MINOR//./\\.}\.[0-9]+$" | sort -V | tail -1 || true)
           if [ -z "$LATEST_VERSION" ]; then
             echo "Could not determine latest gh-aw ${PINNED_MINOR}.x version. Exiting."
