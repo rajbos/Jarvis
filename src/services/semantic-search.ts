@@ -130,22 +130,116 @@ export function deleteEmbeddingsForFile(db: SqlJsDatabase, fileId: number): void
   db.run('DELETE FROM file_embeddings WHERE file_id = ?', [fileId]);
 }
 
+export interface ModelEmbeddingStats {
+  model: string;
+  chunkCount: number;
+  fileCount: number;
+}
+
 export interface EmbeddingStats {
+  /** The active model, or the one with the most vectors before one is active. */
   model: string | null;
   chunkCount: number;
   fileCount: number;
+  /** Models that also have vectors stored, e.g. while switching to another model. */
+  otherModels: ModelEmbeddingStats[];
+}
+
+/** Counts per model, most embedded files first; ties are broken by name. */
+function listModelStats(db: SqlJsDatabase): ModelEmbeddingStats[] {
+  const res = db.exec(
+    `SELECT model, COUNT(*) AS chunks, COUNT(DISTINCT file_id) AS files
+     FROM file_embeddings GROUP BY model ORDER BY files DESC, chunks DESC, model`,
+  );
+  return (res[0]?.values ?? []).map((v) => ({
+    model: v[0] as string,
+    chunkCount: v[1] as number,
+    fileCount: v[2] as number,
+  }));
 }
 
 /** Chunk/file counts per model, or null when the table is absent (old index). */
 export function getEmbeddingStats(db: SqlJsDatabase): EmbeddingStats | null {
   if (!hasEmbeddingsTable(db)) return null;
-  const res = db.exec(
-    `SELECT model, COUNT(*) AS chunks, COUNT(DISTINCT file_id) AS files
-     FROM file_embeddings GROUP BY model ORDER BY chunks DESC`,
+  const all = listModelStats(db);
+  const active = getActiveEmbedModel(db);
+  const main = all.find((m) => m.model === active) ?? all[0];
+  if (!main) return { model: null, chunkCount: 0, fileCount: 0, otherModels: [] };
+  return { ...main, otherModels: all.filter((m) => m !== main) };
+}
+
+// ── Active embedding model ────────────────────────────────────────────────────
+// Vectors of different models cannot be compared, so one model is "active". It
+// stays active while it is installed. Another model takes over, and the older
+// vectors are dropped, only once it covers (nearly) all files.
+
+/** index_meta key; absent on indexes built before the active model was stored. */
+const ACTIVE_EMBED_MODEL_KEY = 'active_embed_model';
+
+/**
+ * Share of the files with text a model must have embedded before it is used.
+ * Below 1 because a file whose embedding keeps failing must not block a switch.
+ */
+export const USABLE_EMBED_COVERAGE = 0.9;
+
+export function getActiveEmbedModel(db: SqlJsDatabase): string | null {
+  try {
+    const value = db.exec('SELECT value FROM index_meta WHERE key = ?', [ACTIVE_EMBED_MODEL_KEY])[0]?.values[0]?.[0];
+    return typeof value === 'string' && value ? value : null;
+  } catch {
+    return null; // no index_meta table
+  }
+}
+
+/**
+ * Choose between the installed embedding models: the active one, else the one
+ * with the most vectors (an unfinished switch, or an index from before the
+ * active model was stored), else the first in `installed`.
+ */
+export function chooseEmbedModel(db: SqlJsDatabase, installed: string[]): string | null {
+  const active = getActiveEmbedModel(db);
+  if (active && installed.includes(active)) return active;
+  const stored = hasEmbeddingsTable(db) ? listModelStats(db).find((m) => installed.includes(m.model)) : undefined;
+  return stored?.model ?? installed[0] ?? null;
+}
+
+/** True when `model` has vectors for (nearly) all files with text, optionally within one repo. */
+export function hasUsableCoverage(db: SqlJsDatabase, model: string, repoPath?: string): boolean {
+  if (!hasEmbeddingsTable(db)) return false;
+  const repoFilter = repoPath ? ' AND f.repo_path = ?' : '';
+  const repoParams = repoPath ? [repoPath] : [];
+  const count = (sql: string, params: string[]): number => (db.exec(sql, params)[0]?.values[0]?.[0] as number | undefined) ?? 0;
+  const embedded = count(
+    `SELECT COUNT(DISTINCT e.file_id) FROM file_embeddings e JOIN indexed_files f ON f.id = e.file_id
+     WHERE e.model = ? AND f.has_content = 1${repoFilter}`,
+    [model, ...repoParams],
   );
-  if (!res[0] || res[0].values.length === 0) return { model: null, chunkCount: 0, fileCount: 0 };
-  const [model, chunkCount, fileCount] = res[0].values[0] as [string, number, number];
-  return { model, chunkCount, fileCount };
+  if (embedded === 0) return false;
+  const total = count(`SELECT COUNT(*) FROM indexed_files f WHERE f.has_content = 1${repoFilter}`, repoParams);
+  return embedded >= total * USABLE_EMBED_COVERAGE;
+}
+
+/**
+ * Make `model` the active model and drop the vectors of all others, but only
+ * when it has usable coverage; otherwise nothing changes. Returns the number of
+ * chunks removed.
+ */
+export function activateEmbedModel(db: SqlJsDatabase, model: string): number {
+  if (!hasUsableCoverage(db, model)) return 0;
+  db.run('INSERT INTO index_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [
+    ACTIVE_EMBED_MODEL_KEY,
+    model,
+  ]);
+  const stale = listModelStats(db).filter((m) => m.model !== model);
+  if (stale.length === 0) return 0;
+  db.run('DELETE FROM file_embeddings WHERE model != ?', [model]);
+  try {
+    // Deleting only frees pages inside the file; VACUUM makes the file smaller.
+    db.run('VACUUM');
+  } catch (err) {
+    logger.warn('[SemanticSearch] Could not compact the index:', err instanceof Error ? err.message : String(err));
+  }
+  return stale.reduce((sum, m) => sum + m.chunkCount, 0);
 }
 
 // ── Embedding pending files ───────────────────────────────────────────────────
@@ -258,7 +352,7 @@ export interface SemanticHit {
 
 export interface SemanticSearchOptions {
   repoPath?: string;
-  /** Restrict to embeddings of this model; defaults to the dominant model. */
+  /** Model that embeds the query; only its vectors are searched. Defaults to the active model. */
   model?: string | null;
   limit?: number;
   /** Minimum cosine similarity to include (default 0 — ranking decides). */
@@ -369,9 +463,10 @@ export interface SemanticSearchResult {
 }
 
 /**
- * Semantic search with full-text fallback: when the index is missing, has no
- * embeddings for the resolved model, or no embedder is available (Ollama
- * down), the query falls back to the FTS index and `mode` says so.
+ * Semantic search with full-text fallback: when the model has no usable
+ * coverage of the searched files (still being embedded, e.g. after a model
+ * switch), or no embedder is available (Ollama down), the query falls back to
+ * the FTS index and `mode` says so.
  */
 export async function semanticSearchLocalFiles(
   db: SqlJsDatabase | null,
@@ -381,9 +476,8 @@ export async function semanticSearchLocalFiles(
   if (!db) {
     return { query, indexAvailable: false, embeddingsAvailable: false, mode: 'full-text', model: null, hits: [] };
   }
-  const stats = getEmbeddingStats(db);
-  const model = opts.model ?? stats?.model ?? null;
-  const embeddingsAvailable = !!model && (stats?.chunkCount ?? 0) > 0;
+  const model = opts.model ?? getEmbeddingStats(db)?.model ?? null;
+  const embeddingsAvailable = !!model && hasUsableCoverage(db, model, opts.repoPath);
 
   if (opts.embed && model && embeddingsAvailable) {
     try {

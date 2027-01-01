@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { useViewHarness, type OpenedView } from './harness/view-harness';
 import { FIXTURE_USER } from './harness/fixtures';
+import type { LocalIndexStatus } from '../../src/plugins/types';
 
 const harness = useViewHarness();
 
@@ -43,6 +44,37 @@ describe('settings window', () => {
     await expect.poll(async () => (await view.calls('setStartupSettings')).map((c) => c.args[0])).toEqual([
       { openAtLogin: true, startMinimized: false },
     ]);
+    await expectCleanRender(view);
+  });
+});
+
+describe('settings window — file index', () => {
+  const openWith = async (embeddings: NonNullable<LocalIndexStatus['status']>['embeddings']) => {
+    const view = await harness.open('settings', {
+      responses: {
+        localGetIndexStatus: {
+          running: false, progress: null, error: null, indexPath: 'C:\\fixtures\\index.sqlite',
+          status: { schemaVersion: 2, repoCount: 3, fileCount: 120, contentCount: 100, lastRunAt: null, embeddings, repos: [] },
+        },
+      },
+    });
+    return { view, line: view.page.locator('#mcp-index-embeddings') };
+  };
+
+  it('shows the embedding model, its coverage and other stored models', async () => {
+    const { view, line } = await openWith({
+      model: 'fixture-embed-a', chunkCount: 96, fileCount: 95,
+      otherModels: [{ model: 'fixture-embed-b', chunkCount: 12, fileCount: 10 }],
+    });
+    await expect.poll(() => line.innerText()).toBe(
+      'Semantic search: 95 of 100 files with text embedded with fixture-embed-a. Also stored: fixture-embed-b (10 files).',
+    );
+    await expectCleanRender(view);
+  });
+
+  it('says what is needed when nothing is embedded', async () => {
+    const { view, line } = await openWith({ model: null, chunkCount: 0, fileCount: 0, otherModels: [] });
+    await expect.poll(() => line.innerText()).toContain('no files embedded yet');
     await expectCleanRender(view);
   });
 });

@@ -1,12 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   checkOllama,
+  listEmbedModels,
   streamChat,
   chatWithTools,
   ToolsNotSupportedError,
   OllamaTimeoutError,
   OLLAMA_FIRST_RESPONSE_TIMEOUT_MS,
   OLLAMA_STALL_TIMEOUT_MS,
+  type OllamaModel,
   type OllamaTool,
   type ChatMessage,
 } from '../../src/services/ollama';
@@ -31,6 +33,23 @@ function makeMockBody(lines: string[]) {
     },
   };
 }
+
+describe('listEmbedModels', () => {
+  const status = (...names: string[]) => ({
+    available: true, baseUrl: '', models: names.map((name) => ({ name }) as OllamaModel),
+  });
+
+  it('returns the same order however Ollama lists the models', () => {
+    const expected = ['nomic-embed-text:latest', 'all-embed:latest', 'mxbai-embed-large:latest'];
+    expect(listEmbedModels(status('mxbai-embed-large:latest', 'llama3.2:3b', 'nomic-embed-text:latest', 'all-embed:latest'))).toEqual(expected);
+    expect(listEmbedModels(status('all-embed:latest', 'nomic-embed-text:latest', 'mxbai-embed-large:latest'))).toEqual(expected);
+  });
+
+  it('is empty without an embedding model or when Ollama is down', () => {
+    expect(listEmbedModels(status('llama3.2:3b'))).toEqual([]);
+    expect(listEmbedModels({ ...status('nomic-embed-text'), available: false })).toEqual([]);
+  });
+});
 
 const MODEL = 'llama3.2:3b';
 const MESSAGES: ChatMessage[] = [{ role: 'user', content: 'Hello' }];

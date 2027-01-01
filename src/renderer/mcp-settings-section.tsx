@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { copyToClipboard } from '../plugins/clipboard';
 import { useTimeouts } from '../plugins/shared/timeouts';
+import type { LocalIndexStatus } from '../plugins/types';
 
 export interface McpClientConfigView {
   claudeDesktop: string;
@@ -32,7 +33,7 @@ export interface IndexStatusView {
   progress: IndexProgressView | null;
   error: string | null;
   indexPath: string | null;
-  status: { repoCount: number; fileCount: number; contentCount: number; lastRunAt: string | null } | null;
+  status: Pick<NonNullable<LocalIndexStatus['status']>, 'repoCount' | 'fileCount' | 'contentCount' | 'lastRunAt' | 'embeddings'> | null;
 }
 
 export interface McpSectionApi {
@@ -55,6 +56,16 @@ function formatWhen(iso: string | null): string {
   if (!iso) return 'never';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
+/** One line on semantic search: which model's vectors the index holds, and for how many files. */
+function embeddingSummary({ embeddings, contentCount }: NonNullable<IndexStatusView['status']>): string {
+  if (!embeddings?.model) {
+    return 'Semantic search: no files embedded yet. It needs an embedding model in Ollama, for example nomic-embed-text.';
+  }
+  const others = embeddings.otherModels.map((m) => `${m.model} (${m.fileCount.toLocaleString()} files)`).join(', ');
+  return `Semantic search: ${embeddings.fileCount.toLocaleString()} of ${contentCount.toLocaleString()} files with text embedded with ${embeddings.model}.`
+    + (others ? ` Also stored: ${others}.` : '');
 }
 
 export function McpServerSection({ api }: { api: McpSectionApi }) {
@@ -149,6 +160,9 @@ export function McpServerSection({ api }: { api: McpSectionApi }) {
           {index.status.repoCount} repos, {index.status.fileCount.toLocaleString()} files
           ({index.status.contentCount.toLocaleString()} with text). Last built: {formatWhen(index.status.lastRunAt)}.
         </p>
+      )}
+      {index?.status && !running && (
+        <p class="hint" id="mcp-index-embeddings">{embeddingSummary(index.status)}</p>
       )}
       {index && !index.status && !running && (
         <p class="hint" id="mcp-index-summary">Not built yet. Add a local scan folder and run a scan, or press Index now.</p>

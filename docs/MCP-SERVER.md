@@ -68,7 +68,8 @@ Tools are grouped into families by prefix. `github_*` answers "where is / what h
 |---|---|
 | `github_find` | One-shot search across remote repos, local clones, notifications **and file contents**. Start here when you do not know where something lives (e.g. "azure devops pipeline minutes") |
 | `github_search_files` | Full-text search over file paths and contents inside local clones. Best for "where is the script that does X". Options: `repoPath`, `kind` (script/doc/config/source/other), `limit` |
-| `github_index_status` | What the file index covers: repos, files, last build time, per-repo counts and skip reasons |
+| `github_semantic_search` | Search file contents by meaning with a local Ollama embedding model; falls back to full-text search (`mode: "full-text"`). Options: `repoPath`, `limit` |
+| `github_index_status` | What the file index covers: repos, files, last build time, embedding model and coverage, per-repo counts and skip reasons |
 | `github_search_repos` | Search discovered GitHub repos by words in name, description, language or the cached README (top 200 lines); ranks name > description > README. Returns metadata, the user's `roles` on the repo (owner, org_member, collaborator, contributor, starred, watcher), a README snippet and known local clone paths. Options: `owner`, `roles`, `includeArchived`, `limit`. READMEs are trickle-loaded in the background (a small batch per minute, conditional requests), so freshly discovered repos can lack a README for a while. Orgs with more than 500 repos are skipped until approved in the Organizations panel |
 | `github_local_repos` | List git clones found on this machine with paths, remotes and linked GitHub repo; optional `query` filter |
 | `github_notifications` | Cached GitHub notifications, newest first. Filters: `query`, `repo` (`owner/repo` or `owner`), `unreadOnly`, `since`, `limit` |
@@ -86,6 +87,12 @@ The README texts that `github_search_repos` and `github_find` search are in `jar
 - Every file is indexed by path. Text is stored for scripts and docs (first 16 KB), config (8 KB) and source files (2 KB); lock files, minified files and binaries are path-only.
 - Each repo gets at most 1 MB of text. Files are processed scripts-first and shallow-paths-first so the cap keeps the most useful content; the rest stays searchable by path.
 - Re-runs are incremental (size + mtime), and the file is written atomically so the MCP server never reads a half-written index.
+
+Semantic search uses one embedding model at a time:
+
+- The first index run uses `nomic-embed-text` when it is installed, otherwise the first installed model with "embed" in its name, alphabetically. That model stays in use while it is installed, also when other embedding models are added.
+- To switch, remove the current model from Ollama (`ollama rm <model>`) with another one installed. The next index run embeds all files again with the other model.
+- The vectors of the old model are kept until the new one covers at least 90% of the files with text, and are then deleted. Until that point searches use full-text. Reinstalling the old model before then switches back to it.
 
 The index is kept out of `jarvis.db` on purpose: sql.js persists a database by rewriting the whole file, and the index is tens of megabytes.
 

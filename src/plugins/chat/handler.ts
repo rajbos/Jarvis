@@ -4,9 +4,6 @@ import type { Database as SqlJsDatabase } from 'sql.js';
 import {
   streamChat,
   chatWithTools,
-  checkOllama,
-  embedTexts,
-  pickEmbedModel,
   ToolsNotSupportedError,
   type ChatMessage,
   type OllamaTool,
@@ -14,6 +11,7 @@ import {
 } from '../../services/ollama';
 import { getConfigValue, getDatabasePath } from '../../storage/database';
 import { buildSystemContext, searchReposForChat, searchSecretsForChat, searchOneNoteForChat, searchProjectBudgetForChat, searchFilesForChat, semanticSearchFilesForChat } from './db-helpers';
+import { resolveEmbedder } from '../../services/embedder';
 import { getIndexDbPath, openIndexDatabase } from '../../services/local-file-index';
 import { safeHandle } from '../ipc-utils';
 import { loadChatHistory, saveChatHistory, clearChatHistory } from './history';
@@ -208,15 +206,8 @@ export async function searchFilesFromIndex(
     if (mode === 'semantic') {
       // Semantic path: embed the query with the local Ollama model; when no
       // embedding model is available semanticSearchLocalFiles falls back to FTS.
-      let model: string | null = null;
-      let embed: ((texts: string[]) => Promise<number[][]>) | undefined;
-      try {
-        model = pickEmbedModel(await checkOllama());
-        if (model) embed = (texts: string[]) => embedTexts(model!, texts);
-      } catch {
-        // Ollama down — the fallback inside semanticSearchLocalFiles handles it.
-      }
-      return await semanticSearchFilesForChat(idx, query, { embed, model, repoPath, limit });
+      const embedder = await resolveEmbedder(idx);
+      return await semanticSearchFilesForChat(idx, query, { ...embedder, repoPath, limit });
     }
     return searchFilesForChat(idx, query, { repoPath, kind, limit });
   } finally {

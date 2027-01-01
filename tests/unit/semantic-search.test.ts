@@ -5,10 +5,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  activateEmbedModel,
+  chooseEmbedModel,
   chunkText,
   cosineSimilarity,
   deleteEmbeddingsForFile,
   embedPendingFiles,
+  getActiveEmbedModel,
   getEmbeddingStats,
   hasEmbeddingsTable,
   rankBySimilarity,
@@ -100,7 +103,7 @@ describe('embeddings table on the index DB', () => {
 
   it('exists on a freshly created index (schema v2)', () => {
     expect(hasEmbeddingsTable(db)).toBe(true);
-    expect(getEmbeddingStats(db)).toEqual({ model: null, chunkCount: 0, fileCount: 0 });
+    expect(getEmbeddingStats(db)).toEqual({ model: null, chunkCount: 0, fileCount: 0, otherModels: [] });
   });
 
   it('is absent on a pre-v2 index and all helpers tolerate that', async () => {
@@ -148,9 +151,9 @@ describe('embeddings table on the index DB', () => {
     storeEmbedding(db, 42, 'fake-model', 0, 'chunk text', [1, 0, 0]);
     storeEmbedding(db, 42, 'fake-model', 1, 'more text', [0, 1, 0]);
     storeEmbedding(db, 43, 'fake-model', 0, 'other file', [0, 0, 1]);
-    expect(getEmbeddingStats(db)).toEqual({ model: 'fake-model', chunkCount: 3, fileCount: 2 });
+    expect(getEmbeddingStats(db)).toEqual({ model: 'fake-model', chunkCount: 3, fileCount: 2, otherModels: [] });
     deleteEmbeddingsForFile(db, 42);
-    expect(getEmbeddingStats(db)).toEqual({ model: 'fake-model', chunkCount: 1, fileCount: 1 });
+    expect(getEmbeddingStats(db)).toEqual({ model: 'fake-model', chunkCount: 1, fileCount: 1, otherModels: [] });
   });
 });
 
@@ -248,6 +251,116 @@ describe('semantic search over an indexed repo', () => {
     // repoPath filter
     const none = semanticSearchIndexedFiles(db, qv, { model: 'fake-embed', repoPath: path.join(tmp, 'elsewhere') });
     expect(none).toEqual([]);
+  });
+});
+
+describe('switching the embedding model', () => {
+  let db: SqlJsDatabase;
+  let tmp: string;
+  let repos: Array<{ localPath: string; name: string }>;
+  const failingEmbed: EmbedFn = () => Promise.reject(new Error('ollama down'));
+  const run = (embedModel: string, embed: EmbedFn = fakeEmbed) => indexRepos(db, repos, { embed, embedModel });
+  const storedModels = () => (db.exec('SELECT DISTINCT model FROM file_embeddings ORDER BY model')[0]?.values ?? []).map((v) => v[0]);
+
+  beforeEach(async () => {
+    db = await createMemoryIndexDatabase();
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-embed-switch-'));
+    repos = ['repo-a', 'repo-b'].map((name) => {
+      const localPath = path.join(tmp, name);
+      fs.mkdirSync(localPath);
+      fs.writeFileSync(path.join(localPath, 'minutes.ps1'), `# ${name}: collect the pipeline minutes per project`);
+      fs.writeFileSync(path.join(localPath, 'README.md'), `# ${name}`);
+      return { localPath, name };
+    });
+  });
+
+  afterEach(() => {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('drops the old vectors once the new model covers the files, and keeps the index intact', async () => {
+    await run('embed-a');
+    expect(getActiveEmbedModel(db)).toBe('embed-a');
+
+    await run('embed-b');
+    expect(storedModels()).toEqual(['embed-b']);
+    expect(getEmbeddingStats(db)).toMatchObject({ model: 'embed-b', fileCount: 4, otherModels: [] });
+    expect(getActiveEmbedModel(db)).toBe('embed-b');
+    expect(db.exec('PRAGMA user_version')[0].values[0][0]).toBe(INDEX_SCHEMA_VERSION);
+
+    // The full-text rows still belong to the same files after compacting.
+    const fts = await semanticSearchLocalFiles(db, 'pipeline minutes');
+    expect(fts.mode).toBe('full-text');
+    expect(fts.hits.map((h) => h.relativePath)).toEqual(['minutes.ps1', 'minutes.ps1']);
+    const semantic = await semanticSearchLocalFiles(db, 'pipeline minutes', { embed: fakeEmbed, model: 'embed-b' });
+    expect(semantic.mode).toBe('semantic');
+    expect(semantic.hits).toHaveLength(4);
+  });
+
+  it('keeps the old vectors while the new model covers too few files', async () => {
+    await run('embed-a');
+    await run('embed-b', (texts) => (texts.some((t) => t.includes('repo-b')) ? failingEmbed(texts) : fakeEmbed(texts)));
+    expect(getActiveEmbedModel(db)).toBe('embed-a');
+    expect(getEmbeddingStats(db)).toMatchObject({
+      model: 'embed-a', fileCount: 4, otherModels: [{ model: 'embed-b', fileCount: 2 }],
+    });
+
+    // Old model still usable; the new one answers only where it covers the files.
+    expect((await semanticSearchLocalFiles(db, 'pipeline minutes', { embed: fakeEmbed, model: 'embed-a' })).mode).toBe('semantic');
+    const partial = await semanticSearchLocalFiles(db, 'pipeline minutes', { embed: fakeEmbed, model: 'embed-b' });
+    expect(partial).toMatchObject({ mode: 'full-text', embeddingsAvailable: false });
+    expect(partial.hits).toHaveLength(2);
+    const covered = await semanticSearchLocalFiles(db, 'pipeline', { embed: fakeEmbed, model: 'embed-b', repoPath: repos[0].localPath });
+    expect(covered.mode).toBe('semantic');
+
+    // The next run finishes the switch.
+    await run('embed-b');
+    expect(storedModels()).toEqual(['embed-b']);
+  });
+
+  it('falls back to full-text when the new model has no vectors yet', async () => {
+    await run('embed-a');
+    const result = await semanticSearchLocalFiles(db, 'pipeline minutes', { embed: fakeEmbed, model: 'embed-b' });
+    expect(result).toMatchObject({ mode: 'full-text', embeddingsAvailable: false, model: 'embed-b' });
+    expect(result.hits).toHaveLength(2);
+  });
+
+  it('keeps all vectors when a run has no embedder', async () => {
+    await run('embed-a');
+    await indexRepos(db, repos);
+    expect(storedModels()).toEqual(['embed-a']);
+    expect(getActiveEmbedModel(db)).toBe('embed-a');
+  });
+
+  it('chooses the active model, then the one with most vectors, then the first installed', async () => {
+    expect(chooseEmbedModel(db, [])).toBeNull();
+    expect(chooseEmbedModel(db, ['embed-b', 'embed-a'])).toBe('embed-b');
+
+    // Index from before the active model was stored: two models, none active.
+    await indexRepos(db, repos);
+    await embedPendingFiles(db, fakeEmbed, { model: 'embed-a' });
+    await embedPendingFiles(db, fakeEmbed, { model: 'embed-b', repoPath: repos[0].localPath });
+    expect(getActiveEmbedModel(db)).toBeNull();
+    expect(chooseEmbedModel(db, ['embed-b', 'embed-a'])).toBe('embed-a');
+    // An unfinished switch continues with the same model when a third appears.
+    expect(chooseEmbedModel(db, ['embed-0', 'embed-b'])).toBe('embed-b');
+
+    // Once active, a model keeps its place whatever the others have stored.
+    activateEmbedModel(db, 'embed-a');
+    expect(storedModels()).toEqual(['embed-a']);
+    for (let i = 0; i < 20; i++) storeEmbedding(db, 1, 'embed-b', i, 't', [1]);
+    expect(getEmbeddingStats(db)?.model).toBe('embed-a');
+    expect(chooseEmbedModel(db, ['embed-b', 'embed-a'])).toBe('embed-a');
+  });
+
+  it('tolerates an index without the embeddings or meta table', async () => {
+    const sql = await initSqlJs();
+    const old = new sql.Database();
+    expect(getActiveEmbedModel(old)).toBeNull();
+    expect(chooseEmbedModel(old, ['embed-a'])).toBe('embed-a');
+    expect(activateEmbedModel(old, 'embed-a')).toBe(0);
+    old.close();
   });
 });
 

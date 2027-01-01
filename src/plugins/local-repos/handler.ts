@@ -14,7 +14,7 @@ import {
 import { getFileIndexState, resolveIndexPath, startFileIndexIfNeeded } from './file-index-runner';
 import { openIndexDatabase, searchIndexedFiles } from '../../services/local-file-index';
 import { semanticSearchLocalFiles } from '../../services/semantic-search';
-import { checkOllama, embedTexts, pickEmbedModel } from '../../services/ollama';
+import { resolveEmbedder } from '../../services/embedder';
 import fs from 'node:fs';
 import { safeHandle, safeHandleValidated, safeSend } from '../ipc-utils';
 import { absolutePathSchema } from '../ipc-schemas';
@@ -199,20 +199,12 @@ export function registerHandlers(db: SqlJsDatabase, getWindow: () => BrowserWind
     if (!indexPath || !fs.existsSync(indexPath)) return { ok: false, error: 'File index not built yet' };
     const idx = await openIndexDatabase(indexPath);
     try {
-      let model: string | null = null;
-      let embed: ((texts: string[]) => Promise<number[][]>) | undefined;
-      try {
-        const status = await checkOllama();
-        model = pickEmbedModel(status);
-        if (model) embed = (texts: string[]) => embedTexts(model!, texts);
-      } catch {
-        // Ollama down — full-text fallback below.
-      }
+      const embedder = await resolveEmbedder(idx);
       const result = await semanticSearchLocalFiles(idx, query, {
         repoPath: typeof opts?.repoPath === 'string' && opts.repoPath ? opts.repoPath : undefined,
         limit: typeof opts?.limit === 'number' && Number.isFinite(opts.limit) ? opts.limit : undefined,
-        model,
-        embed,
+        model: embedder?.model,
+        embed: embedder?.embed,
       });
       return { ok: true, ...result };
     } finally {

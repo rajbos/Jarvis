@@ -150,7 +150,7 @@ export function SearchBar() {
         >Repos</button>
         <button
           class={`search-mode-btn${mode === 'files' ? ' search-mode-btn--active' : ''}`}
-          title="Semantic search inside indexed local files (falls back to full-text when no embedding model is available)"
+          title="Semantic search inside indexed local files (falls back to full-text when embeddings are unavailable)"
           onClick={() => switchMode('files')}
         >Files</button>
       </div>
@@ -225,7 +225,7 @@ export function SearchBar() {
             <div class="search-empty search-mode-note">
               {fileResults.mode === 'semantic'
                 ? `semantic \u00B7 ${fileResults.model ?? 'unknown model'}`
-                : 'full-text fallback \u00B7 no embedding model available'}
+                : 'full-text fallback \u00B7 embeddings unavailable'}
             </div>
           )}
         </div>

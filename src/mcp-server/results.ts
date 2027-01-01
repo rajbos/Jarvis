@@ -58,7 +58,7 @@ export function semanticSearchReply(
   if (result.hits.length === 0) {
     const modeNote = result.mode === 'semantic'
       ? ` (semantic, model ${result.model ?? 'unknown'})`
-      : ' (full-text fallback — no local embedding model available)';
+      : ' (full-text fallback — embeddings unavailable)';
     return textResult(`No indexed files match "${result.query}"${modeNote}.`);
   }
   return jsonResult(result);
