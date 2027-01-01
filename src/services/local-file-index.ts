@@ -20,6 +20,7 @@ import { logger } from './logger';
 import { DbKeyError, asBuffer, encryptDbFileBytes, readDbFileBytes } from '../storage/db-file';
 import {
   EMBEDDINGS_SCHEMA,
+  activateEmbedModel,
   deleteEmbeddingsForFile,
   embedPendingFiles,
   getEmbeddingStats,
@@ -544,6 +545,13 @@ export async function indexRepos(db: SqlJsDatabase, repos: IndexableRepo[], opts
     }
     progress.reposDone = i + 1;
     opts.onRepoDone?.(repo, i);
+  }
+
+  if (opts.embed && opts.embedModel) {
+    const removed = activateEmbedModel(db, opts.embedModel);
+    if (removed > 0) {
+      logger.info(`[FileIndex] Removed ${removed} embedding chunk(s) of other models; ${opts.embedModel} is now used`);
+    }
   }
 
   db.run("INSERT INTO index_meta (key, value) VALUES ('last_run_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [

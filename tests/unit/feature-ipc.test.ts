@@ -72,7 +72,6 @@ vi.mock('../../src/services/ollama', async (importOriginal) => {
         : [],
       error: ollamaState.available ? undefined : 'offline',
     })),
-    pickEmbedModel: vi.fn(() => ollamaState.model),
     embedTexts: vi.fn((_model: string, texts: string[]) =>
       ollamaState.embedFn ? ollamaState.embedFn(texts) : Promise.reject(new Error('no embedder'))),
   };

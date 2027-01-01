@@ -44,7 +44,7 @@ export function searchLocalFiles(
  * Semantic (embedding-based) search over the indexed local files, answered by
  * the local Ollama instance. The server itself stays read-only and holds no
  * credentials — embedding runs against 127.0.0.1:11434, exactly like the app.
- * Falls back to full-text when Ollama has no embedding model.
+ * Falls back to full-text when Ollama has no embedding model or too few files are embedded.
  */
 export async function semanticSearchFiles(
   indexDb: SqlJsDatabase | null,

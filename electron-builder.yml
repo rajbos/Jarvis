@@ -25,6 +25,7 @@ asarUnpack:
   - dist/mcp-server/**
   - dist/services/local-file-index.js
   - dist/services/semantic-search.js
+  - dist/services/embedder.js
   - dist/services/ollama.js
   - dist/services/logger.js
   - dist/services/key-unlock.js

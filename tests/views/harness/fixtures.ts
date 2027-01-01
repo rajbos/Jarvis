@@ -952,7 +952,7 @@ export function createFixtures(now: number) {
     running: false, progress: null, error: null, indexPath: 'C:\\fixtures\\index.sqlite',
     status: {
       schemaVersion: 2, repoCount: 3, fileCount: 120, contentCount: 100, lastRunAt: iso(now, -DAY),
-      embeddings: { model: 'fixture-embed-model', chunkCount: 96, fileCount: 100 },
+      embeddings: { model: 'fixture-embed-model', chunkCount: 96, fileCount: 95, otherModels: [] },
       repos: [],
     },
   };

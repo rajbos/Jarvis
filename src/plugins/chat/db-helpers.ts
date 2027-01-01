@@ -492,7 +492,7 @@ export function formatSemanticHitsForChat(result: SemanticSearchResult): string 
     if (result.mode === 'semantic') {
       return `No indexed files are semantically similar to "${result.query}" (model ${result.model ?? 'unknown'}). Try different words.`;
     }
-    return `No indexed files match "${result.query}" (full-text fallback — no embedding model available). Try fewer or different words.`;
+    return `No indexed files match "${result.query}" (full-text fallback — embeddings unavailable). Try fewer or different words.`;
   }
   const modeNote = result.mode === 'semantic'
     ? `semantic, model ${result.model ?? 'unknown'}`

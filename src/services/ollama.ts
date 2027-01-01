@@ -226,13 +226,17 @@ export async function embedTexts(model: string, inputs: string[], signal?: Abort
 }
 
 /**
- * Pick an embedding model from the Ollama inventory: the first model whose
- * name mentions "embed", else null (chat-only installs fall back to FTS).
+ * Installed embedding models (names that mention "embed"), in a fixed order:
+ * the default model first, then by name. Ollama itself lists models by last
+ * change, so its order shifts with every pull. Empty for chat-only installs.
  */
-export function pickEmbedModel(status: OllamaStatus): string | null {
-  if (!status.available) return null;
-  const embedModel = status.models.find((m) => m.name.toLowerCase().includes('embed'));
-  return embedModel ? embedModel.name : null;
+export function listEmbedModels(status: OllamaStatus): string[] {
+  if (!status.available) return [];
+  const rank = (name: string): number => (name.split(':')[0] === DEFAULT_EMBED_MODEL ? 0 : 1);
+  return status.models
+    .map((m) => m.name)
+    .filter((name) => name.toLowerCase().includes('embed'))
+    .sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
 }
 
 // ── Tool-calling support ──────────────────────────────────────────────────────

@@ -56,7 +56,7 @@ import {
 import { openIndexSnapshot, INDEX_DB_PATH } from './index-db.js';
 import { openReadmeSnapshot } from './readme-db.js';
 import { describeIndex, searchLocalFiles, semanticSearchFiles } from './tools/files.js';
-import { checkOllama, embedTexts, pickEmbedModel } from '../services/ollama.js';
+import { resolveEmbedder } from '../services/embedder.js';
 import { setLogLevel } from '../services/logger.js';
 import { errorResult, indexStatusReply, okOrError, searchFilesReply, semanticSearchReply } from './results.js';
 import { activeSessionQuerySchema, triageActiveSessions, type ActiveSessionQuery } from './tools/active-sessions.js';
@@ -372,7 +372,7 @@ server.registerTool(
       'cosine similarity. Best for "where is the code that handles X" / "which file does Y" questions where ' +
       'the exact words are unknown. Each hit has the absolute path, repo, a similarity score (0..1), the ' +
       'embedding model and a snippet of the best-matching chunk. When Ollama has no embedding model (or is ' +
-      'not running) the tool falls back to full-text search and reports mode "full-text". ' +
+      'not running), or most files are not embedded yet, the tool falls back to full-text search and reports mode "full-text". ' +
       'Optionally restrict to one `repoPath` (absolute local path).',
     inputSchema: {
       query: z.string().min(1).describe('Natural-language question or words, e.g. "where is the script that collects pipeline minutes"'),
@@ -383,19 +383,12 @@ server.registerTool(
   async ({ query, repoPath, limit }: { query: string; repoPath?: string; limit?: number }) => {
     const indexDb = await openIndexSnapshot();
     // The server holds no credentials; embedding runs against the local Ollama only.
-    let model: string | null = null;
-    let embed: ((texts: string[]) => Promise<number[][]>) | undefined;
-    try {
-      model = pickEmbedModel(await checkOllama());
-      if (model) embed = (texts: string[]) => embedTexts(model!, texts);
-    } catch {
-      // Ollama down — semanticSearchFiles falls back to full-text.
-    }
+    const embedder = indexDb ? await resolveEmbedder(indexDb) : null;
     const result = await semanticSearchFiles(indexDb, query, {
       repoPath,
       limit: limit ?? 20,
-      model,
-      embed,
+      model: embedder?.model,
+      embed: embedder?.embed,
     });
     return semanticSearchReply(result, INDEX_DB_PATH);
   },
