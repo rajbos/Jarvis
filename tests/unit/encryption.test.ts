@@ -1,8 +1,9 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createRequire } from 'module';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   encrypt, decrypt, decryptSecret, decryptBytes, decryptSecretBytes, encryptBytes, deriveKey, generateKey, getEncryptionKey, resetEncryptionKeyCache, MAX_ARCHIVED_KEYS,
 } from '../../src/storage/encryption';
@@ -146,6 +147,27 @@ describe('Encryption', () => {
       if (originalEnvKey === undefined) delete process.env.JARVIS_ENCRYPTION_KEY;
       else process.env.JARVIS_ENCRYPTION_KEY = originalEnvKey;
     }
+  });
+
+  describe('deriving the key from JARVIS_ENCRYPTION_KEY', () => {
+    beforeEach(() => resetEncryptionKeyCache());
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      resetEncryptionKeyCache();
+    });
+
+    it('happens once per value, because scrypt is slow', () => {
+      const scrypt = vi.spyOn(crypto, 'scryptSync');
+      vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'first-secret');
+      const first = getEncryptionKey();
+      expect(getEncryptionKey()).toEqual(first);
+      expect(scrypt).toHaveBeenCalledTimes(1);
+
+      vi.stubEnv('JARVIS_ENCRYPTION_KEY', 'second-secret');
+      expect(getEncryptionKey()).toEqual(deriveKey('second-secret'));
+      expect(getEncryptionKey()).not.toEqual(first);
+    });
   });
 
   it('should fall back to a persisted random key when env key is absent', () => {
