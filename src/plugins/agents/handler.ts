@@ -15,6 +15,7 @@ import {
   getWorkflowSummaryForRepo,
   createGitHubIssue,
 } from '../../services/github-workflows';
+import { cleanUpOrphanedJobs } from '../../services/workflow-job-retention';
 import { checkClaudeRateLimit } from '../../services/claude';
 import { resolveAccessToken } from '../claude/handler';
 import { detectClaudeCli, resolveLocalRepoPath, DEFAULT_CLAUDE_AGENT_MODEL } from '../../services/claude-agent';
@@ -110,6 +111,8 @@ export function registerHandlers(
   db: SqlJsDatabase,
   getWindow: () => BrowserWindow | null,
 ): void {
+  cleanUpOrphanedJobs(db);
+
   // ── Agent definitions ─────────────────────────────────────────────────────
 
   safeHandle('agents:list', () => {
