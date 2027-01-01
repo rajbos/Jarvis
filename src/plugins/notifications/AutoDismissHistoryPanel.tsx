@@ -17,6 +17,8 @@ export function reasonLabel(reason: string): string {
     case 'closed_issue_me': return 'Issue closed by me';
     case 'closed_issue_via_pr': return 'Issue closed via PR';
     case 'closed_issue_collab_pr': return 'Issue closed via PR I collaborated on';
+    case 'deleted_branch':
+    case 'ci_deleted_branch': return 'Branch deleted'; // ci_ prefix: rows from older versions
     default: return reason;
   }
 }

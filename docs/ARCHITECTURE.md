@@ -501,7 +501,7 @@ The schema in `src/storage/schema.ts` is the source of truth; do not copy table 
 | Secrets | `repo_secrets`, `secret_scan_favorites` |
 | Groups | `groups`, `group_local_repos`, `group_github_repos` |
 | OneDrive / OneNote | `onedrive_roots`, `onedrive_customer_folders`, `onedrive_files`, `onedrive_onenote_cache` |
-| Other | `ruddr_projects`, `ruddr_budgets`, `browser_skills`, `browser_skill_runs`, `auto_dismiss_log` |
+| Other | `ruddr_projects`, `ruddr_budgets`, `browser_skills`, `browser_skill_runs`, `auto_dismiss_log`, `auto_dismiss_daily` |
 
 There is no `async_tasks`, `activity_log` or weekly-summary table; those designs (§10, §11) were not built.
 

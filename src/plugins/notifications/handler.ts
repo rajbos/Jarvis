@@ -35,6 +35,7 @@ import {
 import { saveDatabase } from '../../storage/database';
 import { fetchAndStoreWorkflowData, getWorkflowSummaryForRepo } from '../../services/github-workflows';
 import { isWorkflowDataFresh } from './workflow-cache';
+import { cleanUpDismissLog, DISMISSALS_PER_DAY_SQL, rollUpDismissLog } from './dismiss-log-retention';
 import { safeHandle, safeSend } from '../ipc-utils';
 import { logger } from '../../services/logger';
 import { githubRequest } from '../../services/github-api';
@@ -492,7 +493,8 @@ export async function runAutoDismissSweep(
   ];
   const logEntries = [...rec.logEntries, ...pr.logEntries, ...issue.logEntries, ...delBranch.logEntries];
   logAutoDismissEntries(db, logEntries);
-  if (logEntries.length > 0) saveDatabase();
+  const rolledUp = rollUpDismissLog(db);
+  if (logEntries.length > 0 || rolledUp > 0) saveDatabase();
 
   const result = { steps, total: steps.reduce((sum, step) => sum + step.dismissed, 0) };
   const win = getWindow();
@@ -539,6 +541,8 @@ export function _resetNotificationDigestStateForTests(): void {
 }
 
 export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWindow | null): void {
+  cleanUpDismissLog(db);
+
   safeHandle('github:fetch-notifications', async () => {
     const result = await syncGitHubNotifications(db, _getWindow);
     if (result.skipped) return { ok: false, error: result.error ?? 'Skipped' };
@@ -641,16 +645,16 @@ export function registerHandlers(db: SqlJsDatabase, _getWindow: () => BrowserWin
     };
     return {
       daily: toRows(db.exec(
-        `SELECT date(dismissed_at) as period, COUNT(*) as count
-         FROM auto_dismiss_log GROUP BY period ORDER BY period DESC LIMIT 30`,
+        `SELECT day as period, SUM(count) as count
+         FROM ${DISMISSALS_PER_DAY_SQL} GROUP BY period ORDER BY period DESC LIMIT 30`,
       )),
       weekly: toRows(db.exec(
-        `SELECT strftime('%Y-W%W', dismissed_at) as period, COUNT(*) as count
-         FROM auto_dismiss_log GROUP BY period ORDER BY period DESC LIMIT 52`,
+        `SELECT strftime('%Y-W%W', day) as period, SUM(count) as count
+         FROM ${DISMISSALS_PER_DAY_SQL} GROUP BY period ORDER BY period DESC LIMIT 52`,
       )),
       monthly: toRows(db.exec(
-        `SELECT strftime('%Y-%m', dismissed_at) as period, COUNT(*) as count
-         FROM auto_dismiss_log GROUP BY period ORDER BY period DESC LIMIT 24`,
+        `SELECT strftime('%Y-%m', day) as period, SUM(count) as count
+         FROM ${DISMISSALS_PER_DAY_SQL} GROUP BY period ORDER BY period DESC LIMIT 24`,
       )),
       // "Today" is the user's local calendar day; dismissed_at is stored in UTC.
       today: toCount(db.exec(

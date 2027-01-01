@@ -1,7 +1,7 @@
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
 import path from 'path';
 import fs from 'fs';
-import { getSchema, USAGE_SAMPLES_TABLE_SQL, CHAT_MESSAGES_TABLE_SQL, AOE_COST_TABLES_SQL } from './schema';
+import { getSchema, USAGE_SAMPLES_TABLE_SQL, CHAT_MESSAGES_TABLE_SQL, AOE_COST_TABLES_SQL, AUTO_DISMISS_DAILY_TABLE_SQL } from './schema';
 import { asBuffer, encryptDbFileBytes, isEncryptedDbFile } from './db-file';
 import { backupPath, openDatabaseFile, SQLITE_MAGIC, type DatabaseRecovery } from './db-recovery';
 import { canCleanUpPlaintext, cleanUpPlaintextCopies } from './plaintext-cleanup';
@@ -168,7 +168,7 @@ export async function createMemoryDatabase(): Promise<SqlJsDatabase> {
 // Bump this whenever a new `if (userVersion === N)` block is added at the end
 // of the chain in runMigrationStep(). A unit test fails if the chain does not
 // reach this version from every older one.
-export const LATEST_SCHEMA_VERSION = 45;
+export const LATEST_SCHEMA_VERSION = 46;
 
 function readUserVersion(database: SqlJsDatabase): number {
   const result = database.exec('PRAGMA user_version');
@@ -884,6 +884,13 @@ export function runMigrationStep(database: SqlJsDatabase, userVersion: number): 
     // Migration v44 → v45: daily usage of Agent of Empires sessions and daily costs of their VM.
     database.run(AOE_COST_TABLES_SQL);
     database.run('PRAGMA user_version = 45');
+  }
+
+  if (userVersion === 45) {
+    // Migration v45 → v46: daily counts that replace old auto_dismiss_log rows
+    // (the roll-up itself runs at startup, see notifications/dismiss-log-retention.ts).
+    database.run(AUTO_DISMISS_DAILY_TABLE_SQL);
+    database.run('PRAGMA user_version = 46');
   }
 }
 
