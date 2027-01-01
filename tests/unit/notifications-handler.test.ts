@@ -366,6 +366,15 @@ describe('Notifications plugin — IPC handlers', () => {
       ]);
     });
 
+    it('includes days that were rolled up into daily counts', () => {
+      db.run("INSERT INTO auto_dismiss_daily (day, reason, count) VALUES (date('now', '-200 days'), 'r1', 40)");
+      db.run("INSERT INTO auto_dismiss_log (notification_id, dismissed_at, reason) VALUES ('n1', datetime('now'), 'r1')");
+      const result = callHandler('github:auto-dismiss-stats') as Record<string, { count: number }[]>;
+      for (const key of ['daily', 'weekly', 'monthly']) {
+        expect(result[key].map((r) => r.count)).toEqual([1, 40]);
+      }
+    });
+
     it('returns an empty breakdown on a fresh DB', () => {
       const result = callHandler('github:auto-dismiss-stats') as Record<string, unknown>;
       expect(result.todayByReason).toEqual([]);

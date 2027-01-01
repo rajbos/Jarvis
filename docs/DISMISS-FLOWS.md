@@ -105,6 +105,10 @@ AutoDismissHistoryPanel (opened from the history button)
   └─ window.jarvis.getAutoDismissStats()      → IPC: github:auto-dismiss-stats
 ```
 
+### Log retention
+
+`auto_dismiss_log` keeps 90 days of individual dismissals (`DISMISS_LOG_RETENTION_DAYS` in [dismiss-log-retention.ts](../src/plugins/notifications/dismiss-log-retention.ts)). At startup and after each sweep, older rows are replaced by one count per UTC day and reason in `auto_dismiss_daily`. The daily/weekly/monthly charts and the all-time total read both tables. They count a notification once per day and reason, so one that is dismissed again in every sweep does not inflate the numbers.
+
 While the first sweep is still running, the Dashboard shows a "Verifying N notifications against GitHub…" progress banner.
 
 ---

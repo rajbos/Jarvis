@@ -467,6 +467,7 @@ export function getSchema(): string {
     ${CHAT_MESSAGES_TABLE_SQL};
 
     ${AOE_COST_TABLES_SQL};
+    ${AUTO_DISMISS_DAILY_TABLE_SQL};
   `;
 }
 
@@ -503,6 +504,15 @@ export const AOE_COST_TABLES_SQL = `
     incomplete INTEGER NOT NULL,
     fetched_at TEXT NOT NULL,
     PRIMARY KEY (date, currency)
+  )`;
+
+/** Dismissals per UTC day and reason, for days whose auto_dismiss_log rows were rolled up. */
+export const AUTO_DISMISS_DAILY_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS auto_dismiss_daily (
+    day    TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    count  INTEGER NOT NULL,
+    PRIMARY KEY (day, reason)
   )`;
 
 /** The single current plain chat conversation (position = order in the thread). */
