@@ -5,6 +5,7 @@ import type { WorkflowRun, WorkflowJob, WorkflowRunSummary } from '../plugins/ty
 import { currentApiBase } from './github-host';
 import { githubRequest } from './github-api';
 import { GitHubTimeoutError } from './github-fetch';
+import { deleteOrphanedJobs } from './workflow-job-retention';
 
 // Max log bytes to store per job — keeps the DB size manageable
 const MAX_LOG_BYTES = 10000;
@@ -263,6 +264,8 @@ export function storeWorkflowRuns(
       ],
     );
   }
+
+  deleteOrphanedJobs(db, repoFullName);
 }
 
 export function storeWorkflowJobs(
